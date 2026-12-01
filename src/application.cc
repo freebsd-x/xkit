@@ -1,5 +1,7 @@
 #include "xrender/font_manager.h"
 #include "xkit/application.h"
+#include "xkit/fetch.h"
+#include <sys/socket.h>
 #include "xkit/element.h"
 #include "xkit/animation.h"
 #include "xkit/render_node.h"
@@ -768,6 +770,8 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
     int sock_fd = shared_socket->fd();
     int flags = fcntl(sock_fd, F_GETFL, 0);
     fcntl(sock_fd, F_SETFL, flags | O_NONBLOCK);
+    // Web fetches' own connection, if the app asked for one: opened now, while it can be.
+    const int fetch_fd = detail::fetchChannelWanted() ? detail::openFetchChannel(socket_path) : -1;
 
     // --- Capsicum sandbox ---
     // By this point all filesystem access is complete:
@@ -785,6 +789,9 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
             CAP_EVENT, CAP_FCNTL, CAP_GETSOCKOPT, CAP_SETSOCKOPT);
         if (cap_rights_limit(sock_fd, &sock_rights) < 0) {
             LOG_WARN("cap_rights_limit(socket) failed: {}", strerror(errno));
+        }
+        if (fetch_fd >= 0 && cap_rights_limit(fetch_fd, &sock_rights) < 0) {
+            LOG_WARN("cap_rights_limit(fetch socket) failed: {}", strerror(errno));
         }
 
         // stdout / stderr: write-only (logging)
@@ -856,6 +863,8 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
             std::span<const uint8_t> sp(
                 reinterpret_cast<const uint8_t*>(&sandbox_msg), sizeof(sandbox_msg));
             (void)shared_socket->sendMessage(sp);
+            // The fetch connection is this sandboxed app's too: the compositor treats it so.
+            if (fetch_fd >= 0) (void)::send(fetch_fd, sp.data(), sp.size(), MSG_EOR);
         } else if (errno != ENOSYS) {
             LOG_WARN("cap_enter() failed: {} — running unsandboxed", strerror(errno));
         }

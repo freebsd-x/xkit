@@ -13,6 +13,12 @@
 
 #include <cstring>
 #include <future>
+#include <atomic>
+#include <cerrno>
+#include <mutex>
+#include <thread>
+#include <unordered_map>
+#include "xserver/ipc_socket.h"
 #include <memory>
 
 namespace fbx::xkit {
@@ -40,23 +46,20 @@ std::string readBody(int fd, uint64_t size) {
 
 namespace {
 
-// `post`: the whole request for a kFetchPost, in a descriptor.
-void fetchWithFlags(const std::string& url, uint32_t flags, std::function<void(FetchResult)> done,
-                    const std::string* post = nullptr) noexcept {
-    XBusClient* bus = XApplication::getBus();
-    if (!bus) { if (done) done({}); return; }
-    shared::FetchRequest req{};
+// The request for `url` (or a kFetchPost's whole request, in a descriptor; or a URL too
+// long for the message, in one). False: `failed` says why it can't be sent.
+bool buildRequest(const std::string& url, uint32_t flags, const std::string* post, shared::FetchRequest& req,
+                  std::optional<xserver::UniqueFd>& long_url, FetchResult& failed) noexcept {
+    req = shared::FetchRequest{};
     req.flags_ = flags;
-    std::optional<xserver::UniqueFd> long_url;
     if (post) {
         xserver::UniqueFd fd(shm_open(SHM_ANON, O_RDWR | O_CLOEXEC, 0600));
         void* map = MAP_FAILED;
         if (fd && !post->empty() && ::ftruncate(fd.get(), static_cast<off_t>(post->size())) == 0)
             map = ::mmap(nullptr, post->size(), PROT_WRITE, MAP_SHARED, fd.get(), 0);
         if (map == MAP_FAILED) {
-            FetchResult r; r.status = shared::FetchStatus::BadRequest;
-            if (done) done(std::move(r));
-            return;
+            failed.status = shared::FetchStatus::BadRequest;
+            return false;
         }
         std::memcpy(map, post->data(), post->size());
         ::munmap(map, post->size());
@@ -72,35 +75,145 @@ void fetchWithFlags(const std::string& url, uint32_t flags, std::function<void(F
         if (fd && ::ftruncate(fd.get(), static_cast<off_t>(url.size())) == 0)
             map = ::mmap(nullptr, url.size(), PROT_WRITE, MAP_SHARED, fd.get(), 0);
         if (map == MAP_FAILED) {
-            FetchResult r; r.status = shared::FetchStatus::BadRequest;
-            if (done) done(std::move(r));
-            return;
+            failed.status = shared::FetchStatus::BadRequest;
+            return false;
         }
         std::memcpy(map, url.data(), url.size());
         ::munmap(map, url.size());
         req.flags_ |= shared::kFetchUrlInFd;
         long_url = std::move(fd);
     }
+    return true;
+}
+
+// The broker's answer, and the body xfetch attached to it.
+FetchResult resultOf(const shared::XBusMessage& m, const xserver::UniqueFd& fd) noexcept {
+    shared::FetchReply rep{};
+    std::memcpy(&rep, m.payload_, sizeof(rep));
+    FetchResult r;
+    r.status = static_cast<shared::FetchStatus>(rep.status_);
+    r.http_status = rep.http_status_;
+    r.from_cache = rep.from_cache_ != 0;
+    if (r.ok()) {
+        if (fd) r.body = readBody(fd.get(), rep.size_);
+        else r.status = shared::FetchStatus::NetworkError;   // ok without a body
+    }
+    return r;
+}
+
+// `post`: the whole request for a kFetchPost, in a descriptor.
+void fetchWithFlags(const std::string& url, uint32_t flags, std::function<void(FetchResult)> done,
+                    const std::string* post = nullptr) noexcept {
+    XBusClient* bus = XApplication::getBus();
+    if (!bus) { if (done) done({}); return; }
+    shared::FetchRequest req{};
+    std::optional<xserver::UniqueFd> long_url;
+    FetchResult failed;
+    if (!buildRequest(url, flags, post, req, long_url, failed)) {
+        if (done) done(std::move(failed));
+        return;
+    }
     bus->Call("com.freebsdx.Fetch", static_cast<uint32_t>(shared::FetchOpcode::Get),
               {reinterpret_cast<const uint8_t*>(&req), sizeof(req)},
               [bus, done = std::move(done)](const shared::XBusMessage& m) {
-                  shared::FetchReply rep{};
-                  std::memcpy(&rep, m.payload_, sizeof(rep));
-                  FetchResult r;
-                  r.status = static_cast<shared::FetchStatus>(rep.status_);
-                  r.http_status = rep.http_status_;
-                  r.from_cache = rep.from_cache_ != 0;
-                  auto fd = bus->takeIncomingFd();
-                  if (r.ok()) {
-                      if (fd) r.body = readBody(fd.get(), rep.size_);
-                      else r.status = shared::FetchStatus::NetworkError;   // ok without a body
-                  }
-                  if (done) done(std::move(r));
+                  const xserver::UniqueFd fd = bus->takeIncomingFd();
+                  if (done) done(resultOf(m, fd));
               },
               std::move(long_url));
 }
 
+// ── The fetch channel ──
+// A connection of the app's own for its web fetches, apart from its window's: sent from
+// the thread that wants one, answered on a thread of its own. Through the window's, each
+// waited for the UI thread twice, to be sent and to be answered: on a page whose scripts
+// were running that was half a second a picture (aladin.co.kr's took 530 ms to xfetch's 100).
+struct FetchChannel {
+    std::shared_ptr<xserver::IpcSocket> socket;
+    std::mutex mutex;
+    uint32_t next = 1;
+    bool dead = false;
+    std::unordered_map<uint32_t, std::function<void(const shared::XBusMessage*, xserver::UniqueFd)>> pending;
+
+    void read() {
+        while (true) {
+            auto got = socket->receiveMessage();
+            if (!got) {
+                const int e = got.error().value();
+                if (e == EAGAIN || e == EWOULDBLOCK || e == EINTR) continue;
+                break;
+            }
+            auto& [data, fd] = *got;
+            if (data.size() < sizeof(shared::XBusMessage)) continue;
+            shared::XBusMessage msg;
+            std::memcpy(&msg, data.data(), sizeof(msg));
+            if (msg.magic_ != shared::XBUS_MAGIC) continue;
+            std::function<void(const shared::XBusMessage*, xserver::UniqueFd)> cb;
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                auto it = pending.find(msg.transaction_id_);
+                if (it == pending.end()) continue;   // a broadcast: the window's business
+                cb = std::move(it->second);
+                pending.erase(it);
+            }
+            cb(&msg, std::move(fd));
+        }
+        // Gone: whatever's waiting hears nothing came.
+        std::unordered_map<uint32_t, std::function<void(const shared::XBusMessage*, xserver::UniqueFd)>> left;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            dead = true;
+            left.swap(pending);
+        }
+        for (auto& [id, cb] : left) cb(nullptr, {});
+    }
+
+    // False: not sent (the channel's gone), and `done` isn't called.
+    bool call(const shared::FetchRequest& req, std::optional<xserver::UniqueFd> fd,
+              std::function<void(const shared::XBusMessage*, xserver::UniqueFd)> done) {
+        shared::XBusMessage msg{};
+        msg.magic_ = shared::XBUS_MAGIC;
+        std::strncpy(msg.service_name_, "com.freebsdx.Fetch", sizeof(msg.service_name_) - 1);
+        msg.opcode_ = static_cast<uint32_t>(shared::FetchOpcode::Get);
+        std::memcpy(msg.payload_, &req, sizeof(req));
+        std::lock_guard<std::mutex> lock(mutex);
+        if (dead) return false;
+        msg.transaction_id_ = next++;
+        pending[msg.transaction_id_] = std::move(done);
+        if (!socket->sendMessage({reinterpret_cast<const uint8_t*>(&msg), sizeof(msg)}, fd ? fd->get() : -1)) {
+            pending.erase(msg.transaction_id_);
+            return false;
+        }
+        return true;
+    }
+};
+
+std::atomic<bool> g_channel_wanted{false};
+std::atomic<FetchChannel*> g_channel{nullptr};   // made once, kept for the process's life
+
 }  // namespace
+
+void useFetchChannel() noexcept { g_channel_wanted = true; }
+
+namespace detail {
+
+bool fetchChannelWanted() noexcept { return g_channel_wanted.load(); }
+
+int openFetchChannel(const std::string& socket_path) noexcept {
+    if (g_channel.load()) return g_channel.load()->socket->fd();
+    auto socket = std::make_shared<xserver::IpcSocket>(socket_path);
+    if (!socket->connect()) return -1;
+    auto* channel = new FetchChannel;
+    channel->socket = std::move(socket);
+    try {
+        std::thread([channel] { channel->read(); }).detach();
+    } catch (...) {
+        return -1;   // (leaked: it's never used)
+    }
+    g_channel = channel;
+    return channel->socket->fd();
+}
+
+}  // namespace detail
 
 void fetch(const std::string& url, std::function<void(FetchResult)> done) noexcept {
     fetchWithFlags(url, 0, std::move(done));
@@ -114,10 +227,21 @@ WebFetchResult webBlocking(const std::string& url, std::optional<std::string> po
     if (XApplication::onUiThread()) return out;
     auto promise = std::make_shared<std::promise<FetchResult>>();
     auto future = promise->get_future();
-    XApplication::post([url, promise, post = std::move(post), cookies, script] {
-        fetchWithFlags(url, shared::kFetchWeb | (cookies ? shared::kFetchCookies : 0u) | (script ? shared::kFetchScript : 0u),
-                       [promise](FetchResult r) { promise->set_value(std::move(r)); }, post ? &*post : nullptr);
-    });
+    const uint32_t flags = shared::kFetchWeb | (cookies ? shared::kFetchCookies : 0u) | (script ? shared::kFetchScript : 0u);
+    bool sent = false;
+    if (FetchChannel* channel = g_channel.load()) {
+        shared::FetchRequest req{};
+        std::optional<xserver::UniqueFd> long_url;
+        FetchResult failed;
+        if (!buildRequest(url, flags, post ? &*post : nullptr, req, long_url, failed)) return out;
+        sent = channel->call(req, std::move(long_url), [promise](const shared::XBusMessage* m, xserver::UniqueFd fd) {
+            promise->set_value(m ? resultOf(*m, fd) : FetchResult{});
+        });
+    }
+    if (!sent)
+        XApplication::post([url, promise, post = std::move(post), flags] {
+            fetchWithFlags(url, flags, [promise](FetchResult r) { promise->set_value(std::move(r)); }, post ? &*post : nullptr);
+        });
     if (future.wait_for(timeout) != std::future_status::ready) return out;
     FetchResult r = future.get();
     out.status = r.status;

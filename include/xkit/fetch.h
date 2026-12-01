@@ -73,6 +73,16 @@ void handOffBrowsing(const std::string& state, std::function<void(bool taken)> d
 // gets nothing if the token is unknown or used.
 void takeBrowsing(const std::string& token, std::function<void(std::optional<std::string>)> done) noexcept;
 
+// Web fetches (fetchWebBlocking and the rest) over a connection of the app's own, sent
+// and answered off the UI thread, which a busy page's had to wait for. Asked for before
+// XApplication::Run, which opens it (before the sandbox, which then keeps it).
+void useFetchChannel() noexcept;
+namespace detail {
+[[nodiscard]] bool fetchChannelWanted() noexcept;
+// Its descriptor (to be limited and told of the sandbox like the window's), or -1.
+int openFetchChannel(const std::string& socket_path) noexcept;
+}  // namespace detail
+
 // A TCP connection, for what fetch can't carry (Mail's IMAP and SMTP). The app's
 // sandbox can't open sockets, so the compositor connects, if policy allows that
 // port for this app, and hands over the socket. Blocking, for worker threads only.
