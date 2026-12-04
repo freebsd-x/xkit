@@ -59,6 +59,8 @@ WebFetchResult postWebBlocking(const std::string& url, const std::string& conten
 
 // A script's request (fetch, XMLHttpRequest): any method the broker allows, the page's
 // headers (the broker drops those a page may not set), and the response's headers back.
+// (These may wait on the UI thread too once useFetchChannel's connection is open: a
+// synchronous XMLHttpRequest's.)
 WebFetchResult scriptWebBlocking(const std::string& method, const std::string& url,
                                  const std::vector<std::pair<std::string, std::string>>& headers, const std::string& body, bool cookies,
                                  std::chrono::milliseconds timeout = std::chrono::seconds(60)) noexcept;

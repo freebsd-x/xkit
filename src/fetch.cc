@@ -224,7 +224,10 @@ namespace {
 WebFetchResult webBlocking(const std::string& url, std::optional<std::string> post, std::chrono::milliseconds timeout, bool cookies = false,
                            bool script = false) noexcept {
     WebFetchResult out;
-    if (XApplication::onUiThread()) return out;
+    // On the UI thread only through the channel, answered on a thread of its own (the
+    // window's connection would be waiting on this thread).
+    const bool ui = XApplication::onUiThread();
+    if (ui && !g_channel.load()) return out;
     auto promise = std::make_shared<std::promise<FetchResult>>();
     auto future = promise->get_future();
     const uint32_t flags = shared::kFetchWeb | (cookies ? shared::kFetchCookies : 0u) | (script ? shared::kFetchScript : 0u);
@@ -238,6 +241,7 @@ WebFetchResult webBlocking(const std::string& url, std::optional<std::string> po
             promise->set_value(m ? resultOf(*m, fd) : FetchResult{});
         });
     }
+    if (!sent && ui) return out;
     if (!sent)
         XApplication::post([url, promise, post = std::move(post), flags] {
             fetchWithFlags(url, flags, [promise](FetchResult r) { promise->set_value(std::move(r)); }, post ? &*post : nullptr);
