@@ -63,6 +63,13 @@ WebFetchResult scriptWebBlocking(const std::string& method, const std::string& u
                                  const std::vector<std::pair<std::string, std::string>>& headers, const std::string& body, bool cookies,
                                  std::chrono::milliseconds timeout = std::chrono::seconds(60)) noexcept;
 
+// document.cookie for a page at `url` (this process's site only): with `set` null, what
+// its scripts may read; otherwise sets the cookie a script assigned and gives back "".
+// Nothing if it couldn't be asked. Blocks, briefly: unlike the rest it may be called on
+// the UI thread, where scripts run, once useFetchChannel's connection is open.
+std::optional<std::string> documentCookie(const std::string& url, const std::string* set,
+                                          std::chrono::milliseconds timeout = std::chrono::milliseconds(500)) noexcept;
+
 // Browsing carried on in a new process: a browser process is one site's (the compositor
 // sends cookies for no other), so a link to another site opens in a new one, which
 // takes this one's window. `state` is the browser's own (where to go, its history).

@@ -282,6 +282,35 @@ WebFetchResult webBlocking(const std::string& url, std::optional<std::string> po
 
 }  // namespace
 
+std::optional<std::string> documentCookie(const std::string& url, const std::string* set, std::chrono::milliseconds timeout) noexcept {
+    FetchChannel* channel = g_channel.load();
+    if (!channel || url.find('\n') != std::string::npos) return std::nullopt;   // the window's connection would wait on this thread
+    const std::string text = url + "\n" + (set ? "W" + *set : std::string("R"));
+    shared::FetchRequest req{};
+    req.flags_ = shared::kFetchWeb | shared::kFetchCookies | shared::kFetchDocCookie;
+    xserver::UniqueFd fd(shm_open(SHM_ANON, O_RDWR | O_CLOEXEC, 0600));
+    void* map = MAP_FAILED;
+    if (fd && ::ftruncate(fd.get(), static_cast<off_t>(text.size())) == 0)
+        map = ::mmap(nullptr, text.size(), PROT_WRITE, MAP_SHARED, fd.get(), 0);
+    if (map == MAP_FAILED) return std::nullopt;
+    std::memcpy(map, text.data(), text.size());
+    ::munmap(map, text.size());
+    auto promise = std::make_shared<std::promise<FetchResult>>();
+    auto future = promise->get_future();
+    if (!channel->call(req, std::move(fd), [promise](const shared::XBusMessage* m, xserver::UniqueFd got) {
+            promise->set_value(m ? resultOf(*m, got) : FetchResult{});
+        }))
+        return std::nullopt;
+    if (future.wait_for(timeout) != std::future_status::ready) return std::nullopt;
+    FetchResult r = future.get();
+    if (!r.ok()) return std::nullopt;
+    // "<page url>\ntext/plain\n<cookies>"
+    const size_t first = r.body.find('\n');
+    const size_t second = first == std::string::npos ? std::string::npos : r.body.find('\n', first + 1);
+    if (second == std::string::npos) return std::nullopt;
+    return r.body.substr(second + 1);
+}
+
 WebFetchResult fetchWebBlocking(const std::string& url, std::chrono::milliseconds timeout) noexcept {
     return webBlocking(url, std::nullopt, timeout);
 }
