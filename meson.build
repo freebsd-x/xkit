@@ -101,6 +101,16 @@ if gtest_dep.found()
     )
   endforeach
 
+  # VideoDecoder, with a clip of its own (tests/data/tone.mp4: 1 s, 64x48, a 440 Hz tone).
+  test('xkit VideoDecoder',
+    executable('xkit_video_decoder', 'tests/unit/video_decoder_test.cc',
+      include_directories : xkit_inc,
+      dependencies        : [gtest_dep, xkit_dep],
+      cpp_args            : ['-DXKIT_TEST_DATA="' + meson.current_source_dir() / 'tests' / 'data' + '"'],
+    ),
+    suite : 'unit',
+  )
+
   # Runtime test: drives the real VulkanEngine and reads pixels back. Needs a GPU
   # (skips itself when Vulkan is unavailable), so it lives in the 'runtime' suite,
   # not 'unit'. Links vulkan explicitly since it constructs the engine directly

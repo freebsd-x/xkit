@@ -5,7 +5,9 @@
 // video's own size (at most kMaxWidth wide), in time, as RGBA with a version that moves
 // on with each new one.
 
+#include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -40,6 +42,17 @@ public:
     void setLoop(bool loop) noexcept { loop_ = loop; }
     void setRate(double rate) noexcept { rate_ = rate > 0.0625 && rate < 16 ? rate : 1.0; }
 
+    // Sound: a ring for the audio service (com.freebsdx.Audio OpenStream with
+    // kAudioStreamClocked: 44100 Hz, 2 channels, 16 bits), made now; the descriptor to send
+    // it with (the caller's to close), or -1 if the video has no sound or it couldn't be
+    // made. From then on its sound is written there as it plays, and its pictures keep time
+    // with what's heard. The size to give OpenStream is audioRingBytes().
+    int attachAudio() noexcept;
+    [[nodiscard]] size_t audioRingBytes() const noexcept;
+    [[nodiscard]] bool hasAudio() const noexcept;
+    void setMuted(bool muted) noexcept;
+    void setVolume(double volume) noexcept { volume_ = std::clamp(volume, 0.0, 1.0); }
+
     [[nodiscard]] bool playing() const noexcept { return playing_.load(); }
     [[nodiscard]] bool ended() const noexcept { return ended_.load(); }
     [[nodiscard]] double position() const noexcept { return position_.load(); }
@@ -58,14 +71,26 @@ public:
 private:
     struct Ff;
     void run() noexcept;
-    bool next(double& at) noexcept;
+    bool next(double& at, bool with_audio = false) noexcept;
+    void writeAudio() noexcept;          // the audio frame decoded, into the ring
+    void silenceAhead() noexcept;        // the ring from where playing is on: silent
+    [[nodiscard]] uint64_t played() const noexcept;
     void publish(double at) noexcept;
     void rewind() noexcept;
 
     std::unique_ptr<Ff> ff_;
     std::thread thread_;
     std::atomic<bool> quit_{false}, playing_{false}, ended_{false}, loop_{false};
-    std::atomic<double> position_{0}, seek_to_{-1}, rate_{1};
+    std::atomic<double> position_{0}, seek_to_{-1}, rate_{1}, volume_{1};
+    std::atomic<bool> muted_{true}, resync_{false};
+    // The ring (once attached): its header, then its samples.
+    std::atomic<void*> ring_{nullptr};
+    size_t ring_bytes_ = 0;
+    uint64_t audio_base_ = 0;    // the ring sample index the clock's start (pts_start_) is at
+    double pts_start_ = 0;
+    bool audio_clock_ = false;   // pictures follow the sound now
+    uint64_t audio_seen_ = 0;    // the played count last seen, and when it was
+    std::chrono::steady_clock::time_point audio_seen_at_{};
     double duration_ = 0;
     uint32_t width_ = 0, height_ = 0;
     std::mutex mu_;
