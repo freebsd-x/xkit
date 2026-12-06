@@ -578,7 +578,12 @@ static void auditLayout(const RenderNode& root, float window_w, float window_h) 
     dump(root, 0, 0, 0);
 }
 
-int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_path, bool allow_background, bool is_shell, InitCallback on_init, bool transparent_bg, uint32_t shell_surface_id) noexcept {
+int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_path_arg, bool allow_background, bool is_shell, InitCallback on_init, bool transparent_bg, uint32_t shell_surface_id) noexcept {
+    // $XBUS_SOCKET, set by the compositor that started us, wins over what the app was
+    // built to ask for (every app names the desktop's usual socket): a headless run's
+    // apps reach its compositor, not the live one.
+    const char* env_socket = std::getenv("XBUS_SOCKET");
+    const std::string socket_path = env_socket && *env_socket ? std::string(env_socket) : socket_path_arg;
     g_ui_thread = std::this_thread::get_id();
     g_transparent_window = transparent_bg;
     if (std::getenv("FBX_UI_DUMP"))
