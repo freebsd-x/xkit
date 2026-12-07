@@ -70,6 +70,33 @@ struct VideoDecoder::Ff {
     SwrContext* swr = nullptr;
     AVFrame* aud_frame = nullptr;
     double aud_tb = 0;
+    // The sound's own stream, when it's apart (setAudioSource): read straight through.
+    struct AudioIn {
+        Source read;
+        int64_t pos = 0;
+        AVIOContext* io = nullptr;
+        AVFormatContext* fmt = nullptr;
+        AVPacket* pkt = nullptr;
+        bool done = false;     // its end (or broken)
+        double ahead = -1;     // the time of the last of it decoded
+        ~AudioIn() {
+            if (pkt) av_packet_free(&pkt);
+            if (fmt) avformat_close_input(&fmt);
+            if (io) {
+                av_freep(&io->buffer);
+                avio_context_free(&io);
+            }
+        }
+        static int readPacket(void* opaque, uint8_t* buf, int size) {
+            auto* a = static_cast<AudioIn*>(opaque);
+            const int64_t n = a->read(a->pos, buf, size);
+            if (n == 0) return AVERROR_EOF;
+            if (n < 0) return AVERROR(EIO);
+            a->pos += n;
+            return static_cast<int>(n);
+        }
+    };
+    std::unique_ptr<AudioIn> ain;
     double start = 0;   // the stream's first timestamp, which is 0 to a page
     bool streaming = false;   // still coming: no size, no seeking (see open())
     ~Ff() {
@@ -185,6 +212,83 @@ void VideoDecoder::writeAudio() noexcept {
     }
 }
 
+namespace {
+// The sound decoder for `a` (stream `as` of `fmt`), made 44100 Hz stereo 16-bit: into `f`.
+template <typename Ff>
+bool openSound(Ff& f, AVFormatContext* fmt, int as, const AVCodec* acodec) {
+    AVCodecContext* a = avcodec_alloc_context3(acodec);
+    if (!a) return false;
+    if (avcodec_parameters_to_context(a, fmt->streams[as]->codecpar) < 0 || avcodec_open2(a, acodec, nullptr) < 0) {
+        avcodec_free_context(&a);
+        return false;
+    }
+    AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
+    SwrContext* swr = nullptr;
+    if (swr_alloc_set_opts2(&swr, &stereo, AV_SAMPLE_FMT_S16, kRate, &a->ch_layout, a->sample_fmt, a->sample_rate, 0, nullptr) < 0 || !swr ||
+        swr_init(swr) < 0) {
+        if (swr) swr_free(&swr);
+        avcodec_free_context(&a);
+        return false;
+    }
+    f.aud = a;
+    f.swr = swr;
+    f.aud_stream = as;
+    f.aud_tb = av_q2d(fmt->streams[as]->time_base);
+    f.aud_frame = av_frame_alloc();
+    return true;
+}
+}  // namespace
+
+// The sound from a stream of its own (as a stream: straight through, no seeking). Without
+// it (none there, or not decodable), the video plays silent.
+void VideoDecoder::openAudioApart(Ff& f, Source read) noexcept {
+    auto in = std::make_unique<Ff::AudioIn>();
+    in->read = std::move(read);
+    constexpr int kBufferSize = 16 * 1024;
+    auto* buffer = static_cast<uint8_t*>(av_malloc(kBufferSize));
+    if (!buffer) return;
+    in->io = avio_alloc_context(buffer, kBufferSize, 0, in.get(), &Ff::AudioIn::readPacket, nullptr, nullptr);
+    if (!in->io) {
+        av_free(buffer);
+        return;
+    }
+    in->io->seekable = 0;
+    in->fmt = avformat_alloc_context();
+    if (!in->fmt) return;
+    in->fmt->pb = in->io;
+    in->fmt->flags |= AVFMT_FLAG_CUSTOM_IO;
+    in->fmt->probesize = 16 * 1024;
+    in->fmt->max_analyze_duration = 200'000;
+    if (avformat_open_input(&in->fmt, "media.m4a", nullptr, nullptr) < 0) return;   // (it freed fmt)
+    if (avformat_find_stream_info(in->fmt, nullptr) < 0) return;
+    const AVCodec* acodec = nullptr;
+    const int as = av_find_best_stream(in->fmt, AVMEDIA_TYPE_AUDIO, -1, -1, &acodec, 0);
+    in->pkt = av_packet_alloc();
+    if (as < 0 || !acodec || !in->pkt || !openSound(f, in->fmt, as, acodec)) return;
+    f.ain = std::move(in);
+}
+
+// The sound apart: decoded on until `until` (and written where it falls, when it's heard).
+void VideoDecoder::pumpAudio(double until) noexcept {
+    Ff& f = *ff_;
+    Ff::AudioIn* in = f.ain.get();
+    if (!in || !f.aud) return;
+    while (!in->done && in->ahead < until && !quit_.load()) {
+        if (av_read_frame(in->fmt, in->pkt) < 0) {
+            in->done = true;
+            break;
+        }
+        if (in->pkt->stream_index == f.aud_stream && avcodec_send_packet(f.aud, in->pkt) == 0)
+            while (avcodec_receive_frame(f.aud, f.aud_frame) == 0) {
+                if (const int64_t ts = f.aud_frame->best_effort_timestamp; ts != AV_NOPTS_VALUE)
+                    in->ahead = static_cast<double>(ts) * f.aud_tb + static_cast<double>(f.aud_frame->nb_samples) / std::max(1, f.aud_frame->sample_rate);
+                writeAudio();
+                av_frame_unref(f.aud_frame);
+            }
+        av_packet_unref(in->pkt);
+    }
+}
+
 bool VideoDecoder::open(int fd, const std::string& name) noexcept {
     struct stat st{};
     const int own = ::dup(fd);
@@ -274,6 +378,7 @@ bool VideoDecoder::open(Source read, int64_t total, const std::string& name) noe
         }
         if (a) avcodec_free_context(&a);
     }
+    if (!ff->aud && audio_source_) openAudioApart(*ff, std::move(audio_source_));
     ff_ = std::move(ff);
     double at = 0;
     if (!next(at)) {   // the first frame, shown before it plays
@@ -332,7 +437,7 @@ bool VideoDecoder::next(double& at, bool with_audio) noexcept {
         }
         if (f.pkt->stream_index == f.stream) {
             avcodec_send_packet(f.codec, f.pkt);
-        } else if (with_audio && f.aud && f.pkt->stream_index == f.aud_stream && f.aud_frame) {
+        } else if (with_audio && f.aud && !f.ain && f.pkt->stream_index == f.aud_stream && f.aud_frame) {
             if (avcodec_send_packet(f.aud, f.pkt) == 0)
                 while (avcodec_receive_frame(f.aud, f.aud_frame) == 0) {
                     writeAudio();
@@ -343,6 +448,7 @@ bool VideoDecoder::next(double& at, bool with_audio) noexcept {
     }
     const int64_t ts = f.frame->best_effort_timestamp;
     at = ts != AV_NOPTS_VALUE ? std::max(0.0, static_cast<double>(ts) * f.tb - f.start) : position_.load();
+    if (with_audio && f.ain) pumpAudio(at + 0.5);   // (half a second ahead: what the ring holds is more)
     return true;
 }
 

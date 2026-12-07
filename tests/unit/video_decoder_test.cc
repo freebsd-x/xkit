@@ -13,6 +13,8 @@
 #include <sys/mman.h>
 #include <thread>
 #include <unistd.h>
+#include <memory>
+#include <string>
 #include <vector>
 
 #include "shared/protocol.h"
@@ -23,6 +25,23 @@ using namespace fbx;
 namespace {
 
 int openClip() { return ::open(XKIT_TEST_DATA "/tone.mp4", O_RDONLY | O_CLOEXEC); }
+
+// A test file read as a stream (as a page's MediaSource gives it): its bytes, then the end.
+xkit::VideoDecoder::Source streamOf(const char* name) {
+    auto bytes = std::make_shared<std::vector<uint8_t>>();
+    const int fd = ::open((std::string(XKIT_TEST_DATA "/") + name).c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd >= 0) {
+        uint8_t buf[4096];
+        for (ssize_t n; (n = ::read(fd, buf, sizeof buf)) > 0;) bytes->insert(bytes->end(), buf, buf + n);
+        ::close(fd);
+    }
+    return [bytes](int64_t offset, uint8_t* out, int64_t size) -> int64_t {
+        if (offset >= static_cast<int64_t>(bytes->size())) return 0;
+        const int64_t n = std::min<int64_t>(size, static_cast<int64_t>(bytes->size()) - offset);
+        std::memcpy(out, bytes->data() + offset, static_cast<size_t>(n));
+        return n;
+    };
+}
 
 }  // namespace
 
@@ -141,4 +160,49 @@ TEST(VideoDecoder, StreamChangesSize) {
     EXPECT_EQ(w, 32u);
     EXPECT_EQ(h, 24u);
     EXPECT_EQ(rgba.size(), size_t{32} * 24 * 4);
+}
+
+// Sound in a stream apart from the pictures' (a MediaSource's audio SourceBuffer): heard
+// as it plays.
+TEST(VideoDecoder, SoundFromAStreamApart) {
+    xkit::VideoDecoder d;
+    d.setAudioSource(streamOf("audio_only.mp4"));
+    ASSERT_TRUE(d.open(streamOf("video_only.mp4"), -1, "media.mp4"));
+    ASSERT_TRUE(d.hasAudio());
+    const int ring_fd = d.attachAudio();
+    ASSERT_GE(ring_fd, 0);
+    const size_t bytes = d.audioRingBytes();
+    void* map = ::mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, ring_fd, 0);
+    ::close(ring_fd);
+    ASSERT_NE(map, MAP_FAILED);
+    auto* header = static_cast<shared::AudioRingHeader*>(map);
+    const auto* samples = reinterpret_cast<const int16_t*>(static_cast<uint8_t*>(map) + sizeof(shared::AudioRingHeader));
+    const size_t ring_n = (bytes - sizeof(shared::AudioRingHeader)) / sizeof(int16_t);
+    std::atomic<bool> stop{false};
+    std::atomic<int> loud{0};
+    std::thread mixer([&] {
+        const auto start = std::chrono::steady_clock::now();
+        uint64_t played = 0;
+        while (!stop.load()) {
+            for (size_t i = 0; i < 2048; ++i)
+                if (std::abs(samples[(played + i) % ring_n]) > 2000) ++loud;
+            played += 2048;
+            __atomic_store_n(&header->played_samples, played, __ATOMIC_RELEASE);
+            std::this_thread::sleep_until(start + std::chrono::microseconds(static_cast<int64_t>(played / 2 * 1e6 / 44100)));
+        }
+    });
+    d.setMuted(false);
+    d.play();
+    std::this_thread::sleep_for(std::chrono::milliseconds(700));
+    stop = true;
+    mixer.join();
+    ::munmap(map, bytes);
+    EXPECT_GT(loud.load(), 10000) << "the tone was heard";
+}
+
+// Without one: the video's own (none here), silent.
+TEST(VideoDecoder, NoSoundApartIsSilent) {
+    xkit::VideoDecoder d;
+    ASSERT_TRUE(d.open(streamOf("video_only.mp4"), -1, "media.mp4"));
+    EXPECT_FALSE(d.hasAudio());
 }

@@ -38,6 +38,9 @@ public:
     // than from 0, and sought by decoding on to the time (not back).
     using Source = std::function<int64_t(int64_t offset, uint8_t* out, int64_t size)>;
     bool open(Source read, int64_t total, const std::string& name) noexcept;
+    // Before open(): its sound comes from another stream (read as a stream, as above),
+    // not from the video's own: a MediaSource with sound and pictures in buffers apart.
+    void setAudioSource(Source read) noexcept { audio_source_ = std::move(read); }
 
     void play() noexcept;
     void pause() noexcept;
@@ -83,8 +86,11 @@ private:
     [[nodiscard]] uint64_t played() const noexcept;
     void publish(double at) noexcept;
     void rewind() noexcept;
+    void openAudioApart(Ff& f, Source read) noexcept;
 
     std::unique_ptr<Ff> ff_;
+    Source audio_source_;
+    void pumpAudio(double until) noexcept;   // the sound apart decoded (and written) up to `until`
     std::thread thread_;
     std::atomic<bool> quit_{false}, playing_{false}, ended_{false}, loop_{false};
     std::atomic<double> position_{0}, seek_to_{-1}, rate_{1}, volume_{1};
