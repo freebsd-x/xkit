@@ -41,6 +41,13 @@ public:
     // Before open(): its sound comes from another stream (read as a stream, as above),
     // not from the video's own: a MediaSource with sound and pictures in buffers apart.
     void setAudioSource(Source read) noexcept { audio_source_ = std::move(read); }
+    // Before open(), for a stream: how to read it (and the sound apart) from a time on,
+    // as seek() then does (else a stream is sought by decoding on to the time).
+    using SeekSource = std::function<Source(double seconds)>;
+    void setStreamSeek(SeekSource video, SeekSource audio = nullptr) noexcept {
+        seek_video_ = std::move(video);
+        seek_audio_ = std::move(audio);
+    }
 
     void play() noexcept;
     void pause() noexcept;
@@ -91,6 +98,8 @@ private:
 
     std::unique_ptr<Ff> ff_;
     Source audio_source_;
+    SeekSource seek_video_, seek_audio_;
+    bool reopenStream(Source read) noexcept;   // (the decoding thread's)
     void pumpAudio(double until) noexcept;   // the sound apart decoded (and written) up to `until`
     std::thread thread_;
     std::atomic<bool> quit_{false}, playing_{false}, ended_{false}, loop_{false};

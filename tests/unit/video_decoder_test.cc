@@ -206,3 +206,61 @@ TEST(VideoDecoder, NoSoundApartIsSilent) {
     ASSERT_TRUE(d.open(streamOf("video_only.mp4"), -1, "media.mp4"));
     EXPECT_FALSE(d.hasAudio());
 }
+
+// A stream sought back, as a page's MediaSource is: read again from the fragment with that
+// time (four of 0.4 s here, each from a key frame), not decoded on from where it was.
+TEST(VideoDecoder, StreamSoughtBackReadsFromItsFragment) {
+    const int fd = ::open(XKIT_TEST_DATA "/frags.mp4", O_RDONLY | O_CLOEXEC);
+    ASSERT_GE(fd, 0);
+    auto bytes = std::make_shared<std::vector<uint8_t>>();
+    uint8_t buf[4096];
+    for (ssize_t n; (n = ::read(fd, buf, sizeof buf)) > 0;) bytes->insert(bytes->end(), buf, buf + n);
+    ::close(fd);
+    // Where each fragment (moof) starts; the init segment is what's before the first.
+    std::vector<size_t> moofs;
+    for (size_t at = 0; at + 8 <= bytes->size();) {
+        const size_t size = (size_t{(*bytes)[at]} << 24) | (size_t{(*bytes)[at + 1]} << 16) | (size_t{(*bytes)[at + 2]} << 8) | (*bytes)[at + 3];
+        if (std::memcmp(bytes->data() + at + 4, "moof", 4) == 0) moofs.push_back(at);
+        if (size < 8) break;
+        at += size;
+    }
+    ASSERT_EQ(moofs.size(), 4u);
+    const auto from = [bytes](size_t skip_from, size_t skip_to) -> xkit::VideoDecoder::Source {
+        return [bytes, skip_from, skip_to](int64_t offset, uint8_t* out, int64_t size) -> int64_t {
+            // The bytes with [skip_from, skip_to) left out: the init, then a later fragment on.
+            const auto total = static_cast<int64_t>(bytes->size() - (skip_to - skip_from));
+            if (offset >= total) return 0;
+            const int64_t n = std::min<int64_t>(size, total - offset);
+            for (int64_t i = 0; i < n; ++i) {
+                const auto o = static_cast<size_t>(offset + i);
+                out[i] = (*bytes)[o < skip_from ? o : o + (skip_to - skip_from)];
+            }
+            return n;
+        };
+    };
+    std::atomic<int> sought{0};
+    xkit::VideoDecoder d;
+    std::atomic<int> frames{0};
+    d.on_frame = [&frames] { ++frames; };
+    d.setStreamSeek([&, from](double t) {
+        ++sought;
+        const size_t i = std::min<size_t>(3, static_cast<size_t>(t / 0.4 + 1e-6));
+        return from(moofs[0], moofs[i]);
+    });
+    ASSERT_TRUE(d.open(from(0, 0), -1, "media.mp4"));
+    d.seek(1.3);   // forward: in the last fragment
+    EXPECT_NEAR(d.position(), 1.3, 0.01);   // (said at once)
+    for (int i = 0; i < 40 && sought.load() < 1; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));   // (decoded on to it)
+    d.seek(0.1);   // back
+    for (int i = 0; i < 40 && sought.load() < 2; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    EXPECT_EQ(sought.load(), 2);
+    EXPECT_FALSE(d.ended());
+    frames = 0;
+    d.play();
+    for (int i = 0; i < 80 && !d.ended(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    EXPECT_TRUE(d.ended());
+    // From 0.1 to 1.6 s at 25 a second: what's played after being sought back.
+    EXPECT_NEAR(frames.load(), 37, 2);
+}

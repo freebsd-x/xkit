@@ -268,6 +268,49 @@ void VideoDecoder::openAudioApart(Ff& f, Source read) noexcept {
     f.ain = std::move(in);
 }
 
+// A stream read again from elsewhere (sought): its demuxer made again over `read`, the
+// same decoders, flushed. False if it couldn't be (the old one's gone too: at its end).
+bool VideoDecoder::reopenStream(Source read) noexcept {
+    Ff& f = *ff_;
+    if (f.fmt) avformat_close_input(&f.fmt);
+    if (f.io) {
+        av_freep(&f.io->buffer);
+        avio_context_free(&f.io);
+    }
+    f.read = std::move(read);
+    f.pos = 0;
+    constexpr int kBufferSize = 64 * 1024;
+    auto* buffer = static_cast<uint8_t*>(av_malloc(kBufferSize));
+    if (!buffer) return false;
+    f.io = avio_alloc_context(buffer, kBufferSize, 0, &f, &Ff::readPacket, nullptr, nullptr);
+    if (!f.io) {
+        av_free(buffer);
+        return false;
+    }
+    f.io->seekable = 0;
+    f.fmt = avformat_alloc_context();
+    if (!f.fmt) return false;
+    f.fmt->pb = f.io;
+    f.fmt->flags |= AVFMT_FLAG_CUSTOM_IO;
+    f.fmt->probesize = 64 * 1024;
+    f.fmt->max_analyze_duration = 500'000;
+    if (avformat_open_input(&f.fmt, "media.mp4", nullptr, nullptr) < 0) return false;   // (it freed fmt)
+    if (avformat_find_stream_info(f.fmt, nullptr) < 0) return false;
+    const int stream = av_find_best_stream(f.fmt, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
+    if (stream < 0) return false;
+    f.stream = stream;
+    f.st = f.fmt->streams[stream];
+    f.tb = av_q2d(f.st->time_base);
+    avcodec_flush_buffers(f.codec);
+    if (f.aud && !f.ain) {   // its own sound, in the same stream
+        const int as = av_find_best_stream(f.fmt, AVMEDIA_TYPE_AUDIO, -1, stream, nullptr, 0);
+        f.aud_stream = as;
+        if (as >= 0) f.aud_tb = av_q2d(f.fmt->streams[as]->time_base);
+        avcodec_flush_buffers(f.aud);
+    }
+    return true;
+}
+
 // The sound apart: decoded on until `until` (and written where it falls, when it's heard).
 void VideoDecoder::pumpAudio(double until) noexcept {
     Ff& f = *ff_;
@@ -405,6 +448,7 @@ void VideoDecoder::pause() noexcept { playing_ = false; }
 
 void VideoDecoder::seek(double seconds) noexcept {
     seek_to_ = std::max(0.0, seconds);
+    position_ = seek_to_.load();   // (where it is from now on, as a page's currentTime has it)
     ended_ = false;
 }
 
@@ -494,6 +538,24 @@ void VideoDecoder::run() noexcept {
             if (!f.streaming && av_seek_frame(f.fmt, -1, static_cast<int64_t>((to + f.start) * AV_TIME_BASE), AVSEEK_FLAG_BACKWARD) >= 0) {
                 avcodec_flush_buffers(f.codec);
                 if (f.aud) avcodec_flush_buffers(f.aud);
+            }
+            // A stream: read again from the fragment with that time (it may wait for the page
+            // to append it); and the sound apart from there too.
+            if (f.streaming && seek_video_) {
+                if (Source from = seek_video_(to); !from || !reopenStream(std::move(from))) {
+                    playing_ = false;
+                    ended_ = true;
+                    position_ = to;
+                    continue;
+                }
+                if (f.ain && seek_audio_)
+                    if (Source sound = seek_audio_(to)) {
+                        f.ain.reset();
+                        if (f.aud) avcodec_free_context(&f.aud);
+                        if (f.swr) swr_free(&f.swr);
+                        if (f.aud_frame) av_frame_free(&f.aud_frame);
+                        openAudioApart(f, std::move(sound));
+                    }
             }
             silenceAhead();
             // From the key frame before it to the frame at that time, shown.
