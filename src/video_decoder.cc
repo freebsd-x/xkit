@@ -33,6 +33,33 @@ struct VideoDecoder::Ff {
     AVFormatContext* fmt = nullptr;
     AVCodecContext* codec = nullptr;
     SwsContext* sws = nullptr;
+    int sws_w = 0, sws_h = 0, sws_fmt = -1;   // what it was made to scale from
+    uint32_t out_w = 0, out_h = 0;            // and to
+    AVStream* st = nullptr;
+    // The scaler for pictures of this size and format (made again when they change):
+    // shown at their sample aspect ratio, no wider than kMaxWidth.
+    bool scaleFrom(int w, int h, int format) noexcept {
+        if (sws && w == sws_w && h == sws_h && format == sws_fmt) return true;
+        if (w <= 0 || h <= 0 || format < 0) return false;
+        uint32_t ow = static_cast<uint32_t>(w), oh = static_cast<uint32_t>(h);
+        const AVRational sar = av_guess_sample_aspect_ratio(fmt, st, nullptr);
+        if (sar.num > 0 && sar.den > 0 && sar.num != sar.den) ow = static_cast<uint32_t>(static_cast<double>(ow) * sar.num / sar.den);
+        if (ow > kMaxWidth) {
+            oh = std::max<uint32_t>(1, static_cast<uint32_t>(static_cast<uint64_t>(oh) * kMaxWidth / ow));
+            ow = kMaxWidth;
+        }
+        SwsContext* made = sws_getContext(w, h, static_cast<AVPixelFormat>(format), static_cast<int>(ow), static_cast<int>(oh), AV_PIX_FMT_RGBA,
+                                          SWS_BILINEAR, nullptr, nullptr, nullptr);
+        if (!made) return false;
+        if (sws) sws_freeContext(sws);
+        sws = made;
+        sws_w = w;
+        sws_h = h;
+        sws_fmt = format;
+        out_w = ow;
+        out_h = oh;
+        return true;
+    }
     AVFrame* frame = nullptr;
     AVPacket* pkt = nullptr;
     int stream = -1;
@@ -44,6 +71,7 @@ struct VideoDecoder::Ff {
     AVFrame* aud_frame = nullptr;
     double aud_tb = 0;
     double start = 0;   // the stream's first timestamp, which is 0 to a page
+    bool streaming = false;   // still coming: no size, no seeking (see open())
     ~Ff() {
         if (swr) swr_free(&swr);
         if (aud_frame) av_frame_free(&aud_frame);
@@ -61,8 +89,8 @@ struct VideoDecoder::Ff {
     }
     static int readPacket(void* opaque, uint8_t* buf, int size) {
         auto* f = static_cast<Ff*>(opaque);
-        if (f->pos >= f->total) return AVERROR_EOF;
-        const int64_t n = f->read(f->pos, buf, std::min<int64_t>(size, f->total - f->pos));
+        if (!f->streaming && f->pos >= f->total) return AVERROR_EOF;
+        const int64_t n = f->read(f->pos, buf, f->streaming ? size : std::min<int64_t>(size, f->total - f->pos));
         if (n == 0) return AVERROR_EOF;
         if (n < 0) return AVERROR(EIO);
         f->pos += n;
@@ -70,7 +98,7 @@ struct VideoDecoder::Ff {
     }
     static int64_t seekTo(void* opaque, int64_t offset, int whence) {
         auto* f = static_cast<Ff*>(opaque);
-        if (whence & AVSEEK_SIZE) return f->total;
+        if (whence & AVSEEK_SIZE) return f->streaming ? AVERROR(ENOSYS) : f->total;
         switch (whence & ~AVSEEK_FORCE) {
         case SEEK_SET: f->pos = offset; break;
         case SEEK_CUR: f->pos += offset; break;
@@ -177,14 +205,17 @@ bool VideoDecoder::open(int fd, const std::string& name) noexcept {
 }
 
 bool VideoDecoder::open(Source read, int64_t total, const std::string& name) noexcept {
-    if (ff_ || !read || total <= 0) return false;   // once
+    if (ff_ || !read || total == 0) return false;   // once
     auto ff = std::make_unique<Ff>();
     ff->read = std::move(read);
     ff->total = total;
+    ff->streaming = total < 0;
     constexpr int kBufferSize = 64 * 1024;
     auto* buffer = static_cast<uint8_t*>(av_malloc(kBufferSize));
     if (!buffer) return false;
-    ff->io = avio_alloc_context(buffer, kBufferSize, 0, ff.get(), &Ff::readPacket, nullptr, &Ff::seekTo);
+    // (A stream has no seeking at all: given a way to seek, FFmpeg sought back in one it
+    // was told wasn't seekable, and lost its place: "partial file" past the first 64 KB.)
+    ff->io = avio_alloc_context(buffer, kBufferSize, 0, ff.get(), &Ff::readPacket, nullptr, total < 0 ? nullptr : &Ff::seekTo);
     if (!ff->io) {
         av_free(buffer);
         return false;
@@ -193,6 +224,13 @@ bool VideoDecoder::open(Source read, int64_t total, const std::string& name) noe
     if (!ff->fmt) return false;
     ff->fmt->pb = ff->io;
     ff->fmt->flags |= AVFMT_FLAG_CUSTOM_IO;
+    if (ff->streaming) {
+        // Straight through; and no more read ahead to find what it is than it takes (what
+        // hasn't come yet would be waited for).
+        ff->io->seekable = 0;
+        ff->fmt->probesize = 64 * 1024;
+        ff->fmt->max_analyze_duration = 500'000;
+    }
     if (avformat_open_input(&ff->fmt, name.c_str(), nullptr, nullptr) < 0) return false;   // (it freed fmt)
     if (avformat_find_stream_info(ff->fmt, nullptr) < 0) return false;
     const AVCodec* codec = nullptr;
@@ -204,23 +242,17 @@ bool VideoDecoder::open(Source read, int64_t total, const std::string& name) noe
     ff->codec->thread_count = 0;
     if (avcodec_open2(ff->codec, codec, nullptr) < 0 || ff->codec->width <= 0 || ff->codec->height <= 0) return false;
     ff->tb = av_q2d(st->time_base);
-    ff->start = st->start_time != AV_NOPTS_VALUE ? static_cast<double>(st->start_time) * ff->tb : 0;
-    if (ff->fmt->duration != AV_NOPTS_VALUE) duration_ = static_cast<double>(ff->fmt->duration) / AV_TIME_BASE;
+    ff->start = st->start_time != AV_NOPTS_VALUE && !ff->streaming ? static_cast<double>(st->start_time) * ff->tb : 0;
+    if (ff->streaming) duration_ = 0;   // (the page's MediaSource says)
+    else if (ff->fmt->duration != AV_NOPTS_VALUE) duration_ = static_cast<double>(ff->fmt->duration) / AV_TIME_BASE;
     else if (st->duration != AV_NOPTS_VALUE) duration_ = static_cast<double>(st->duration) * ff->tb;
-    width_ = static_cast<uint32_t>(ff->codec->width);
-    height_ = static_cast<uint32_t>(ff->codec->height);
-    // (A sample aspect ratio other than square: the width it's shown at.)
-    const AVRational sar = av_guess_sample_aspect_ratio(ff->fmt, st, nullptr);
-    if (sar.num > 0 && sar.den > 0 && sar.num != sar.den) width_ = static_cast<uint32_t>(static_cast<double>(width_) * sar.num / sar.den);
-    if (width_ > kMaxWidth) {
-        height_ = std::max<uint32_t>(1, static_cast<uint32_t>(static_cast<uint64_t>(height_) * kMaxWidth / width_));
-        width_ = kMaxWidth;
-    }
-    ff->sws = sws_getContext(ff->codec->width, ff->codec->height, ff->codec->pix_fmt, static_cast<int>(width_), static_cast<int>(height_),
-                             AV_PIX_FMT_RGBA, SWS_BILINEAR, nullptr, nullptr, nullptr);
+    ff->st = st;
+    if (!ff->scaleFrom(ff->codec->width, ff->codec->height, ff->codec->pix_fmt)) return false;
+    width_ = ff->out_w;
+    height_ = ff->out_h;
     ff->frame = av_frame_alloc();
     ff->pkt = av_packet_alloc();
-    if (!ff->sws || !ff->frame || !ff->pkt) return false;
+    if (!ff->frame || !ff->pkt) return false;
     // Its sound, if any (and decodable): ready for when it's wanted.
     const AVCodec* acodec = nullptr;
     const int as = av_find_best_stream(ff->fmt, AVMEDIA_TYPE_AUDIO, -1, ff->stream, &acodec, 0);
@@ -272,10 +304,17 @@ void VideoDecoder::seek(double seconds) noexcept {
 }
 
 bool VideoDecoder::frame(uint64_t& version, std::vector<uint8_t>& rgba) noexcept {
+    uint32_t w = 0, h = 0;
+    return frame(version, rgba, w, h);
+}
+
+bool VideoDecoder::frame(uint64_t& version, std::vector<uint8_t>& rgba, uint32_t& width, uint32_t& height) noexcept {
     std::lock_guard lk(mu_);
     if (version_ == version || pixels_.empty()) return false;
     version = version_;
     rgba = pixels_;
+    width = pixels_w_;
+    height = pixels_h_;
     return true;
 }
 
@@ -310,22 +349,28 @@ bool VideoDecoder::next(double& at, bool with_audio) noexcept {
 // That frame, shown: what frame() gives from now on.
 void VideoDecoder::publish(double at) noexcept {
     Ff& f = *ff_;
-    std::vector<uint8_t> out(static_cast<size_t>(width_) * height_ * 4);
+    // (Adaptive streaming changes size as it goes: a scaler for what this one is.)
+    if (!f.scaleFrom(f.frame->width, f.frame->height, f.frame->format)) return;
+    std::vector<uint8_t> out(static_cast<size_t>(f.out_w) * f.out_h * 4);
     uint8_t* dst[4] = {out.data(), nullptr, nullptr, nullptr};
-    const int stride[4] = {static_cast<int>(width_ * 4), 0, 0, 0};
-    sws_scale(f.sws, f.frame->data, f.frame->linesize, 0, f.codec->height, dst, stride);
+    const int stride[4] = {static_cast<int>(f.out_w * 4), 0, 0, 0};
+    sws_scale(f.sws, f.frame->data, f.frame->linesize, 0, f.frame->height, dst, stride);
     {
         std::lock_guard lk(mu_);
         pixels_ = std::move(out);
+        pixels_w_ = f.out_w;
+        pixels_h_ = f.out_h;
         ++version_;
     }
+    width_ = f.out_w;
+    height_ = f.out_h;
     position_ = at;
     if (on_frame) on_frame();
 }
 
 // Back to the start of the file.
 void VideoDecoder::rewind() noexcept {
-    av_seek_frame(ff_->fmt, -1, static_cast<int64_t>(ff_->start * AV_TIME_BASE), AVSEEK_FLAG_BACKWARD);
+    if (ff_->streaming || av_seek_frame(ff_->fmt, -1, static_cast<int64_t>(ff_->start * AV_TIME_BASE), AVSEEK_FLAG_BACKWARD) < 0) return;
     avcodec_flush_buffers(ff_->codec);
     if (ff_->aud) avcodec_flush_buffers(ff_->aud);
 }
@@ -339,9 +384,10 @@ void VideoDecoder::run() noexcept {
     bool was_playing = false;
     while (!quit_.load()) {
         if (const double to = seek_to_.exchange(-1); to >= 0) {
-            av_seek_frame(f.fmt, -1, static_cast<int64_t>((to + f.start) * AV_TIME_BASE), AVSEEK_FLAG_BACKWARD);
-            avcodec_flush_buffers(f.codec);
-            if (f.aud) avcodec_flush_buffers(f.aud);
+            if (!f.streaming && av_seek_frame(f.fmt, -1, static_cast<int64_t>((to + f.start) * AV_TIME_BASE), AVSEEK_FLAG_BACKWARD) >= 0) {
+                avcodec_flush_buffers(f.codec);
+                if (f.aud) avcodec_flush_buffers(f.aud);
+            }
             silenceAhead();
             // From the key frame before it to the frame at that time, shown.
             double at = 0;
@@ -380,11 +426,12 @@ void VideoDecoder::run() noexcept {
                 // Its sound from here: read again from the key frame before this point (what
                 // was read before the sound was wanted went unheard; a file often has the
                 // sound for a stretch ahead of its pictures).
-                av_seek_frame(f.fmt, -1, static_cast<int64_t>((pts_start + f.start) * AV_TIME_BASE), AVSEEK_FLAG_BACKWARD);
-                avcodec_flush_buffers(f.codec);
-                if (f.aud) avcodec_flush_buffers(f.aud);
+                if (!f.streaming && av_seek_frame(f.fmt, -1, static_cast<int64_t>((pts_start + f.start) * AV_TIME_BASE), AVSEEK_FLAG_BACKWARD) >= 0) {
+                    avcodec_flush_buffers(f.codec);
+                    if (f.aud) avcodec_flush_buffers(f.aud);
+                }
                 double at = 0;
-                while (!quit_.load() && next(at, true))
+                while (!f.streaming && !quit_.load() && next(at, true))
                     if (at + 0.001 >= pts_start) break;   // (the picture already shown: the next one comes next)
             }
         }

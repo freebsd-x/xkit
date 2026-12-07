@@ -33,6 +33,9 @@ public:
     // The same, read through `read` (up to `size` bytes at `offset` into `out`; how many,
     // 0 at the end, negative on an error), of `total` bytes: a video read from the network
     // a part at a time. Called on the decoding thread (and on this one, while opening).
+    // A `total` below 0: a stream still coming (a page's MediaSource), read straight
+    // through as it comes (`read` waits for it), its times as the stream has them rather
+    // than from 0, and sought by decoding on to the time (not back).
     using Source = std::function<int64_t(int64_t offset, uint8_t* out, int64_t size)>;
     bool open(Source read, int64_t total, const std::string& name) noexcept;
 
@@ -57,11 +60,14 @@ public:
     [[nodiscard]] bool ended() const noexcept { return ended_.load(); }
     [[nodiscard]] double position() const noexcept { return position_.load(); }
     [[nodiscard]] double duration() const noexcept { return duration_; }
-    [[nodiscard]] uint32_t width() const noexcept { return width_; }
-    [[nodiscard]] uint32_t height() const noexcept { return height_; }
+    // (Its size now: a stream may change size as it goes.)
+    [[nodiscard]] uint32_t width() const noexcept { return width_.load(); }
+    [[nodiscard]] uint32_t height() const noexcept { return height_.load(); }
 
     // The latest frame, if it's newer than `version` (which is then moved on).
     bool frame(uint64_t& version, std::vector<uint8_t>& rgba) noexcept;
+    // And its size.
+    bool frame(uint64_t& version, std::vector<uint8_t>& rgba, uint32_t& width, uint32_t& height) noexcept;
 
     // Called on the decoding thread: a new frame is ready; playback came to the end
     // (not when looping).
@@ -92,9 +98,10 @@ private:
     uint64_t audio_seen_ = 0;    // the played count last seen, and when it was
     std::chrono::steady_clock::time_point audio_seen_at_{};
     double duration_ = 0;
-    uint32_t width_ = 0, height_ = 0;
+    std::atomic<uint32_t> width_{0}, height_{0};
     std::mutex mu_;
     std::vector<uint8_t> pixels_;
+    uint32_t pixels_w_ = 0, pixels_h_ = 0;   // (with mu_)
     uint64_t version_ = 0;
 };
 

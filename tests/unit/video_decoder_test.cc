@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -12,6 +13,7 @@
 #include <sys/mman.h>
 #include <thread>
 #include <unistd.h>
+#include <vector>
 
 #include "shared/protocol.h"
 #include "xkit/video_decoder.h"
@@ -100,4 +102,43 @@ TEST(VideoDecoder, MutedWritesNoSound) {
     ::munmap(map, bytes);
     EXPECT_EQ(nonzero, 0u);
     EXPECT_GT(d.position(), 0.1);   // (playing, by the clock)
+}
+
+// A stream (no size, no seeking: what a page's MediaSource gives) that changes size as it
+// goes, as adaptive streaming does: 64x48 for 0.4 s, then a new initialization segment and
+// 32x24. Each picture comes at its own size.
+TEST(VideoDecoder, StreamChangesSize) {
+    const int fd = ::open(XKIT_TEST_DATA "/resize.mp4", O_RDONLY | O_CLOEXEC);
+    ASSERT_GE(fd, 0);
+    std::vector<uint8_t> bytes(16384);
+    const ssize_t got = ::read(fd, bytes.data(), bytes.size());
+    ::close(fd);
+    ASSERT_GT(got, 0);
+    bytes.resize(static_cast<size_t>(got));
+    xkit::VideoDecoder d;
+    std::atomic<int> frames{0};
+    d.on_frame = [&frames] { ++frames; };   // (the first comes as it opens)
+    ASSERT_TRUE(d.open(
+        [&bytes](int64_t offset, uint8_t* out, int64_t size) -> int64_t {
+            if (offset >= static_cast<int64_t>(bytes.size())) return 0;
+            const int64_t n = std::min<int64_t>(size, static_cast<int64_t>(bytes.size()) - offset);
+            std::memcpy(out, bytes.data() + offset, static_cast<size_t>(n));
+            return n;
+        },
+        -1, "media.mp4"));
+    EXPECT_EQ(d.width(), 64u);
+    EXPECT_EQ(d.height(), 48u);
+    d.play();
+    for (int i = 0; i < 50 && !d.ended(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    EXPECT_TRUE(d.ended());
+    EXPECT_EQ(frames.load(), 20);
+    EXPECT_EQ(d.width(), 32u);
+    EXPECT_EQ(d.height(), 24u);
+    uint64_t version = 0;
+    std::vector<uint8_t> rgba;
+    uint32_t w = 0, h = 0;
+    ASSERT_TRUE(d.frame(version, rgba, w, h));
+    EXPECT_EQ(w, 32u);
+    EXPECT_EQ(h, 24u);
+    EXPECT_EQ(rgba.size(), size_t{32} * 24 * 4);
 }
