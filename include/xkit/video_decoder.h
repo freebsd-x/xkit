@@ -67,7 +67,8 @@ public:
     [[nodiscard]] uint32_t width() const noexcept { return width_.load(); }
     [[nodiscard]] uint32_t height() const noexcept { return height_.load(); }
 
-    // The latest frame, if it's newer than `version` (which is then moved on).
+    // The latest frame, if it's newer than `version` (which is then moved on): handed over,
+    // not copied (asked again before a newer one comes, there's none).
     bool frame(uint64_t& version, std::vector<uint8_t>& rgba) noexcept;
     // And its size.
     bool frame(uint64_t& version, std::vector<uint8_t>& rgba, uint32_t& width, uint32_t& height) noexcept;

@@ -417,7 +417,8 @@ bool VideoDecoder::frame(uint64_t& version, std::vector<uint8_t>& rgba, uint32_t
     std::lock_guard lk(mu_);
     if (version_ == version || pixels_.empty()) return false;
     version = version_;
-    rgba = pixels_;
+    rgba = std::move(pixels_);
+    pixels_.clear();
     width = pixels_w_;
     height = pixels_h_;
     return true;
