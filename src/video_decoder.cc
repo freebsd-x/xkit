@@ -301,6 +301,21 @@ bool VideoDecoder::reopenStream(Source read) noexcept {
     f.stream = stream;
     f.st = f.fmt->streams[stream];
     f.tb = av_q2d(f.st->time_base);
+    // Its decoder made again from what this stream says: read from another initialization
+    // segment (another quality, dash.js's, its SPS/PPS its own), the last one's parameters
+    // decode it to smears.
+    if (const AVCodec* codec = avcodec_find_decoder(f.st->codecpar->codec_id)) {
+        AVCodecContext* c = avcodec_alloc_context3(codec);
+        if (c && avcodec_parameters_to_context(c, f.st->codecpar) >= 0) {
+            c->thread_count = 0;
+            if (avcodec_open2(c, codec, nullptr) >= 0) {
+                avcodec_free_context(&f.codec);
+                f.codec = c;
+                c = nullptr;
+            }
+        }
+        if (c) avcodec_free_context(&c);
+    }
     avcodec_flush_buffers(f.codec);
     if (f.aud && !f.ain) {   // its own sound, in the same stream
         const int as = av_find_best_stream(f.fmt, AVMEDIA_TYPE_AUDIO, -1, stream, nullptr, 0);
