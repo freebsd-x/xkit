@@ -216,7 +216,14 @@ public:
         for (size_t i = 0; same && i < new_children.size(); ++i)
             if (children_elements_[i]->sourceWidget() != new_children[i]) same = false;
         if (same) {
-            for (auto& child : children_elements_) child->syncState();
+            // A stack's hidden layers (the shell's closed popups) are brought up to
+            // date when they're shown, not every frame until then.
+            const bool stacked = std::dynamic_pointer_cast<StackWidget>(widget_) != nullptr;
+            for (size_t i = 0; i < new_children.size(); ++i) {
+                const auto& child = children_elements_[i];
+                if (stacked && !new_children[i]->isVisible() && !child->getRenderNode()->isVisible()) continue;
+                child->syncState();
+            }
             return;
         }
 

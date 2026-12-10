@@ -10,6 +10,7 @@
 #include "shared/protocol.h"
 #include <vector>
 #include <memory>
+#include <optional>
 #include <iostream>
 #include <algorithm>
 #include <span>
@@ -118,6 +119,16 @@ public:
             size_ = performLayout(constraints);
         }
         return size_;
+    }
+
+    // layout(), but while hidden the size it last had in the same space stands: the
+    // desktop shell's hundred-odd closed popups were laid out every frame, nearly all
+    // it spent its time on. (Shown again, it's laid out before it's drawn.)
+    [[nodiscard]] Size layoutIfShown(const Constraints& constraints) noexcept {
+        if (!visible_ && hidden_in_ && *hidden_in_ == constraints) return size_;
+        hidden_in_.reset();
+        if (!visible_) hidden_in_ = constraints;
+        return layout(constraints);
     }
 
     [[nodiscard]] virtual Size performLayout(const Constraints& constraints) noexcept = 0;
@@ -375,6 +386,7 @@ protected:
     StackAnchor stack_anchor_{StackAnchor::Inherit};
     float min_touch_{0.0f};
     bool visible_{true};
+    std::optional<Constraints> hidden_in_;   // laid out in this since it was hidden
 
     // Flex container properties
     float gap_{0.0f};
@@ -1052,7 +1064,7 @@ public:
         // desktop) still expand to the max and fill as before.
         Constraints childC{0.0f, constraints.max_width_, 0.0f, constraints.max_height_};
         for (auto& child : children_) {
-            Size s = child->layout(childC);
+            Size s = child->layoutIfShown(childC);
             maxSize.width_ = std::max(maxSize.width_, s.width_);
             maxSize.height_ = std::max(maxSize.height_, s.height_);
 

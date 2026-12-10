@@ -70,6 +70,8 @@ struct Constraints {
     float min_height_{0.0f};
     float max_height_{0.0f};
 
+    bool operator==(const Constraints&) const = default;
+
     [[nodiscard]] constexpr Constraints constrain(const Constraints& childConstraints) const noexcept {
         return {
             .min_width_ = std::max(min_width_, std::min(childConstraints.min_width_, max_width_)),

@@ -1,4 +1,5 @@
 #include "xkit/layout.h"
+#include "xkit/render_node.h"
 #include <gtest/gtest.h>
 
 namespace fbx::xkit::testing {
@@ -89,3 +90,41 @@ static_assert(Size{10.0f, 10.0f} == Size{10.0f, 10.0f}, "Constexpr Size equality
 static_assert(Offset{5.0f, 5.0f} == Offset{5.0f, 5.0f}, "Constexpr Offset equality failed");
 
 } // namespace fbx::xkit::testing
+
+// ─── A stack's hidden children ────────────────────────────────────────────────
+
+namespace {
+class CountingNode : public fbx::xkit::RenderNode {
+public:
+    int layouts = 0;
+    fbx::xkit::Size wants{50, 20};
+    fbx::xkit::Size performLayout(const fbx::xkit::Constraints& c) noexcept override { ++layouts; return c.clamp(wants); }
+    void paintSelf(fbx::xrender::DisplayList&, fbx::xkit::Offset) noexcept override {}
+};
+}  // namespace
+
+TEST(StackLayout, AHiddenChildIsLaidOutOnceUntilShown) {
+    auto stack = std::make_shared<fbx::xkit::RenderStack>();
+    auto popup = std::make_shared<CountingNode>();
+    stack->addChild(popup);
+    const fbx::xkit::Constraints c{0, 800, 0, 600};
+    popup->setVisibility(false);
+    (void)stack->layout(c);
+    (void)stack->layout(c);
+    (void)stack->layout(c);
+    EXPECT_EQ(1, popup->layouts);
+    EXPECT_FLOAT_EQ(50, stack->getSize().width_);   // it takes its room as before
+    popup->wants = {90, 30};
+    popup->setVisibility(true);
+    (void)stack->layout(c);
+    (void)stack->layout(c);
+    EXPECT_EQ(3, popup->layouts);
+    EXPECT_FLOAT_EQ(90, popup->getSize().width_);
+    popup->wants = {70, 30};
+    popup->setVisibility(false);
+    (void)stack->layout(c);
+    EXPECT_FLOAT_EQ(70, popup->getSize().width_);
+    (void)stack->layout({0, 60, 0, 600});            // less room: again
+    EXPECT_FLOAT_EQ(60, popup->getSize().width_);
+    EXPECT_EQ(5, popup->layouts);
+}
