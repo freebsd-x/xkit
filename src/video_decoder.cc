@@ -1,5 +1,7 @@
 #include "xkit/video_decoder.h"
 
+#include "xkit/media_file.h"
+
 #include <algorithm>
 #include <chrono>
 #include <cerrno>
@@ -63,6 +65,8 @@ struct VideoDecoder::Ff {
     AVFrame* frame = nullptr;
     AVPacket* pkt = nullptr;
     int stream = -1;
+    bool turned = false;       // to be turned or mirrored as matrix says
+    int32_t matrix[9] = {};
     double tb = 0;
     // Its sound, if it has any: decoded and made 44100 Hz stereo 16-bit.
     int aud_stream = -1;
@@ -410,8 +414,15 @@ bool VideoDecoder::open(Source read, int64_t total, const std::string& name) noe
     else if (st->duration != AV_NOPTS_VALUE) duration_ = static_cast<double>(st->duration) * ff->tb;
     ff->st = st;
     if (!ff->scaleFrom(ff->codec->width, ff->codec->height, ff->codec->pix_fmt)) return false;
-    width_ = ff->out_w;
-    height_ = ff->out_h;
+    // (Taken sideways, by a phone: how to turn it, to show it.)
+    if (const AVPacketSideData* side = av_packet_side_data_get(st->codecpar->coded_side_data, st->codecpar->nb_coded_side_data, AV_PKT_DATA_DISPLAYMATRIX);
+        side && side->size >= sizeof ff->matrix) {
+        std::memcpy(ff->matrix, side->data, sizeof ff->matrix);
+        ff->turned = true;
+    }
+    const bool turns = ff->turned && displayMatrixTurns(ff->matrix);
+    width_ = turns ? ff->out_h : ff->out_w;
+    height_ = turns ? ff->out_w : ff->out_h;
     ff->frame = av_frame_alloc();
     ff->pkt = av_packet_alloc();
     if (!ff->frame || !ff->pkt) return false;
@@ -521,15 +532,17 @@ void VideoDecoder::publish(double at) noexcept {
     uint8_t* dst[4] = {out.data(), nullptr, nullptr, nullptr};
     const int stride[4] = {static_cast<int>(f.out_w * 4), 0, 0, 0};
     sws_scale(f.sws, f.frame->data, f.frame->linesize, 0, f.frame->height, dst, stride);
+    uint32_t w = f.out_w, h = f.out_h;
+    if (f.turned) (void)applyDisplayMatrix(f.matrix, out, w, h);
     {
         std::lock_guard lk(mu_);
         pixels_ = std::move(out);
-        pixels_w_ = f.out_w;
-        pixels_h_ = f.out_h;
+        pixels_w_ = w;
+        pixels_h_ = h;
         ++version_;
     }
-    width_ = f.out_w;
-    height_ = f.out_h;
+    width_ = w;
+    height_ = h;
     position_ = at;
     if (on_frame) on_frame();
 }
@@ -621,6 +634,13 @@ void VideoDecoder::run() noexcept {
         }
         double at = 0;
         if (!next(at, audio_clock_)) {
+            // (The last frame, for as long as it's to be shown.)
+            const double left = std::max(duration_ > 0 ? (duration_ - pts_start) / rate_.load() : 0.0, 0.01);
+            const auto over = wall_start + std::chrono::duration_cast<clock::duration>(std::chrono::duration<double>(left));
+            const auto shown = [&] { return quit_.load() || seek_to_.load() >= 0 || !playing_.load() || resync_.load(); };
+            while (!shown() && clock::now() < over)
+                std::this_thread::sleep_for(std::min<clock::duration>(over - clock::now(), std::chrono::milliseconds(20)));
+            if (shown()) continue;
             rewind();
             if (loop_.load()) {
                 position_ = 0;

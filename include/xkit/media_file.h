@@ -24,6 +24,13 @@ void closeMediaFd(AVFormatContext*& ctx) noexcept;
                                  uint32_t& width, uint32_t& height, std::string& error,
                                  uint32_t max_dim = 4096) noexcept;
 
+// A picture turned and mirrored as its file says to show it (a phone's photo or video,
+// taken sideways): `matrix` is FFmpeg's display matrix. Quarter turns and mirrorings
+// only; anything else leaves it as it is. True if width and height changed places.
+bool applyDisplayMatrix(const int32_t* matrix, std::vector<uint8_t>& rgba, uint32_t& width, uint32_t& height);
+// Whether it would change places of width and height.
+[[nodiscard]] bool displayMatrixTurns(const int32_t* matrix) noexcept;
+
 // The whole file; false on a read error. Stops at max_bytes and fails.
 [[nodiscard]] bool readAllFd(int fd, std::string& out, size_t max_bytes = 256u << 20) noexcept;
 

@@ -9,6 +9,7 @@ extern "C" {
 
 #include <algorithm>
 #include <cerrno>
+#include <cstring>
 #include <memory>
 #include <new>
 #include <sys/stat.h>
@@ -160,7 +161,38 @@ bool decodeImageFd(int fd, const std::string& name, std::vector<uint8_t>& rgba, 
     sws_freeContext(sws);
     rgba.resize(image_bytes);
     if (rows <= 0) { error = "unsupported pixel format"; return false; }
+    if (const AVFrameSideData* side = av_frame_get_side_data(done.frame, AV_FRAME_DATA_DISPLAYMATRIX); side && side->size >= 9 * sizeof(int32_t))
+        (void)applyDisplayMatrix(reinterpret_cast<const int32_t*>(side->data), rgba, width, height);
     return true;
+}
+
+bool displayMatrixTurns(const int32_t* m) noexcept {
+    // (x, y) goes to (m0 x + m3 y, m1 x + m4 y).
+    return m[0] == 0 && m[4] == 0 && m[1] != 0 && m[3] != 0;
+}
+
+bool applyDisplayMatrix(const int32_t* m, std::vector<uint8_t>& rgba, uint32_t& width, uint32_t& height) {
+    const bool turns = displayMatrixTurns(m);
+    if (!turns && !(m[1] == 0 && m[3] == 0 && m[0] != 0 && m[4] != 0)) return false;
+    const size_t w = width, h = height;
+    if (rgba.size() < w * h * 4) return false;
+    // Which way across and down the picture runs, shown.
+    const bool mirror_x = (turns ? m[3] : m[0]) < 0, mirror_y = (turns ? m[1] : m[4]) < 0;
+    if (!turns && !mirror_x && !mirror_y) return false;
+    const size_t ow = turns ? h : w, oh = turns ? w : h;
+    std::vector<uint8_t> out(w * h * 4);
+    for (size_t y = 0; y < oh; ++y) {
+        const size_t v = mirror_y ? oh - 1 - y : y;
+        for (size_t x = 0; x < ow; ++x) {
+            const size_t u = mirror_x ? ow - 1 - x : x;
+            const size_t from = turns ? u * w + v : v * w + u;   // (across shown is down the picture, turned)
+            std::memcpy(&out[(y * ow + x) * 4], &rgba[from * 4], 4);
+        }
+    }
+    rgba = std::move(out);
+    width = static_cast<uint32_t>(ow);
+    height = static_cast<uint32_t>(oh);
+    return turns;
 }
 
 bool readAllFd(int fd, std::string& out, size_t max_bytes) noexcept {
