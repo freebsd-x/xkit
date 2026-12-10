@@ -87,12 +87,7 @@ VulkanEngine::~VulkanEngine() {
     if (device_) {
         vkDeviceWaitIdle(device_);
         if (render_fence_) vkDestroyFence(device_, render_fence_, nullptr);
-        for (int b = 0; b < kBufferCount; ++b) {
-            if (framebuffer_[b]) vkDestroyFramebuffer(device_, framebuffer_[b], nullptr);
-            if (render_view_[b]) vkDestroyImageView(device_, render_view_[b], nullptr);
-            if (render_target_[b]) vkDestroyImage(device_, render_target_[b], nullptr);
-            if (render_memory_[b]) vkFreeMemory(device_, render_memory_[b], nullptr);
-        }
+        for (RenderTarget& t : targets_) destroyTarget(t);
         if (command_buffer_) vkFreeCommandBuffers(device_, command_pool_, 1, &command_buffer_);
         if (command_pool_) vkDestroyCommandPool(device_, command_pool_, nullptr);
         if (render_pass_) vkDestroyRenderPass(device_, render_pass_, nullptr);
@@ -163,33 +158,10 @@ bool VulkanEngine::init(int w, int h) {
     VkRenderPassCreateInfo rpi{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO, nullptr, 0, 1, &ca, 1, &sub, 0, nullptr};
     vkCreateRenderPass(device_, &rpi, nullptr, &render_pass_);
 
-    auto fp = (PFN_vkGetMemoryFdKHR)vkGetDeviceProcAddr(device_, "vkGetMemoryFdKHR");
-    VkComponentMapping ident = {VK_COMPONENT_SWIZZLE_R, VK_COMPONENT_SWIZZLE_G, VK_COMPONENT_SWIZZLE_B, VK_COMPONENT_SWIZZLE_A};
-
-    // Create both double-buffered render targets (image + exported memory + fd +
-    // view + framebuffer). Each is an independent BGRA8 OPTIMAL image backed by
-    // exported (dmabuf) memory the compositor imports once.
-    for (int b = 0; b < kBufferCount; ++b) {
-        VkExternalMemoryImageCreateInfo ei{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO, nullptr, VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT};
-        VkImageCreateInfo ii{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, &ei, 0, VK_IMAGE_TYPE_2D, VK_FORMAT_B8G8R8A8_UNORM, {(uint32_t)w, (uint32_t)h, 1}, 1, 1, VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_SHARING_MODE_EXCLUSIVE, 0, nullptr, VK_IMAGE_LAYOUT_UNDEFINED};
-        if (vkCreateImage(device_, &ii, nullptr, &render_target_[b]) != VK_SUCCESS) return false;
-
-        VkMemoryRequirements mr; vkGetImageMemoryRequirements(device_, render_target_[b], &mr);
-        VkExportMemoryAllocateInfo ex{VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO, nullptr, VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT};
-        VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, &ex, mr.size, findMemoryType(mr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)};
-        vkAllocateMemory(device_, &mai, nullptr, &render_memory_[b]);
-        vkBindImageMemory(device_, render_target_[b], render_memory_[b], 0);
-
-        VkMemoryGetFdInfoKHR gi{VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR, nullptr, render_memory_[b], VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT};
-        int fd = -1; if (!fp || fp(device_, &gi, &fd) != VK_SUCCESS) return false;
-        dmabuf_fd_[b] = fd;
-
-        VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, nullptr, 0, render_target_[b], VK_IMAGE_VIEW_TYPE_2D, VK_FORMAT_B8G8R8A8_UNORM, ident, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
-        vkCreateImageView(device_, &vi, nullptr, &render_view_[b]);
-
-        VkFramebufferCreateInfo fbi{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, nullptr, 0, render_pass_, 1, &render_view_[b], (uint32_t)w, (uint32_t)h, 1};
-        vkCreateFramebuffer(device_, &fbi, nullptr, &framebuffer_[b]);
-    }
+    // Both double-buffered render targets: each an independent BGRA8 OPTIMAL image
+    // backed by exported (dmabuf) memory the compositor imports once.
+    for (RenderTarget& t : targets_)
+        if (!createTarget(t, window_w_, window_h_)) return false;
 
     VkDescriptorSetLayoutBinding b{0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
     VkDescriptorSetLayoutCreateInfo lci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, nullptr, 0, 1, &b};
@@ -278,6 +250,62 @@ bool VulkanEngine::init(int w, int h) {
         LOG_INFO("Font atlas generation failed — text will render as blocks.");
     }
 
+    return true;
+}
+
+bool VulkanEngine::createTarget(RenderTarget& t, uint32_t w, uint32_t h) noexcept {
+    const auto get_fd = reinterpret_cast<PFN_vkGetMemoryFdKHR>(vkGetDeviceProcAddr(device_, "vkGetMemoryFdKHR"));
+    if (!get_fd) return false;
+    VkExternalMemoryImageCreateInfo ei{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO, nullptr, VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT};
+    VkImageCreateInfo ii{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, &ei, 0, VK_IMAGE_TYPE_2D, VK_FORMAT_B8G8R8A8_UNORM, {w, h, 1}, 1, 1, VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_SHARING_MODE_EXCLUSIVE, 0, nullptr, VK_IMAGE_LAYOUT_UNDEFINED};
+    if (vkCreateImage(device_, &ii, nullptr, &t.image) != VK_SUCCESS) return false;
+
+    VkMemoryRequirements mr; vkGetImageMemoryRequirements(device_, t.image, &mr);
+    VkExportMemoryAllocateInfo ex{VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO, nullptr, VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT};
+    VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, &ex, mr.size, findMemoryType(mr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)};
+    if (vkAllocateMemory(device_, &mai, nullptr, &t.memory) != VK_SUCCESS) return false;
+    if (vkBindImageMemory(device_, t.image, t.memory, 0) != VK_SUCCESS) return false;
+
+    VkMemoryGetFdInfoKHR gi{VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR, nullptr, t.memory, VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT};
+    if (get_fd(device_, &gi, &t.fd) != VK_SUCCESS) return false;
+
+    VkComponentMapping ident = {VK_COMPONENT_SWIZZLE_R, VK_COMPONENT_SWIZZLE_G, VK_COMPONENT_SWIZZLE_B, VK_COMPONENT_SWIZZLE_A};
+    VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, nullptr, 0, t.image, VK_IMAGE_VIEW_TYPE_2D, VK_FORMAT_B8G8R8A8_UNORM, ident, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+    if (vkCreateImageView(device_, &vi, nullptr, &t.view) != VK_SUCCESS) return false;
+
+    VkFramebufferCreateInfo fbi{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, nullptr, 0, render_pass_, 1, &t.view, w, h, 1};
+    return vkCreateFramebuffer(device_, &fbi, nullptr, &t.framebuffer) == VK_SUCCESS;
+}
+
+// (Nothing of the GPU's may be drawing in it.)
+void VulkanEngine::destroyTarget(RenderTarget& t) noexcept {
+    if (t.framebuffer) vkDestroyFramebuffer(device_, t.framebuffer, nullptr);
+    if (t.view) vkDestroyImageView(device_, t.view, nullptr);
+    if (t.image) vkDestroyImage(device_, t.image, nullptr);
+    if (t.memory) vkFreeMemory(device_, t.memory, nullptr);
+    if (t.fd >= 0) ::close(t.fd);
+    t = {};
+}
+
+bool VulkanEngine::resize(int w, int h) {
+    if (w <= 0 || h <= 0) return false;
+    if (static_cast<uint32_t>(w) == window_w_ && static_cast<uint32_t>(h) == window_h_) return true;
+    RenderTarget fresh[kBufferCount];
+    for (RenderTarget& t : fresh)
+        if (!createTarget(t, static_cast<uint32_t>(w), static_cast<uint32_t>(h))) {
+            for (RenderTarget& made : fresh) destroyTarget(made);
+            return false;
+        }
+    vkQueueWaitIdle(queue_);
+    for (int b = 0; b < kBufferCount; ++b) {
+        destroyTarget(targets_[b]);   // (the compositor has its own hold on what it shows)
+        targets_[b] = fresh[b];
+    }
+    window_w_ = static_cast<uint32_t>(w);
+    window_h_ = static_cast<uint32_t>(h);
+    ++generation_;
+    current_buffer_ = last_painted_buffer_ = 0;
+    have_last_frame_ = false;
     return true;
 }
 
@@ -428,7 +456,7 @@ RenderResult VulkanEngine::paint(std::shared_ptr<RenderNode> root) {
         const Color bg = ThemeManager::getInstance().windowBackground();
         cv.color.float32[0] = bg.r; cv.color.float32[1] = bg.g; cv.color.float32[2] = bg.b; cv.color.float32[3] = 1.0f;
     }
-    VkRenderPassBeginInfo rpb{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,0,render_pass_,framebuffer_[buf_idx],{{0,0},{w,h}},1,&cv};
+    VkRenderPassBeginInfo rpb{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,0,render_pass_,targets_[buf_idx].framebuffer,{{0,0},{w,h}},1,&cv};
     vkCmdBeginRenderPass(command_buffer_, &rpb, VK_SUBPASS_CONTENTS_INLINE);
     VkViewport vp{0, 0, (float)w, (float)h, 0, 1}; vkCmdSetViewport(command_buffer_, 0, 1, &vp);
     VkRect2D scissor = {{0,0},{w,h}}; vkCmdSetScissor(command_buffer_, 0, 1, &scissor);
@@ -577,7 +605,7 @@ RenderResult VulkanEngine::paint(std::shared_ptr<RenderNode> root) {
     }
     vkCmdEndRenderPass(command_buffer_);
     
-    VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,0,VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT,VK_IMAGE_LAYOUT_GENERAL,VK_IMAGE_LAYOUT_GENERAL,VK_QUEUE_FAMILY_IGNORED,VK_QUEUE_FAMILY_IGNORED,render_target_[buf_idx],{VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1}};
+    VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,0,VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT,VK_IMAGE_LAYOUT_GENERAL,VK_IMAGE_LAYOUT_GENERAL,VK_QUEUE_FAMILY_IGNORED,VK_QUEUE_FAMILY_IGNORED,targets_[buf_idx].image,{VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1}};
     vkCmdPipelineBarrier(command_buffer_, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, 0, 0, 0, 1, &barrier);
 
     vkEndCommandBuffer(command_buffer_);
@@ -588,13 +616,13 @@ RenderResult VulkanEngine::paint(std::shared_ptr<RenderNode> root) {
     // the next paint() draws into the other buffer.
     last_painted_buffer_ = buf_idx;
     current_buffer_ = (buf_idx + 1) % kBufferCount;
-    RenderResult rr(dmabuf_fd_[buf_idx], 0, 0, w, h);
-    rr.buffer_index_ = static_cast<uint32_t>(buf_idx);
+    RenderResult rr(targets_[buf_idx].fd, 0, 0, w, h);
+    rr.buffer_index_ = (generation_ << 1) | static_cast<uint32_t>(buf_idx);
     return rr;
 }
 
 std::vector<uint32_t> VulkanEngine::readbackPixels(uint32_t w, uint32_t h) {
-    VkImage src = render_target_[last_painted_buffer_];  // inspect what paint() last drew
+    VkImage src = targets_[last_painted_buffer_].image;  // inspect what paint() last drew
     if (!device_ || !src || w == 0 || h == 0) return {};
     VkDeviceSize s = static_cast<VkDeviceSize>(w) * h * 4;
 
@@ -611,7 +639,7 @@ std::vector<uint32_t> VulkanEngine::readbackPixels(uint32_t w, uint32_t h) {
     VkCommandBuffer cmd = VK_NULL_HANDLE; vkAllocateCommandBuffers(device_, &cai, &cmd);
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,0,VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,0};
     vkBeginCommandBuffer(cmd, &bi);
-    // paint() leaves render_target_ in GENERAL layout; make its colour writes
+    // paint() leaves its target in GENERAL layout; make its colour writes
     // visible to the upcoming transfer read.
     VkImageMemoryBarrier tb{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,0,VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,VK_ACCESS_TRANSFER_READ_BIT,VK_IMAGE_LAYOUT_GENERAL,VK_IMAGE_LAYOUT_GENERAL,VK_QUEUE_FAMILY_IGNORED,VK_QUEUE_FAMILY_IGNORED,src,{VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1}};
     vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, 0, 0, 0, 1, &tb);

@@ -86,7 +86,10 @@ public:
     static void breathe() noexcept;
     // Scroll views being scrolled step here (in breathe): false when it's come to rest.
     static void addScroller(std::function<bool()> step) noexcept;
-    // Asked after that callback when the frame came of wakeIn alone: false if there's
+    // Called when the window has a new size, before anything is laid out at it: for what
+    // isn't sized by layout (a canvas made of pixels, a page's scripts).
+    static void setOnResize(std::function<void(int w, int h)> cb) noexcept;
+    // Asked after setOnFrame's callback when the frame came of wakeIn alone: false if there's
     // nothing new to lay out and draw, or it's too soon to (then neither's done).
     static void setDrawNeeded(std::function<bool()> cb) noexcept;
 
@@ -99,7 +102,8 @@ public:
     static bool onUiThread() noexcept;
 
     // The window's size in pixels, as the compositor granted it (known from the
-    // on_init callback on; 0x0 before). Windows don't resize after that.
+    // on_init callback on; 0x0 before). It changes as the window's resized (maximized,
+    // snapped, its edge dragged): the widgets are laid out at the new size the next frame.
     static void windowSize(int& w, int& h) noexcept;
 
     // Keyboard focus: move it to the next / previous control (as Tab /

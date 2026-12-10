@@ -160,6 +160,9 @@ static void focusElement(const std::shared_ptr<Element>& el);
 
 void XApplication::setOnFrame(std::function<void()> cb) noexcept { g_frame_cb = std::move(cb); }
 
+static std::function<void(int, int)> g_resize_cb;
+void XApplication::setOnResize(std::function<void(int, int)> cb) noexcept { g_resize_cb = std::move(cb); }
+
 static std::function<bool()> g_draw_needed;
 static std::optional<std::chrono::steady_clock::time_point> g_wake_at;
 void XApplication::setDrawNeeded(std::function<bool()> cb) noexcept { g_draw_needed = std::move(cb); }
@@ -633,7 +636,7 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
         .status_ = is_shell ? shared::RenderMessageStatus::ShellSurfaceCreated : shared::RenderMessageStatus::SurfaceCreated,
         .width_ = static_cast<uint32_t>(window_w),
         .height_ = static_cast<uint32_t>(window_h),
-        .stride_ = 0
+        .stride_ = is_shell ? 0 : shared::kResizes
     };
 
     std::span<const uint8_t> payload(reinterpret_cast<const uint8_t*>(&handshake), sizeof(handshake));
@@ -644,6 +647,7 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
 
     LOG_INFO("Waiting for SurfaceReady acknowledgment from Master Server...");
     bool ready = false;
+    bool resizes = false;   // the compositor's windows resize as ours does (protocol.h's kResizes)
     while (!ready) {
         auto msg_res = shared_socket->receiveMessage();
         if (msg_res) {
@@ -665,6 +669,7 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
                 if (res->status_ == shared::RenderMessageStatus::SurfaceReady) {
                     window_w = static_cast<int>(res->width_);
                     window_h = static_cast<int>(res->height_);
+                    resizes = !is_shell && res->buffer_index_ == shared::kResizes;
                     g_window_w = window_w;
                     g_window_h = window_h;
                     // No size: refused (a reserved or taken id, too many surfaces, a shell
@@ -1014,6 +1019,7 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
         float dt = std::chrono::duration<float>(frame_start - last_time).count();
         last_time = frame_start;
 
+        int new_w = window_w, new_h = window_h;   // what the compositor says the window is now
         // Drain all pending IPC messages
         while (true) {
             auto msg_res = held.empty() ? shared_socket->receiveMessage() : std::move(held.front());
@@ -1052,6 +1058,14 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
                         rm->surface_id_ == my_surface_id && !is_shell) {
                         LOG_INFO("Window closed — exiting.");
                         return 0;
+                    }
+                    if (rm->status_ == shared::RenderMessageStatus::ConfigureRequest) {
+                        if (resizes && rm->surface_id_ == my_surface_id && rm->width_ >= 64 && rm->height_ >= 64 &&
+                            rm->width_ <= 16384 && rm->height_ <= 16384) {
+                            new_w = static_cast<int>(rm->width_);
+                            new_h = static_cast<int>(rm->height_);
+                        }
+                        continue;
                     }
                 }
                 if (!g_xbus->HandleIncoming(data, &msg_res.value().second)) {
@@ -1225,6 +1239,21 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
                 }
                 LOG_ERROR("Display Server disconnected. Reason: {}", msg_res.error().message());
                 return 0;
+            }
+        }
+
+        if (new_w != window_w || new_h != window_h) {
+            if (renderer.resize(new_w, new_h)) {
+                window_w = new_w;
+                window_h = new_h;
+                g_window_w = window_w;
+                g_window_h = window_h;
+                cursor_x = std::min(cursor_x, static_cast<float>(window_w));
+                cursor_y = std::min(cursor_y, static_cast<float>(window_h));
+                if (g_resize_cb) g_resize_cb(window_w, window_h);
+                g_frame_wanted = true;
+            } else {
+                LOG_ERROR("No buffers for a {}x{} window: it stays {}x{}", new_w, new_h, window_w, window_h);
             }
         }
 

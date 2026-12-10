@@ -62,6 +62,9 @@ public:
 
     bool init(int w, int h);
     RenderResult paint(std::shared_ptr<RenderNode> root);
+    // The window's now this size: new buffers to draw in (the old ones stay, and false,
+    // if they can't be had).
+    bool resize(int w, int h);
     uint32_t getStride() const noexcept;
 
     // When true, paint() clears the surface to fully transparent instead of the
@@ -84,8 +87,6 @@ private:
     int drm_fd_{-1};
     struct gbm_device* gbm_dev_{nullptr};
     struct gbm_bo* gbm_bo_{nullptr};
-    int dmabuf_fd_[2]{-1, -1};  // exported fd for each double-buffered render target
-
     std::unique_ptr<fbx::xrender::FontAtlas> font_atlas_;
     std::unique_ptr<fbx::xrender::TextShaper> text_shaper_;
 
@@ -102,11 +103,18 @@ private:
     // which is what caused tearing on the live 60Hz scanout. render_pass_ is
     // format-compatible with both framebuffers, so it stays single.
     static constexpr int kBufferCount = 2;
-    VkImage render_target_[kBufferCount]{VK_NULL_HANDLE, VK_NULL_HANDLE};
-    VkDeviceMemory render_memory_[kBufferCount]{VK_NULL_HANDLE, VK_NULL_HANDLE};
-    VkImageView render_view_[kBufferCount]{VK_NULL_HANDLE, VK_NULL_HANDLE};
+    struct RenderTarget {
+        VkImage image{VK_NULL_HANDLE};
+        VkDeviceMemory memory{VK_NULL_HANDLE};
+        VkImageView view{VK_NULL_HANDLE};
+        VkFramebuffer framebuffer{VK_NULL_HANDLE};
+        int fd{-1};   // the memory, exported
+    };
+    RenderTarget targets_[kBufferCount];
+    uint32_t generation_{0};   // how many times they've been made anew (a resized window's)
+    [[nodiscard]] bool createTarget(RenderTarget& t, uint32_t w, uint32_t h) noexcept;
+    void destroyTarget(RenderTarget& t) noexcept;
     VkRenderPass render_pass_{VK_NULL_HANDLE};
-    VkFramebuffer framebuffer_[kBufferCount]{VK_NULL_HANDLE, VK_NULL_HANDLE};
     int current_buffer_{0};       // buffer the NEXT paint() will draw into
     int last_painted_buffer_{0};  // buffer the LAST paint() drew into (readback)
     bool transparent_clear_{false}; // clear to transparent (desktop shell) vs opaque
