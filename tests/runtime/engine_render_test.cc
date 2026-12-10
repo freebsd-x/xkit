@@ -14,8 +14,13 @@
 #include "xkit/element.h"
 #include "xkit/render_node.h"
 #include <gtest/gtest.h>
+#include "xrender/display_list.h"
+#include <algorithm>
 #include <cstdint>
+#include <cstring>
+#include <iostream>
 #include <memory>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -262,4 +267,115 @@ TEST_F(EngineRenderTest, ImageSamplesSpatially) {
     EXPECT_GT(G(top), 200)   << "top of image should sample the green texels";
     EXPECT_LT(G(bottom), 80) << "bottom of image should sample the black texels";
     EXPECT_NE(top, bottom)   << "distinct texture regions must map to distinct pixels";
+}
+
+// Drawing only what changed: the same pixels as drawing it all, whatever changes, and
+// nothing outside what paint() said had changed. (On a GPU both engines draw it all.)
+namespace {
+struct Doodle {
+    fbx::shared::CommandType type{};
+    fbx::shared::RectData rect{};
+    fbx::shared::ImageData image{};
+    fbx::shared::ScissorData clip{};
+    bool clipped{false};
+    std::string text;
+    float size{16};
+};
+
+class DoodleNode : public RenderNode {
+public:
+    std::vector<Doodle> doodles;
+    Size performLayout(const Constraints& c) noexcept override { return {c.max_width_, c.max_height_}; }
+    void paintSelf(fbx::xrender::DisplayList& dl, Offset) noexcept override {
+        const auto put = [&](fbx::shared::CommandType t, const void* p, size_t n) {
+            (void)dl.addCommand(t, {static_cast<const uint8_t*>(p), n});
+        };
+        for (const Doodle& d : doodles) {
+            if (d.clipped) put(fbx::shared::CommandType::SetScissor, &d.clip, sizeof d.clip);
+            if (d.type == fbx::shared::CommandType::DrawRect) put(d.type, &d.rect, sizeof d.rect);
+            if (d.type == fbx::shared::CommandType::DrawImage) put(d.type, &d.image, sizeof d.image);
+            if (d.type == fbx::shared::CommandType::DrawText) {
+                fbx::shared::TextData td{};
+                td.x_ = d.rect.x_; td.y_ = d.rect.y_; td.font_size_ = d.size;
+                td.r_ = d.rect.r_; td.g_ = d.rect.g_; td.b_ = d.rect.b_; td.a_ = 1.0f;
+                td.string_length_ = static_cast<uint32_t>(d.text.size());
+                td.font_weight_ = d.size > 20 ? 700 : 400;
+                std::vector<uint8_t> bytes(sizeof td + d.text.size());
+                std::memcpy(bytes.data(), &td, sizeof td);
+                std::memcpy(bytes.data() + sizeof td, d.text.data(), d.text.size());
+                put(d.type, bytes.data(), bytes.size());
+            }
+            if (d.clipped) put(fbx::shared::CommandType::ResetScissor, nullptr, 0);
+        }
+    }
+};
+}  // namespace
+
+TEST(EnginePartialRedraw, SamePixelsAsDrawingItAll) {
+    constexpr int W = 320, H = 240;
+    VulkanEngine part, all;
+    part.window_w_ = all.window_w_ = W;
+    part.window_h_ = all.window_h_ = H;
+    if (!part.init(W, H) || !all.init(W, H)) GTEST_SKIP() << "no Vulkan";
+    all.setWholeFrames(true);
+    std::mt19937 rng(7);
+    const auto num = [&](int a, int b) { return std::uniform_int_distribution<int>(a, b)(rng); };
+    std::vector<std::vector<uint8_t>> pictures;
+    for (int i = 0; i < 3; ++i) pictures.push_back(solidTexture(16, 16, uint8_t(80 * i), 200, uint8_t(255 - 80 * i), i ? 255 : 120));
+    const auto make = [&] {
+        Doodle d;
+        const int kind = num(0, 3);
+        d.rect.x_ = num(-30, W) + num(0, 3) * 0.25f; d.rect.y_ = num(-30, H) + num(0, 3) * 0.25f;
+        d.rect.width_ = num(1, 90); d.rect.height_ = num(1, 60);
+        d.rect.r_ = num(0, 10) / 10.0f; d.rect.g_ = num(0, 10) / 10.0f; d.rect.b_ = num(0, 10) / 10.0f; d.rect.a_ = num(3, 10) / 10.0f;
+        d.clipped = num(0, 3) == 0;
+        d.clip = {num(0, W) * 1.0f, num(0, H) * 1.0f, num(10, 120) + 0.5f, num(10, 90) + 0.4f};
+        if (kind <= 1) {
+            d.type = fbx::shared::CommandType::DrawRect;
+            if (num(0, 1)) { d.rect.border_radius_ = num(0, 12); d.rect.shadow_blur_ = num(0, 10); d.rect.shadow_alpha_ = 0.5f; }
+        } else if (kind == 2) {
+            d.type = fbx::shared::CommandType::DrawImage;
+            const int p = num(0, 2);
+            d.image.x_ = d.rect.x_; d.image.y_ = d.rect.y_; d.image.width_ = d.rect.width_; d.image.height_ = d.rect.height_;
+            d.image.texture_id_ = 900 + p; d.image.pixel_ptr_ = pictures[p].data(); d.image.pixel_width_ = d.image.pixel_height_ = 16;
+        } else {
+            d.type = fbx::shared::CommandType::DrawText;
+            const char* words[] = {"Hello", "gjpqy", "clock 12:34", "\xED\x95\x9C\xEA\xB8\x80", "A", "wide text here"};
+            d.text = words[num(0, 5)];
+            d.size = num(9, 34);
+        }
+        return d;
+    };
+    auto node = std::make_shared<DoodleNode>();
+    (void)node->layout(Constraints{0, W, 0, H});
+    for (int i = 0; i < 25; ++i) node->doodles.push_back(make());
+    std::vector<uint32_t> before;
+    int partial = 0;
+    for (int step = 0; step < 400; ++step) {
+        auto& ds = node->doodles;
+        for (int n = num(1, 2); n > 0; --n) switch (num(0, 5)) {
+            case 0: ds.insert(ds.begin() + num(0, (int)ds.size()), make()); break;
+            case 1: if (ds.size() > 5) ds.erase(ds.begin() + num(0, (int)ds.size() - 1)); break;
+            case 2: ds[num(0, (int)ds.size() - 1)].rect.x_ += 3; break;
+            case 3: ds[num(0, (int)ds.size() - 1)].clipped ^= true; break;
+            default: ds[num(0, (int)ds.size() - 1)] = make(); break;
+        }
+        if (step % 100 == 99) { std::shuffle(ds.begin(), ds.end(), rng); }
+        auto r = part.paint(node);
+        (void)all.paint(node);
+        const auto got = part.readbackPixels(W, H), want = all.readbackPixels(W, H);
+        ASSERT_EQ(got.size(), size_t(W * H));
+        for (int i = 0; i < W * H; ++i)
+            ASSERT_EQ(got[i], want[i]) << "step " << step << " at " << i % W << "," << i / W;
+        const bool told = r.exportDmabuf().isValid();
+        partial += told && r.damage_width_ * r.damage_height_ < W * H;
+        if (!before.empty())
+            for (int i = 0; i < W * H; ++i) {
+                const float x = i % W, y = i / W;
+                const bool in = told && x >= r.damage_x_ && y >= r.damage_y_ && x < r.damage_x_ + r.damage_width_ && y < r.damage_y_ + r.damage_height_;
+                if (!in) ASSERT_EQ(got[i], before[i]) << "step " << step << ": changed and not said, at " << x << "," << y;
+            }
+        before = got;
+    }
+    std::cout << partial << " of 400 frames were partial\n";
 }

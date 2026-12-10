@@ -91,6 +91,7 @@ VulkanEngine::~VulkanEngine() {
         if (command_buffer_) vkFreeCommandBuffers(device_, command_pool_, 1, &command_buffer_);
         if (command_pool_) vkDestroyCommandPool(device_, command_pool_, nullptr);
         if (render_pass_) vkDestroyRenderPass(device_, render_pass_, nullptr);
+        if (render_pass_over_) vkDestroyRenderPass(device_, render_pass_over_, nullptr);
         
         if (solid_pipeline_) vkDestroyPipeline(device_, solid_pipeline_, nullptr);
         if (image_pipeline_) vkDestroyPipeline(device_, image_pipeline_, nullptr);
@@ -157,6 +158,13 @@ bool VulkanEngine::init(int w, int h) {
     VkSubpassDescription sub{0, VK_PIPELINE_BIND_POINT_GRAPHICS, 0, nullptr, 1, &cr, nullptr, nullptr, 0, nullptr};
     VkRenderPassCreateInfo rpi{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO, nullptr, 0, 1, &ca, 1, &sub, 0, nullptr};
     vkCreateRenderPass(device_, &rpi, nullptr, &render_pass_);
+    ca.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+    ca.initialLayout = VK_IMAGE_LAYOUT_GENERAL;
+    vkCreateRenderPass(device_, &rpi, nullptr, &render_pass_over_);
+    VkPhysicalDeviceProperties props;
+    vkGetPhysicalDeviceProperties(physical_device_, &props);
+    software_ = props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU;
+    if (std::getenv("FBX_FULL_REDRAW")) whole_frames_ = true;
 
     // Both double-buffered render targets: each an independent BGRA8 OPTIMAL image
     // backed by exported (dmabuf) memory the compositor imports once.
@@ -350,6 +358,115 @@ static xrender::FontFace* faceFor(const fbx::shared::TextData* td) noexcept {
     return xrender::FontManager::getFace();
 }
 
+// What an image's texture is kept by.
+static uint64_t imageKey(const fbx::shared::ImageData& id) noexcept {
+    return id.texture_id_ ? (uint64_t{1} << 63) | id.texture_id_ : reinterpret_cast<uintptr_t>(id.pixel_ptr_);
+}
+
+VulkanEngine::PixelRect VulkanEngine::PixelRect::united(const PixelRect& o) const noexcept {
+    if (empty()) return o;
+    if (o.empty()) return *this;
+    return {std::min(x0, o.x0), std::min(y0, o.y0), std::max(x1, o.x1), std::max(y1, o.y1)};
+}
+
+VulkanEngine::PixelRect VulkanEngine::PixelRect::within(const PixelRect& o) const noexcept {
+    const PixelRect r{std::max(x0, o.x0), std::max(y0, o.y0), std::min(x1, o.x1), std::min(y1, o.y1)};
+    return r.empty() ? PixelRect{} : r;
+}
+
+// Those that draw, each with its clip.
+std::vector<VulkanEngine::DrawnCommand> VulkanEngine::listCommands(const xrender::DisplayList& dl) const {
+    const PixelRect whole{0, 0, static_cast<int32_t>(window_w_), static_cast<int32_t>(window_h_)};
+    PixelRect clip = whole;
+    std::vector<DrawnCommand> out;
+    out.reserve(dl.getCommands().size());
+    for (const auto& cmd : dl.getCommands()) {
+        if (cmd.type_ == fbx::shared::CommandType::SetScissor) {
+            const auto* sd = reinterpret_cast<const fbx::shared::ScissorData*>(dl.getDataBuffer().data() + cmd.data_offset_);
+            // To the pixel edges nearest its own, each (x and width cut to whole ones apart
+            // came up to two short of its right edge), and within the window.
+            const auto edge = [](float v, int32_t max) { return static_cast<int32_t>(std::lround(std::clamp(v, 0.0f, static_cast<float>(max)))); };
+            clip = PixelRect{edge(sd->x_, whole.x1), edge(sd->y_, whole.y1), edge(sd->x_ + sd->width_, whole.x1), edge(sd->y_ + sd->height_, whole.y1)}.within(whole);
+        } else if (cmd.type_ == fbx::shared::CommandType::ResetScissor) {
+            clip = whole;
+        } else {
+            out.push_back({cmd.type_, cmd.data_offset_, cmd.data_size_, clip, {}});
+        }
+    }
+    return out;
+}
+
+// (Its text's glyphs are in the atlas.)
+VulkanEngine::PixelRect VulkanEngine::boundsOf(const DrawnCommand& c, const uint8_t* data) {
+    const auto around = [&](float x0, float y0, float x1, float y1) {
+        const auto px = [](float v) { return std::isfinite(v) ? std::clamp(v, -1e6f, 1e6f) : 0.0f; };
+        return PixelRect{static_cast<int32_t>(std::floor(px(std::min(x0, x1)))) - 1, static_cast<int32_t>(std::floor(px(std::min(y0, y1)))) - 1,
+                         static_cast<int32_t>(std::ceil(px(std::max(x0, x1)))) + 1, static_cast<int32_t>(std::ceil(px(std::max(y0, y1)))) + 1}.within(c.clip);
+    };
+    if (c.type == fbx::shared::CommandType::DrawRect) {
+        const auto* r = reinterpret_cast<const fbx::shared::RectData*>(data + c.offset);
+        const float shadow = std::max(0.0f, r->shadow_blur_) * 1.5f;
+        return around(r->x_ - shadow, r->y_ - shadow, r->x_ + r->width_ + shadow, r->y_ + r->height_ + shadow);
+    }
+    if (c.type == fbx::shared::CommandType::DrawImage) {
+        const auto* id = reinterpret_cast<const fbx::shared::ImageData*>(data + c.offset);
+        return around(id->x_, id->y_, id->x_ + id->width_, id->y_ + id->height_);
+    }
+    if (c.type != fbx::shared::CommandType::DrawText) return {};
+    const auto* td = reinterpret_cast<const fbx::shared::TextData*>(data + c.offset);
+    const std::string text(reinterpret_cast<const char*>(td + 1), td->string_length_);
+    if (!font_atlas_ || !text_shaper_ || !atlas_descriptor_set_)
+        return around(td->x_, td->y_, td->x_ + xrender::FontManager::measureText(text, td->font_size_), td->y_ + td->font_size_);
+    // As it's drawn (see paint()), a bold's second drawing included.
+    const float scale = td->font_size_ / 48.0f, pen_y = td->y_ + td->font_size_ * 0.8f;
+    const float bold_shift = std::clamp(td->font_size_ / 24.0f, 0.5f, 2.0f);
+    float pen_x = td->x_, x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+    bool any = false;
+    for (const auto& glyph : shapedRun(faceFor(td), text)) {
+        const auto* m = font_atlas_->lookup(glyph.face_id_, glyph.glyph_index_);
+        if (m && m->width_ != 0.0f) {
+            const float gx = pen_x + (m->bearing_x_ + glyph.x_offset_) * scale, gy = pen_y - (m->bearing_y_ + glyph.y_offset_) * scale;
+            const float rx = gx + m->width_ * scale + bold_shift, ry = gy + m->height_ * scale;
+            x0 = any ? std::min(x0, gx) : gx;
+            y0 = any ? std::min(y0, gy) : gy;
+            x1 = any ? std::max(x1, rx) : rx;
+            y1 = any ? std::max(y1, ry) : ry;
+            any = true;
+        }
+        pen_x += glyph.x_advance_ * scale;
+    }
+    return any ? around(x0, y0, x1, y1) : PixelRect{};
+}
+
+VulkanEngine::PixelRect VulkanEngine::findChanged(std::vector<DrawnCommand>& now, std::span<const uint8_t> data,
+                                                  std::span<const uint8_t> last_data) {
+    const auto same = [&](const DrawnCommand& a, const DrawnCommand& b) {
+        return a.type == b.type && a.size == b.size && a.clip == b.clip &&
+               (a.size == 0 || std::memcmp(data.data() + a.offset, last_data.data() + b.offset, a.size) == 0);
+    };
+    const auto& was = last_drawn_;
+    // The same at the start, and at the end. Between, one by one if there are as many.
+    const size_t least = std::min(now.size(), was.size());
+    size_t head = 0, tail = 0;
+    while (head < least && same(now[head], was[head])) { now[head].bounds = was[head].bounds; ++head; }
+    while (tail < least - head && same(now[now.size() - 1 - tail], was[was.size() - 1 - tail])) {
+        now[now.size() - 1 - tail].bounds = was[was.size() - 1 - tail].bounds;
+        ++tail;
+    }
+    const size_t now_end = now.size() - tail, was_end = was.size() - tail;
+    const bool paired = now_end == was_end;
+    PixelRect changed;
+    for (size_t i = head; i < now_end; ++i) {
+        if (paired && same(now[i], was[i])) { now[i].bounds = was[i].bounds; continue; }
+        now[i].bounds = boundsOf(now[i], data.data());
+        changed = changed.united(now[i].bounds);
+        if (paired) changed = changed.united(was[i].bounds);
+    }
+    if (!paired)
+        for (size_t i = head; i < was_end; ++i) changed = changed.united(was[i].bounds);
+    return changed;
+}
+
 RenderResult VulkanEngine::paint(std::shared_ptr<RenderNode> root) {
     uint32_t w = window_w_, h = window_h_;
     // Draw into the buffer the compositor is NOT currently sampling.
@@ -366,6 +483,8 @@ RenderResult VulkanEngine::paint(std::shared_ptr<RenderNode> root) {
     // The same drawing as the frame before, at the same size: that frame stands. No GPU
     // work and no new buffer for the compositor (an app at rest used to render and send
     // every frame anyway). Any difference at all draws as before.
+    std::vector<uint8_t> old_data;
+    bool comparable = false;   // to the frame before
     {
         const auto cmds = dl.getCommands();
         const auto data = dl.getDataBuffer();
@@ -375,13 +494,15 @@ RenderResult VulkanEngine::paint(std::shared_ptr<RenderNode> root) {
                           std::memcmp(cmds.data(), last_frame_cmds_.data(), cmd_bytes) == 0 &&
                           std::memcmp(data.data(), last_frame_data_.data(), data.size()) == 0;
         if (same) return RenderResult(-1);
+        comparable = have_last_frame_ && w == last_frame_w_ && h == last_frame_h_;
+        old_data = std::move(last_frame_data_);
         last_frame_cmds_.assign(reinterpret_cast<const uint8_t*>(cmds.data()), reinterpret_cast<const uint8_t*>(cmds.data()) + cmd_bytes);
         last_frame_data_.assign(data.begin(), data.end());
         last_frame_w_ = w;
         last_frame_h_ = h;
         have_last_frame_ = true;
     }
-    vkWaitForFences(device_, 1, &render_fence_, VK_TRUE, UINT64_MAX); vkResetFences(device_, 1, &render_fence_);
+    vkWaitForFences(device_, 1, &render_fence_, VK_TRUE, UINT64_MAX);
     evictUnusedImages();   // the last frame's GPU work is done: safe to free what it didn't use
 
     // Ensure every glyph this frame's text needs is present in the atlas, then
@@ -442,12 +563,6 @@ RenderResult VulkanEngine::paint(std::shared_ptr<RenderNode> root) {
         }
     }
 
-    static int client_loop_count = 0;
-    if (client_loop_count++ % 60 == 0) std::cout << "[xkit] Painting frame with " << dl.getCommands().size() << " commands.\n" << std::flush;
-    vkResetCommandBuffer(command_buffer_, 0);
-    VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,0,VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,0}; 
-    vkBeginCommandBuffer(command_buffer_, &bi);
-    
     VkClearValue cv;
     if (transparent_clear_) {
         // Desktop shell: transparent so app windows show through the empty desktop.
@@ -456,26 +571,59 @@ RenderResult VulkanEngine::paint(std::shared_ptr<RenderNode> root) {
         const Color bg = ThemeManager::getInstance().windowBackground();
         cv.color.float32[0] = bg.r; cv.color.float32[1] = bg.g; cv.color.float32[2] = bg.b; cv.color.float32[3] = 1.0f;
     }
-    VkRenderPassBeginInfo rpb{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,0,render_pass_,targets_[buf_idx].framebuffer,{{0,0},{w,h}},1,&cv};
+
+    // What differs from the last frame; and what of this buffer to draw, which hasn't
+    // that frame's changes either.
+    const PixelRect whole{0, 0, static_cast<int32_t>(w), static_cast<int32_t>(h)};
+    std::vector<DrawnCommand> drawn = listCommands(dl);
+    PixelRect changed = whole, region = whole;
+    const bool partly = software_ && !whole_frames_;
+    if (partly) {
+        changed = findChanged(drawn, dl.getDataBuffer(), old_data);
+        if (!comparable || std::memcmp(last_clear_, cv.color.float32, sizeof last_clear_) != 0) changed = whole;
+        std::memcpy(last_clear_, cv.color.float32, sizeof last_clear_);
+        for (PixelRect& s : stale_) s = s.united(changed);
+        if (!targets_[buf_idx].all_stale) region = stale_[buf_idx];
+        // What's kept from the last frames is in use as much as what's drawn.
+        for (const DrawnCommand& c : drawn) {
+            if (c.type != fbx::shared::CommandType::DrawImage) continue;
+            const auto* id = reinterpret_cast<const fbx::shared::ImageData*>(dl.getDataBuffer().data() + c.offset);
+            if (auto it = uploaded_.find(imageKey(*id)); it != uploaded_.end()) it->second.last_frame = frame_no_;
+        }
+    }
+    last_drawn_ = drawn;
+    if (changed.empty()) return RenderResult(-1);   // nothing that shows
+    const VkRect2D region_rect{{region.x0, region.y0}, {static_cast<uint32_t>(region.x1 - region.x0), static_cast<uint32_t>(region.y1 - region.y0)}};
+
+    static int client_loop_count = 0;
+    if (client_loop_count++ % 60 == 0) std::cout << "[xkit] Painting frame with " << dl.getCommands().size() << " commands.\n" << std::flush;
+    vkResetCommandBuffer(command_buffer_, 0);
+    VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,0,VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,0}; 
+    vkBeginCommandBuffer(command_buffer_, &bi);
+    
+    const bool over = region != whole;
+    VkRenderPassBeginInfo rpb{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,0,over ? render_pass_over_ : render_pass_,targets_[buf_idx].framebuffer,region_rect,1,&cv};
     vkCmdBeginRenderPass(command_buffer_, &rpb, VK_SUBPASS_CONTENTS_INLINE);
     VkViewport vp{0, 0, (float)w, (float)h, 0, 1}; vkCmdSetViewport(command_buffer_, 0, 1, &vp);
-    VkRect2D scissor = {{0,0},{w,h}}; vkCmdSetScissor(command_buffer_, 0, 1, &scissor);
+    vkCmdSetScissor(command_buffer_, 0, 1, &region_rect);
+    if (over) {
+        const VkClearAttachment clear{VK_IMAGE_ASPECT_COLOR_BIT, 0, cv};
+        const VkClearRect where{region_rect, 0, 1};
+        vkCmdClearAttachments(command_buffer_, 1, &clear, 1, &where);
+    }
+    PixelRect scissor = region;
     
-    for (const auto& cmd : dl.getCommands()) {
-        if (cmd.type_ == fbx::shared::CommandType::SetScissor) {
-            const auto* sd = reinterpret_cast<const fbx::shared::ScissorData*>(
-                dl.getDataBuffer().data() + cmd.data_offset_);
-            // To the pixel edges nearest its own, each (x and width cut to whole ones apart
-            // came up to two short of its right edge), and within the window.
-            const auto edge = [](float v, uint32_t max) { return static_cast<int32_t>(std::lround(std::clamp(v, 0.0f, static_cast<float>(max)))); };
-            const int32_t x0 = edge(sd->x_, w), y0 = edge(sd->y_, h), x1 = edge(sd->x_ + sd->width_, w), y1 = edge(sd->y_ + sd->height_, h);
-            VkRect2D sc = {{x0, y0}, {static_cast<uint32_t>(std::max(0, x1 - x0)), static_cast<uint32_t>(std::max(0, y1 - y0))}};
+    for (const DrawnCommand& cmd : drawn) {
+        if (partly && cmd.bounds.within(region).empty()) continue;
+        const PixelRect clip = cmd.clip.within(region);
+        if (clip.empty()) continue;
+        if (clip != scissor) {
+            scissor = clip;
+            const VkRect2D sc{{clip.x0, clip.y0}, {static_cast<uint32_t>(clip.x1 - clip.x0), static_cast<uint32_t>(clip.y1 - clip.y0)}};
             vkCmdSetScissor(command_buffer_, 0, 1, &sc);
-        } else if (cmd.type_ == fbx::shared::CommandType::ResetScissor) {
-            VkRect2D sc = {{0, 0}, {w, h}};
-            vkCmdSetScissor(command_buffer_, 0, 1, &sc);
-        } else if (cmd.type_ == fbx::shared::CommandType::DrawRect) {
-            const auto* r = reinterpret_cast<const fbx::shared::RectData*>(dl.getDataBuffer().data() + cmd.data_offset_);
+        }
+        if (cmd.type == fbx::shared::CommandType::DrawRect) {
+            const auto* r = reinterpret_cast<const fbx::shared::RectData*>(dl.getDataBuffer().data() + cmd.offset);
             vkCmdBindPipeline(command_buffer_, VK_PIPELINE_BIND_POINT_GRAPHICS, solid_pipeline_);
             // Layout (52 bytes / 13 floats, std430):
             //   pos(2) size(2) screen_size(2) border_radius(1) shadow_blur(1) color(4) shadow_alpha(1)
@@ -488,11 +636,10 @@ RenderResult VulkanEngine::paint(std::shared_ptr<RenderNode> root) {
             };
             vkCmdPushConstants(command_buffer_, solid_pipeline_layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 52, pc);
             vkCmdDraw(command_buffer_, 4, 1, 0, 0);
-        } else if (cmd.type_ == fbx::shared::CommandType::DrawImage) {
-            const auto* id = reinterpret_cast<const fbx::shared::ImageData*>(dl.getDataBuffer().data() + cmd.data_offset_);
+        } else if (cmd.type == fbx::shared::CommandType::DrawImage) {
+            const auto* id = reinterpret_cast<const fbx::shared::ImageData*>(dl.getDataBuffer().data() + cmd.offset);
             if (id->pixel_ptr_) {
-                const uint64_t key = id->texture_id_ ? (uint64_t{1} << 63) | id->texture_id_
-                                                     : reinterpret_cast<uintptr_t>(id->pixel_ptr_);
+                const uint64_t key = imageKey(*id);
                 VkDescriptorSet set = getOrCreateImageDescriptor(key, id->pixel_ptr_, id->pixel_width_, id->pixel_height_, id->pixel_width_ * id->pixel_height_ * 4);
                 if (!set) continue;
                 vkCmdBindPipeline(command_buffer_, VK_PIPELINE_BIND_POINT_GRAPHICS, image_pipeline_);
@@ -504,9 +651,9 @@ RenderResult VulkanEngine::paint(std::shared_ptr<RenderNode> root) {
                 vkCmdPushConstants(command_buffer_, image_pipeline_layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 48, pc);
                 vkCmdDraw(command_buffer_, 4, 1, 0, 0);
             }
-        } else if (cmd.type_ == fbx::shared::CommandType::DrawText) {
+        } else if (cmd.type == fbx::shared::CommandType::DrawText) {
             const auto* td = reinterpret_cast<const fbx::shared::TextData*>(
-                dl.getDataBuffer().data() + cmd.data_offset_);
+                dl.getDataBuffer().data() + cmd.offset);
 
             if (!font_atlas_ || !text_shaper_ || !atlas_descriptor_set_) {
                 // Font system not ready — draw a colored block as placeholder
@@ -610,13 +757,17 @@ RenderResult VulkanEngine::paint(std::shared_ptr<RenderNode> root) {
 
     vkEndCommandBuffer(command_buffer_);
     VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO,0,0,0,0,1,&command_buffer_,0,0};
+    vkResetFences(device_, 1, &render_fence_);
     vkQueueSubmit(queue_, 1, &si, render_fence_); vkQueueWaitIdle(queue_);
+    targets_[buf_idx].all_stale = false;
+    stale_[buf_idx] = {};
 
     // This buffer is now fully rendered; hand it to the compositor and flip so
     // the next paint() draws into the other buffer.
     last_painted_buffer_ = buf_idx;
     current_buffer_ = (buf_idx + 1) % kBufferCount;
-    RenderResult rr(targets_[buf_idx].fd, 0, 0, w, h);
+    RenderResult rr(targets_[buf_idx].fd, static_cast<float>(changed.x0), static_cast<float>(changed.y0),
+                    static_cast<float>(changed.x1 - changed.x0), static_cast<float>(changed.y1 - changed.y0));
     rr.buffer_index_ = (generation_ << 1) | static_cast<uint32_t>(buf_idx);
     return rr;
 }

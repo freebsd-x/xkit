@@ -80,6 +80,9 @@ public:
     // (no device, or the buffer/copy could not be created).
     std::vector<uint32_t> readbackPixels(uint32_t w, uint32_t h);
 
+    // Draw every frame whole, as a GPU does. (Drawing on the CPU, only what changed is.)
+    void setWholeFrames(bool whole) noexcept { whole_frames_ = whole; }
+
     uint32_t window_w_{1920};
     uint32_t window_h_{1080};
 
@@ -109,12 +112,14 @@ private:
         VkImageView view{VK_NULL_HANDLE};
         VkFramebuffer framebuffer{VK_NULL_HANDLE};
         int fd{-1};   // the memory, exported
+        bool all_stale{true};   // nothing of it can be kept
     };
     RenderTarget targets_[kBufferCount];
     uint32_t generation_{0};   // how many times they've been made anew (a resized window's)
     [[nodiscard]] bool createTarget(RenderTarget& t, uint32_t w, uint32_t h) noexcept;
     void destroyTarget(RenderTarget& t) noexcept;
     VkRenderPass render_pass_{VK_NULL_HANDLE};
+    VkRenderPass render_pass_over_{VK_NULL_HANDLE};   // the same, over what's there
     int current_buffer_{0};       // buffer the NEXT paint() will draw into
     int last_painted_buffer_{0};  // buffer the LAST paint() drew into (readback)
     bool transparent_clear_{false}; // clear to transparent (desktop shell) vs opaque
@@ -169,6 +174,30 @@ private:
     std::vector<uint8_t> last_frame_cmds_, last_frame_data_;
     uint32_t last_frame_w_ = 0, last_frame_h_ = 0;
     bool have_last_frame_ = false;
+    // Only what changed is drawn again, and said to have changed (when it's the CPU that
+    // draws): the last frame's commands, each with where it drew, are kept to compare.
+    struct PixelRect {
+        int32_t x0{0}, y0{0}, x1{0}, y1{0};
+        [[nodiscard]] bool empty() const noexcept { return x1 <= x0 || y1 <= y0; }
+        [[nodiscard]] PixelRect united(const PixelRect& o) const noexcept;
+        [[nodiscard]] PixelRect within(const PixelRect& o) const noexcept;
+        bool operator==(const PixelRect&) const = default;
+    };
+    struct DrawnCommand {
+        fbx::shared::CommandType type;
+        uint32_t offset, size;   // its data
+        PixelRect clip;
+        PixelRect bounds;        // the pixels it may touch
+    };
+    bool software_ = false, whole_frames_ = false;
+    std::vector<DrawnCommand> last_drawn_;
+    float last_clear_[4]{};
+    PixelRect stale_[kBufferCount];   // what each buffer lacks of the frames since it was drawn in
+    [[nodiscard]] std::vector<DrawnCommand> listCommands(const fbx::xrender::DisplayList& dl) const;
+    [[nodiscard]] PixelRect boundsOf(const DrawnCommand& c, const uint8_t* data);
+    // Fills in the commands' bounds; what differs from the last frame's.
+    [[nodiscard]] PixelRect findChanged(std::vector<DrawnCommand>& now, std::span<const uint8_t> data,
+                                        std::span<const uint8_t> last_data);
     // Shaped text runs, kept across frames (see shapedRun).
     struct ShapedRun {
         std::vector<xrender::ShapedGlyph> glyphs;
