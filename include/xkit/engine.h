@@ -55,6 +55,8 @@ private:
     int dmabuf_fd_{-1};
 };
 
+struct SharedImage;
+
 class VulkanEngine {
 public:
     VulkanEngine();
@@ -82,6 +84,9 @@ public:
 
     // Draw every frame whole, as a GPU does. (Drawing on the CPU, only what changed is.)
     void setWholeFrames(bool whole) noexcept { whole_frames_ = whole; }
+
+    // See xkit/shared_image.h.
+    [[nodiscard]] std::shared_ptr<SharedImage> makeSharedImage(uint32_t w, uint32_t h);
 
     uint32_t window_w_{1920};
     uint32_t window_h_{1080};
@@ -193,6 +198,7 @@ private:
         PixelRect bounds;        // the pixels it may touch
     };
     bool software_ = false, whole_frames_ = false;
+    uint8_t device_uuid_[16]{}, driver_uuid_[16]{};
     std::vector<DrawnCommand> last_drawn_;
     float last_clear_[4]{};
     PixelRect stale_[kBufferCount];   // what each buffer lacks of the frames since it was drawn in
@@ -222,6 +228,11 @@ private:
     void reuploadFontAtlas();
     // One page: its texture made the first time, then its pixels copied in.
     void uploadAtlasPage(uint32_t page);
+    // Those made and still held by someone else; the rest freed (nothing's being drawn).
+    std::vector<std::shared_ptr<SharedImage>> shared_;
+    void freeSharedImages(bool all = false) noexcept;
+    // Given over to our queue for the shared images `drawn` shows, or back from it.
+    void handOverShared(const std::vector<DrawnCommand>& drawn, const uint8_t* data, bool ours);
     VkDescriptorSet getOrCreateImageDescriptor(uint64_t key, const uint8_t* pixels, uint32_t w, uint32_t h, uint32_t size);
     uint32_t findMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags properties) const;
 

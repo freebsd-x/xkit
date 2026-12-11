@@ -1,5 +1,6 @@
 #include <cmath>
 #include "xkit/engine.h"
+#include "xkit/shared_image.h"
 #include <unordered_map>
 #include <algorithm>
 #include <ft2build.h>
@@ -82,11 +83,29 @@ std::string resolve_shader_dir() {
 
 } // namespace
 
+namespace {
+// The engine painting this process's window.
+VulkanEngine* g_engine = nullptr;
+
+struct SharedOnGpu final : SharedImage {
+    VkImage image{VK_NULL_HANDLE};
+    VkDeviceMemory memory{VK_NULL_HANDLE};
+    VkImageView view{VK_NULL_HANDLE};
+    VkDescriptorSet set{VK_NULL_HANDLE};
+};
+}  // namespace
+
+std::shared_ptr<SharedImage> makeSharedImage(uint32_t width, uint32_t height) {
+    return g_engine ? g_engine->makeSharedImage(width, height) : nullptr;
+}
+
 VulkanEngine::VulkanEngine() {}
 
 VulkanEngine::~VulkanEngine() {
+    if (g_engine == this) g_engine = nullptr;
     if (device_) {
         vkDeviceWaitIdle(device_);
+        freeSharedImages(true);
         if (render_fence_) vkDestroyFence(device_, render_fence_, nullptr);
         for (RenderTarget& t : targets_) destroyTarget(t);
         if (command_buffer_) vkFreeCommandBuffers(device_, command_pool_, 1, &command_buffer_);
@@ -155,6 +174,7 @@ bool VulkanEngine::init(int w, int h) {
     VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, nullptr, 0, 1, &qci, 0, nullptr, 4, dext, nullptr};
     if (vkCreateDevice(physical_device_, &dci, nullptr, &device_) != VK_SUCCESS) return false;
     vkGetDeviceQueue(device_, qfi, 0, &queue_);
+    queue_family_index_ = static_cast<uint32_t>(qfi);
 
     VkCommandPoolCreateInfo cpci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, nullptr, VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, (uint32_t)qfi};
     vkCreateCommandPool(device_, &cpci, nullptr, &command_pool_);
@@ -175,6 +195,11 @@ bool VulkanEngine::init(int w, int h) {
     VkPhysicalDeviceProperties props;
     vkGetPhysicalDeviceProperties(physical_device_, &props);
     software_ = props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU;
+    VkPhysicalDeviceIDProperties ids{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES};
+    VkPhysicalDeviceProperties2 props2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &ids};
+    vkGetPhysicalDeviceProperties2(physical_device_, &props2);
+    std::memcpy(device_uuid_, ids.deviceUUID, sizeof device_uuid_);
+    std::memcpy(driver_uuid_, ids.driverUUID, sizeof driver_uuid_);
     if (std::getenv("FBX_FULL_REDRAW")) whole_frames_ = true;
 
     // Both double-buffered render targets: each an independent BGRA8 OPTIMAL image
@@ -268,6 +293,7 @@ bool VulkanEngine::init(int w, int h) {
     } else {
         LOG_INFO("Font atlas generation failed — text will render as blocks.");
     }
+    g_engine = this;
 
     return true;
 }
@@ -557,6 +583,7 @@ RenderResult VulkanEngine::paint(std::shared_ptr<RenderNode> root) {
         have_last_frame_ = true;
     }
     vkWaitForFences(device_, 1, &render_fence_, VK_TRUE, UINT64_MAX);
+    freeSharedImages();
     evictUnusedImages();   // the last frame's GPU work is done: safe to free what it didn't use
 
     // Ensure every glyph this frame's text needs is present in the atlas, then
@@ -657,6 +684,7 @@ RenderResult VulkanEngine::paint(std::shared_ptr<RenderNode> root) {
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,0,VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,0}; 
     vkBeginCommandBuffer(command_buffer_, &bi);
     
+    handOverShared(drawn, dl.getDataBuffer().data(), true);
     const bool over = region != whole;
     VkRenderPassBeginInfo rpb{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,0,over ? render_pass_over_ : render_pass_,targets_[buf_idx].framebuffer,region_rect,1,&cv};
     vkCmdBeginRenderPass(command_buffer_, &rpb, VK_SUBPASS_CONTENTS_INLINE);
@@ -696,16 +724,20 @@ RenderResult VulkanEngine::paint(std::shared_ptr<RenderNode> root) {
             vkCmdDraw(command_buffer_, 4, 1, 0, 0);
         } else if (cmd.type == fbx::shared::CommandType::DrawImage) {
             const auto* id = reinterpret_cast<const fbx::shared::ImageData*>(dl.getDataBuffer().data() + cmd.offset);
-            if (id->pixel_ptr_) {
-                const uint64_t key = imageKey(*id);
-                VkDescriptorSet set = getOrCreateImageDescriptor(key, id->pixel_ptr_, id->pixel_width_, id->pixel_height_, id->pixel_width_ * id->pixel_height_ * 4);
+            const SharedOnGpu* shared = nullptr;
+            if (!id->pixel_ptr_)
+                for (const auto& s : shared_)
+                    if (s->id && s->id == id->texture_id_) shared = static_cast<const SharedOnGpu*>(s.get());
+            if (id->pixel_ptr_ || shared) {
+                VkDescriptorSet set = shared ? shared->set
+                                             : getOrCreateImageDescriptor(imageKey(*id), id->pixel_ptr_, id->pixel_width_, id->pixel_height_, id->pixel_width_ * id->pixel_height_ * 4);
                 if (!set) continue;
                 vkCmdBindPipeline(command_buffer_, VK_PIPELINE_BIND_POINT_GRAPHICS, image_pipeline_);
                 vkCmdBindDescriptorSets(command_buffer_, VK_PIPELINE_BIND_POINT_GRAPHICS, image_pipeline_layout_, 0, 1, &set, 0, nullptr);
                 // Push constants must match ui_image.vert's std430 layout exactly:
                 //   pos(2) size(2) screen_size(2) uv0(2) uv1(2) — two vec2 UV pairs,
                 //   NOT a vec4 (which std430 would pad to a 16-byte boundary).
-                float pc[12] = { id->x_, id->y_, id->width_, id->height_, (float)w, (float)h, id->uv_x0_, id->uv_y0_, id->uv_x1_, id->uv_y1_, std::clamp(id->opacity_, 0.0f, 1.0f), 0.0f };
+                float pc[12] = { id->x_, id->y_, id->width_, id->height_, (float)w, (float)h, id->uv_x0_, id->uv_y0_, id->uv_x1_, id->uv_y1_, std::clamp(id->opacity_, 0.0f, 1.0f), shared && shared->premultiplied ? 1.0f : 0.0f };
                 vkCmdPushConstants(command_buffer_, image_pipeline_layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 48, pc);
                 vkCmdDraw(command_buffer_, 4, 1, 0, 0);
             }
@@ -809,6 +841,7 @@ RenderResult VulkanEngine::paint(std::shared_ptr<RenderNode> root) {
         }
     }
     vkCmdEndRenderPass(command_buffer_);
+    handOverShared(drawn, dl.getDataBuffer().data(), false);
     
     VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,0,VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT,VK_IMAGE_LAYOUT_GENERAL,VK_IMAGE_LAYOUT_GENERAL,VK_QUEUE_FAMILY_IGNORED,VK_QUEUE_FAMILY_IGNORED,targets_[buf_idx].image,{VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1}};
     vkCmdPipelineBarrier(command_buffer_, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, 0, 0, 0, 1, &barrier);
@@ -866,6 +899,99 @@ std::vector<uint32_t> VulkanEngine::readbackPixels(uint32_t w, uint32_t h) {
     vkDestroyBuffer(device_, sb, nullptr); vkFreeMemory(device_, sm, nullptr);
     vkFreeCommandBuffers(device_, command_pool_, 1, &cmd);
     return p;
+}
+
+std::shared_ptr<SharedImage> VulkanEngine::makeSharedImage(uint32_t w, uint32_t h) {
+    if (!device_ || software_ || w == 0 || h == 0) return nullptr;
+    const auto get_fd = reinterpret_cast<PFN_vkGetMemoryFdKHR>(vkGetDeviceProcAddr(device_, "vkGetMemoryFdKHR"));
+    if (!get_fd) return nullptr;
+    const auto s = std::make_shared<SharedOnGpu>();
+    const auto failed = [&]() -> std::shared_ptr<SharedImage> {
+        if (s->set) vkFreeDescriptorSets(device_, descriptor_pool_, 1, &s->set);
+        if (s->view) vkDestroyImageView(device_, s->view, nullptr);
+        if (s->image) vkDestroyImage(device_, s->image, nullptr);
+        if (s->memory) vkFreeMemory(device_, s->memory, nullptr);
+        return nullptr;
+    };
+    s->width = w;
+    s->height = h;
+    VkExternalMemoryImageCreateInfo ei{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO, nullptr, VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT};
+    VkImageCreateInfo ii{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, &ei, 0, VK_IMAGE_TYPE_2D, VK_FORMAT_R8G8B8A8_UNORM, {w, h, 1}, 1, 1, VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, VK_SHARING_MODE_EXCLUSIVE, 0, nullptr, VK_IMAGE_LAYOUT_UNDEFINED};
+    if (vkCreateImage(device_, &ii, nullptr, &s->image) != VK_SUCCESS) return failed();
+    VkMemoryRequirements mr; vkGetImageMemoryRequirements(device_, s->image, &mr);
+    s->bytes = mr.size;
+    VkMemoryDedicatedAllocateInfo di{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO, nullptr, s->image, VK_NULL_HANDLE};
+    VkExportMemoryAllocateInfo ex{VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO, &di, VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT};
+    VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, &ex, mr.size, findMemoryType(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)};
+    if (vkAllocateMemory(device_, &ai, nullptr, &s->memory) != VK_SUCCESS || vkBindImageMemory(device_, s->image, s->memory, 0) != VK_SUCCESS) return failed();
+    VkMemoryGetFdInfoKHR gi{VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR, nullptr, s->memory, VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT};
+    if (get_fd(device_, &gi, &s->fd) != VK_SUCCESS) return failed();
+
+    VkComponentMapping ident = {VK_COMPONENT_SWIZZLE_R, VK_COMPONENT_SWIZZLE_G, VK_COMPONENT_SWIZZLE_B, VK_COMPONENT_SWIZZLE_A};
+    VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, nullptr, 0, s->image, VK_IMAGE_VIEW_TYPE_2D, ii.format, ident, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+    if (vkCreateImageView(device_, &vi, nullptr, &s->view) != VK_SUCCESS) return failed();
+    VkDescriptorSetAllocateInfo dsai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, nullptr, descriptor_pool_, 1, &image_set_layout_};
+    if (vkAllocateDescriptorSets(device_, &dsai, &s->set) != VK_SUCCESS) {
+        s->set = VK_NULL_HANDLE;
+        return failed();
+    }
+    VkDescriptorImageInfo dii{sampler_, s->view, VK_IMAGE_LAYOUT_GENERAL};
+    VkWriteDescriptorSet wds{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, s->set, 0, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &dii, nullptr, nullptr};
+    vkUpdateDescriptorSets(device_, 1, &wds, 0, nullptr);
+
+    // Into the layout it stays in, and over to whoever draws.
+    VkCommandBufferAllocateInfo cai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, nullptr, command_pool_, VK_COMMAND_BUFFER_LEVEL_PRIMARY, 1};
+    VkCommandBuffer cmd = VK_NULL_HANDLE;
+    if (vkAllocateCommandBuffers(device_, &cai, &cmd) != VK_SUCCESS) return failed();
+    VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, nullptr, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, nullptr};
+    vkBeginCommandBuffer(cmd, &bi);
+    VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, nullptr, 0, 0, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, queue_family_index_, VK_QUEUE_FAMILY_EXTERNAL, s->image, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+    vkEndCommandBuffer(cmd);
+    VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO, nullptr, 0, nullptr, nullptr, 1, &cmd, 0, nullptr};
+    vkQueueSubmit(queue_, 1, &si, VK_NULL_HANDLE);
+    vkQueueWaitIdle(queue_);
+    vkFreeCommandBuffers(device_, command_pool_, 1, &cmd);
+    std::memcpy(s->device, device_uuid_, sizeof s->device);
+    std::memcpy(s->driver, driver_uuid_, sizeof s->driver);
+    shared_.push_back(s);
+    return s;
+}
+
+void VulkanEngine::freeSharedImages(bool all) noexcept {
+    std::erase_if(shared_, [&](const std::shared_ptr<SharedImage>& held) {
+        if (!all && held.use_count() > 1) return false;
+        auto& s = static_cast<SharedOnGpu&>(*held);
+        vkFreeDescriptorSets(device_, descriptor_pool_, 1, &s.set);
+        vkDestroyImageView(device_, s.view, nullptr);
+        vkDestroyImage(device_, s.image, nullptr);
+        vkFreeMemory(device_, s.memory, nullptr);
+        s.id = 0;
+        return true;
+    });
+}
+
+void VulkanEngine::handOverShared(const std::vector<DrawnCommand>& drawn, const uint8_t* data, bool ours) {
+    if (shared_.empty()) return;
+    std::vector<VkImageMemoryBarrier> barriers;
+    for (const auto& held : shared_) {
+        const bool shown = held->id && std::any_of(drawn.begin(), drawn.end(), [&](const DrawnCommand& c) {
+            if (c.type != fbx::shared::CommandType::DrawImage) return false;
+            const auto* id = reinterpret_cast<const fbx::shared::ImageData*>(data + c.offset);
+            return !id->pixel_ptr_ && id->texture_id_ == held->id;
+        });
+        if (!shown) continue;
+        VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, nullptr, 0, VK_ACCESS_SHADER_READ_BIT, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, VK_QUEUE_FAMILY_EXTERNAL, queue_family_index_, static_cast<const SharedOnGpu&>(*held).image, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+        if (!ours) {
+            std::swap(b.srcAccessMask, b.dstAccessMask);
+            std::swap(b.srcQueueFamilyIndex, b.dstQueueFamilyIndex);
+        }
+        barriers.push_back(b);
+    }
+    if (barriers.empty()) return;
+    vkCmdPipelineBarrier(command_buffer_, ours ? VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT : VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                         ours ? VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT : VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr,
+                         static_cast<uint32_t>(barriers.size()), barriers.data());
 }
 
 void VulkanEngine::releaseImage(UploadedImage& u) noexcept {
