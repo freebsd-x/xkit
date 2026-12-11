@@ -134,7 +134,16 @@ bool VulkanEngine::init(int w, int h) {
 
     uint32_t dc = 0; vkEnumeratePhysicalDevices(instance_, &dc, nullptr);
     std::vector<VkPhysicalDevice> devices(dc); vkEnumeratePhysicalDevices(instance_, &dc, devices.data());
+    if (devices.empty()) return false;
+    // The first GPU, as the compositor picks: one can't read the other's buffers.
     physical_device_ = devices[0];
+    for (VkPhysicalDevice d : devices) {
+        VkPhysicalDeviceProperties p;
+        vkGetPhysicalDeviceProperties(d, &p);
+        if (p.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU) continue;
+        physical_device_ = d;
+        break;
+    }
 
     uint32_t qfc = 0; vkGetPhysicalDeviceQueueFamilyProperties(physical_device_, &qfc, nullptr);
     std::vector<VkQueueFamilyProperties> qf(qfc); vkGetPhysicalDeviceQueueFamilyProperties(physical_device_, &qfc, qf.data());
