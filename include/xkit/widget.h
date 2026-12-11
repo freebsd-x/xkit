@@ -1022,26 +1022,34 @@ public:
     using TapCallback   = std::function<void(float x, float y)>;
     using PanCallback   = std::function<void(float dx, float dy)>;
     using PinchCallback = std::function<void(float scale, float dx, float dy)>;
+    using WheelCallback = std::function<void(float amount, float x, float y)>;
 
+    // A tap's and a wheel's x, y are from the widget's top left corner; a pinch's scale
+    // and a pan's dx, dy since the last one. A wheel's amount is positive downwards. The
+    // mouse's left button taps and pans as a finger does.
     GestureDetectorWidget(std::shared_ptr<Widget> child,
                           TapCallback   on_tap   = nullptr,
                           PanCallback   on_pan   = nullptr,
-                          PinchCallback on_pinch = nullptr) noexcept
+                          PinchCallback on_pinch = nullptr,
+                          WheelCallback on_wheel = nullptr) noexcept
         : child_(std::move(child)),
           on_tap_(std::move(on_tap)),
           on_pan_(std::move(on_pan)),
-          on_pinch_(std::move(on_pinch)) {}
+          on_pinch_(std::move(on_pinch)),
+          on_wheel_(std::move(on_wheel)) {}
 
     [[nodiscard]] std::shared_ptr<Element> createElement() noexcept override;
     [[nodiscard]] const std::shared_ptr<Widget>& child()   const noexcept { return child_; }
     [[nodiscard]] const TapCallback&   onTap()   const noexcept { return on_tap_; }
     [[nodiscard]] const PanCallback&   onPan()   const noexcept { return on_pan_; }
     [[nodiscard]] const PinchCallback& onPinch() const noexcept { return on_pinch_; }
+    [[nodiscard]] const WheelCallback& onWheel() const noexcept { return on_wheel_; }
 private:
     std::shared_ptr<Widget> child_;
     TapCallback   on_tap_;
     PanCallback   on_pan_;
     PinchCallback on_pinch_;
+    WheelCallback on_wheel_;
 };
 
 // DrawingSurfaceWidget ─────────────────────────────────────────────────────────

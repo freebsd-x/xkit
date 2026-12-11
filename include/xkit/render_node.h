@@ -931,6 +931,8 @@ public:
         : pixels_(std::move(pixels)), pixelWidth_(pw), pixelHeight_(ph),
           width_(width), height_(height), fitMode_(fit), imageId_(nextImageId()) {}
 
+    ~RenderImage() override { retireImageId(imageId_); }
+
     [[nodiscard]] Size performLayout(const Constraints& constraints) noexcept override {
         if (fitMode_ == fbx::xkit::ImageFitMode::Contain && pixelWidth_ > 0 && pixelHeight_ > 0) {
             // Scale to fit within constraints, preserving aspect ratio

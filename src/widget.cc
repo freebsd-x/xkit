@@ -3425,64 +3425,99 @@ std::shared_ptr<Element> DragSourceWidget::createElement() noexcept {
 // ─── GestureDetectorElement ───────────────────────────────────────────────────
 
 class GestureDetectorElement : public SingleChildElement {
-    // Slot-0 touch state for tap / pan detection.
-    bool    touching_{false};
-    float   press_x_{0}, press_y_{0};
-    float   last_x_{0},  last_y_{0};
-    static constexpr float kTapRadius    = 12.0f;
-    static constexpr float kPanThreshold =  8.0f;
-    bool    panning_{false};
+    // A finger (slot 0) or the mouse's left button, down: a tap, until it's moved.
+    bool  pressed_{false}, panning_{false};
+    float press_x_{0}, press_y_{0};
+    float last_x_{0}, last_y_{0};
+    float pinched_{1.0f};   // how far the pinch has gone
+    static constexpr float kPanThreshold = 8.0f;
+
+    void press(const shared::InputMessage& ev) noexcept {
+        press_x_ = last_x_ = static_cast<float>(ev.value_a_);
+        press_y_ = last_y_ = static_cast<float>(ev.value_b_);
+        pressed_ = true;
+        panning_ = false;
+    }
+    void move(const shared::InputMessage& ev) {
+        const float x = static_cast<float>(ev.value_a_), y = static_cast<float>(ev.value_b_);
+        if (!panning_ && std::hypot(x - press_x_, y - press_y_) <= kPanThreshold) return;
+        panning_ = true;
+        const float dx = x - last_x_, dy = y - last_y_;
+        last_x_ = x;
+        last_y_ = y;
+        const auto w = std::static_pointer_cast<GestureDetectorWidget>(widget_);
+        if (w->onPan() && (dx != 0 || dy != 0)) w->onPan()(dx, dy);
+    }
+    void release() {
+        const bool tapped = !panning_;
+        pressed_ = panning_ = false;
+        const auto w = std::static_pointer_cast<GestureDetectorWidget>(widget_);
+        const Offset at = renderNode_->getAbsoluteOffset();
+        if (tapped && w->onTap()) w->onTap()(press_x_ - at.x_, press_y_ - at.y_);
+    }
 
 public:
     explicit GestureDetectorElement(std::shared_ptr<GestureDetectorWidget> w)
-        : SingleChildElement(w, std::make_shared<RenderBox>(0, 0)) {}
+        : SingleChildElement(w, std::make_shared<RenderBox>(0, 0)) {
+        if (w->onPan()) renderNode_->setCursor(CursorShape::Grab);
+    }
 
     [[nodiscard]] bool handleEvent(const shared::InputMessage& ev) noexcept override {
         auto w = std::static_pointer_cast<GestureDetectorWidget>(widget_);
+        switch (ev.type_) {
+        // ── Pinch (compositor-synthesised): its scale is since it began ──────
+        case shared::InputEventType::GesturePinchBegin:
+        case shared::InputEventType::GesturePinchEnd:
+            pinched_ = 1.0f;
+            return true;
+        case shared::InputEventType::GesturePinchUpdate: {
+            const float scale = static_cast<float>(ev.modifiers_) / 1000.0f;
+            if (scale <= 0) return true;
+            const float by = scale / std::exchange(pinched_, scale);
+            if (w->onPinch()) w->onPinch()(by, static_cast<float>(ev.value_a_) / 100.0f, static_cast<float>(ev.value_b_) / 100.0f);
+            return true;
+        }
 
-        // ── Pinch (compositor-synthesised) ───────────────────────────────────
-        if (ev.type_ == shared::InputEventType::GesturePinchUpdate) {
-            if (w->onPinch()) {
-                float scale = static_cast<float>(ev.modifiers_) / 1000.0f;
-                float dx    = static_cast<float>(ev.value_a_) / 100.0f;
-                float dy    = static_cast<float>(ev.value_b_) / 100.0f;
-                w->onPinch()(scale, dx, dy);
+        // ── One finger: tap / pan (slot 0 only) ──────────────────────────────
+        case shared::InputEventType::TouchDown:
+            if (ev.modifiers_ != 0) break;
+            press(ev);
+            return true;
+        case shared::InputEventType::TouchMove:
+            if (ev.modifiers_ != 0 || !pressed_) break;
+            move(ev);
+            return true;
+        case shared::InputEventType::TouchUp:
+            if (ev.modifiers_ != 0 || !pressed_) break;
+            release();
+            return true;
+
+        // ── The mouse: what's inside first (a button there) ──────────────────
+        case shared::InputEventType::MouseButton:
+            if (ev.char_value_ == 0 && pressed_) {
+                release();
+                return true;   // (the capture goes by itself)
             }
+            if (child_element_ && child_element_->handleEvent(ev)) return true;
+            if (ev.char_value_ == 0 || (ev.modifiers_ >> 16) != 272 || (!w->onTap() && !w->onPan())) return false;
+            press(ev);
+            XApplication::capturePointer(shared_from_this());
+            return true;
+        case shared::InputEventType::MouseMove:
+            if (!pressed_) break;
+            move(ev);
+            return true;
+        case shared::InputEventType::MouseWheel: {
+            if (child_element_ && child_element_->handleEvent(ev)) return true;
+            if (!w->onWheel() || ev.value_b_ == 0) return false;
+            float x = 0, y = 0;
+            XApplication::cursorPosition(x, y);
+            const Offset at = renderNode_->getAbsoluteOffset();
+            w->onWheel()(static_cast<float>(ev.value_b_), x - at.x_, y - at.y_);
             return true;
         }
-        if (ev.type_ == shared::InputEventType::GesturePinchBegin ||
-            ev.type_ == shared::InputEventType::GesturePinchEnd)
-            return true;
-
-        // ── Single-finger tap / pan (slot 0 only) ────────────────────────────
-        if (ev.type_ == shared::InputEventType::TouchDown && ev.modifiers_ == 0) {
-            press_x_  = static_cast<float>(ev.value_a_);
-            press_y_  = static_cast<float>(ev.value_b_);
-            last_x_   = press_x_;
-            last_y_   = press_y_;
-            touching_ = true;
-            panning_  = false;
-            return true;
+        default: break;
         }
-        if (ev.type_ == shared::InputEventType::TouchMove && ev.modifiers_ == 0 && touching_) {
-            float cx = static_cast<float>(ev.value_a_);
-            float cy = static_cast<float>(ev.value_b_);
-            float dx = cx - last_x_;
-            float dy = cy - last_y_;
-            float dist_from_press = std::hypot(cx - press_x_, cy - press_y_);
-            if (!panning_ && dist_from_press > kPanThreshold) panning_ = true;
-            if (panning_ && w->onPan()) w->onPan()(dx, dy);
-            last_x_ = cx;
-            last_y_ = cy;
-            return true;
-        }
-        if (ev.type_ == shared::InputEventType::TouchUp && ev.modifiers_ == 0 && touching_) {
-            touching_ = false;
-            if (!panning_ && w->onTap()) w->onTap()(press_x_, press_y_);
-            panning_ = false;
-            return true;
-        }
-
         // All other events fall through to the child.
         return child_element_ ? child_element_->handleEvent(ev) : false;
     }
