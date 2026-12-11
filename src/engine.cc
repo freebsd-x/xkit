@@ -9,6 +9,7 @@
 #include FT_MULTIPLE_MASTERS_H
 #include "xkit/widget.h"
 #include "xkit/render_node.h"
+#include "shared/gpu_order.h"
 #include "shared/logger.h"
 #include "xrender/image_decoder.h"
 #include "xrender/font_manager.h"
@@ -195,6 +196,7 @@ bool VulkanEngine::init(int w, int h) {
     VkPhysicalDeviceProperties props;
     vkGetPhysicalDeviceProperties(physical_device_, &props);
     software_ = props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU;
+    in_order_ = !software_ && shared::gpuKeepsOrder();
     VkPhysicalDeviceIDProperties ids{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES};
     VkPhysicalDeviceProperties2 props2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &ids};
     vkGetPhysicalDeviceProperties2(physical_device_, &props2);
@@ -841,7 +843,7 @@ RenderResult VulkanEngine::paint(std::shared_ptr<RenderNode> root) {
         }
     }
     vkCmdEndRenderPass(command_buffer_);
-    handOverShared(drawn, dl.getDataBuffer().data(), false);
+    const bool shows_shared = handOverShared(drawn, dl.getDataBuffer().data(), false);
     
     VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,0,VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT,VK_IMAGE_LAYOUT_GENERAL,VK_IMAGE_LAYOUT_GENERAL,VK_QUEUE_FAMILY_IGNORED,VK_QUEUE_FAMILY_IGNORED,targets_[buf_idx].image,{VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1}};
     vkCmdPipelineBarrier(command_buffer_, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, 0, 0, 0, 1, &barrier);
@@ -849,7 +851,10 @@ RenderResult VulkanEngine::paint(std::shared_ptr<RenderNode> root) {
     vkEndCommandBuffer(command_buffer_);
     VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO,0,0,0,0,1,&command_buffer_,0,0};
     vkResetFences(device_, 1, &render_fence_);
-    vkQueueSubmit(queue_, 1, &si, render_fence_); vkQueueWaitIdle(queue_);
+    vkQueueSubmit(queue_, 1, &si, render_fence_);
+    // The next paint() waits for it, and the compositor's drawing comes after it. But
+    // whoever draws a shared image may go on with it once we return.
+    if (!in_order_ || shows_shared) vkQueueWaitIdle(queue_);
     targets_[buf_idx].all_stale = false;
     stale_[buf_idx] = {};
 
@@ -971,8 +976,8 @@ void VulkanEngine::freeSharedImages(bool all) noexcept {
     });
 }
 
-void VulkanEngine::handOverShared(const std::vector<DrawnCommand>& drawn, const uint8_t* data, bool ours) {
-    if (shared_.empty()) return;
+bool VulkanEngine::handOverShared(const std::vector<DrawnCommand>& drawn, const uint8_t* data, bool ours) {
+    if (shared_.empty()) return false;
     std::vector<VkImageMemoryBarrier> barriers;
     for (const auto& held : shared_) {
         const bool shown = held->id && std::any_of(drawn.begin(), drawn.end(), [&](const DrawnCommand& c) {
@@ -988,10 +993,11 @@ void VulkanEngine::handOverShared(const std::vector<DrawnCommand>& drawn, const 
         }
         barriers.push_back(b);
     }
-    if (barriers.empty()) return;
+    if (barriers.empty()) return false;
     vkCmdPipelineBarrier(command_buffer_, ours ? VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT : VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
                          ours ? VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT : VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr,
                          static_cast<uint32_t>(barriers.size()), barriers.data());
+    return true;
 }
 
 void VulkanEngine::releaseImage(UploadedImage& u) noexcept {

@@ -232,12 +232,15 @@ private:
     std::vector<std::shared_ptr<SharedImage>> shared_;
     void freeSharedImages(bool all = false) noexcept;
     // Given over to our queue for the shared images `drawn` shows, or back from it.
-    void handOverShared(const std::vector<DrawnCommand>& drawn, const uint8_t* data, bool ours);
+    // (Does it show any?)
+    bool handOverShared(const std::vector<DrawnCommand>& drawn, const uint8_t* data, bool ours);
     VkDescriptorSet getOrCreateImageDescriptor(uint64_t key, const uint8_t* pixels, uint32_t w, uint32_t h, uint32_t size);
     uint32_t findMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags properties) const;
 
     VkCommandBuffer command_buffer_{VK_NULL_HANDLE};
-    VkFence render_fence_{VK_NULL_HANDLE};
+    VkFence render_fence_{VK_NULL_HANDLE};   // the last paint()'s is done
+    // Frames are passed on while the GPU draws them (shared/gpu_order.h).
+    bool in_order_{false};
 };
 
 } // namespace fbx::xkit
