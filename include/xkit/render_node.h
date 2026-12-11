@@ -920,6 +920,10 @@ inline uint32_t nextImageId() noexcept {
     return id ? id : next.fetch_add(1);
 }
 
+// One that won't be drawn again (a video's or a canvas's last frame): its texture takes
+// the next one's pixels.
+void retireImageId(uint32_t id);
+
 class RenderImage : public RenderNode {
 public:
     RenderImage(std::vector<uint8_t> pixels, uint32_t pw, uint32_t ph, float width, float height,

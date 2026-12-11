@@ -14,6 +14,7 @@
 #include "xrender/text_shaper.h"
 #include <vulkan/vulkan.h>
 #include <iostream>
+#include <mutex>
 #include <vector>
 #include <fstream>
 #include <cstring>
@@ -100,6 +101,7 @@ VulkanEngine::~VulkanEngine() {
         if (image_pipeline_layout_) vkDestroyPipelineLayout(device_, image_pipeline_layout_, nullptr);
         if (text_pipeline_layout_) vkDestroyPipelineLayout(device_, text_pipeline_layout_, nullptr);
         
+        for (auto& u : spare_) releaseImage(u);
         if (descriptor_pool_) vkDestroyDescriptorPool(device_, descriptor_pool_, nullptr);
         if (sampler_) vkDestroySampler(device_, sampler_, nullptr);
         if (image_set_layout_) vkDestroyDescriptorSetLayout(device_, image_set_layout_, nullptr);
@@ -398,19 +400,20 @@ std::vector<VulkanEngine::DrawnCommand> VulkanEngine::listCommands(const xrender
 
 // (Its text's glyphs are in the atlas.)
 VulkanEngine::PixelRect VulkanEngine::boundsOf(const DrawnCommand& c, const uint8_t* data) {
-    const auto around = [&](float x0, float y0, float x1, float y1) {
+    const auto around = [&](float x0, float y0, float x1, float y1, int32_t soft = 1) {   // (`soft`: an edge's blur)
         const auto px = [](float v) { return std::isfinite(v) ? std::clamp(v, -1e6f, 1e6f) : 0.0f; };
-        return PixelRect{static_cast<int32_t>(std::floor(px(std::min(x0, x1)))) - 1, static_cast<int32_t>(std::floor(px(std::min(y0, y1)))) - 1,
-                         static_cast<int32_t>(std::ceil(px(std::max(x0, x1)))) + 1, static_cast<int32_t>(std::ceil(px(std::max(y0, y1)))) + 1}.within(c.clip);
+        return PixelRect{static_cast<int32_t>(std::floor(px(std::min(x0, x1)))) - soft, static_cast<int32_t>(std::floor(px(std::min(y0, y1)))) - soft,
+                         static_cast<int32_t>(std::ceil(px(std::max(x0, x1)))) + soft, static_cast<int32_t>(std::ceil(px(std::max(y0, y1)))) + soft}.within(c.clip);
     };
     if (c.type == fbx::shared::CommandType::DrawRect) {
         const auto* r = reinterpret_cast<const fbx::shared::RectData*>(data + c.offset);
         const float shadow = std::max(0.0f, r->shadow_blur_) * 1.5f;
-        return around(r->x_ - shadow, r->y_ - shadow, r->x_ + r->width_ + shadow, r->y_ + r->height_ + shadow);
+        return around(r->x_ - shadow, r->y_ - shadow, r->x_ + r->width_ + shadow, r->y_ + r->height_ + shadow,
+                      r->border_radius_ > 0 || shadow > 0 ? 1 : 0);
     }
     if (c.type == fbx::shared::CommandType::DrawImage) {
         const auto* id = reinterpret_cast<const fbx::shared::ImageData*>(data + c.offset);
-        return around(id->x_, id->y_, id->x_ + id->width_, id->y_ + id->height_);
+        return around(id->x_, id->y_, id->x_ + id->width_, id->y_ + id->height_, 0);
     }
     if (c.type != fbx::shared::CommandType::DrawText) return {};
     const auto* td = reinterpret_cast<const fbx::shared::TextData*>(data + c.offset);
@@ -465,6 +468,48 @@ VulkanEngine::PixelRect VulkanEngine::findChanged(std::vector<DrawnCommand>& now
     if (!paired)
         for (size_t i = head; i < was_end; ++i) changed = changed.united(was[i].bounds);
     return changed;
+}
+
+std::vector<bool> VulkanEngine::findHidden(const std::vector<DrawnCommand>& drawn, const uint8_t* data, const PixelRect& region) {
+    // Only under something big: a page's background, a picture that fills the window.
+    constexpr int64_t kBig = 64 * 1024;
+    std::vector<bool> hidden(drawn.size());
+    PixelRect cover;
+    int64_t cover_area = 0;
+    const auto area = [](const PixelRect& r) { return static_cast<int64_t>(r.x1 - r.x0) * (r.y1 - r.y0); };
+    for (size_t i = drawn.size(); i-- > 0;) {
+        const DrawnCommand& c = drawn[i];
+        const PixelRect shows = c.bounds.within(region);
+        if (cover_area && !shows.empty() && shows.within(cover) == shows) {
+            hidden[i] = true;
+            continue;
+        }
+        // The pixels it fills entirely.
+        const auto fills = [&](float x, float y, float w, float h) {
+            if (!(w > 0 && h > 0 && std::abs(x) < 1e6f && std::abs(y) < 1e6f && w < 1e6f && h < 1e6f)) return PixelRect{};
+            return PixelRect{static_cast<int32_t>(std::ceil(x)), static_cast<int32_t>(std::ceil(y)),
+                             static_cast<int32_t>(std::floor(x + w)), static_cast<int32_t>(std::floor(y + h))}.within(c.clip);
+        };
+        PixelRect filled;   // (of what's being drawn: a frame's change)
+        if (c.type == fbx::shared::CommandType::DrawRect) {
+            const auto* r = reinterpret_cast<const fbx::shared::RectData*>(data + c.offset);
+            if (r->a_ >= 1.0f && r->border_radius_ <= 0 && r->shadow_blur_ <= 0) filled = fills(r->x_, r->y_, r->width_, r->height_);
+        } else if (c.type == fbx::shared::CommandType::DrawImage) {
+            const auto* id = reinterpret_cast<const fbx::shared::ImageData*>(data + c.offset);
+            if (id->pixel_ptr_ && id->opacity_ >= 1.0f) filled = fills(id->x_, id->y_, id->width_, id->height_);
+            if (area(filled) < kBig) continue;
+            // (Its texture made now, to know.)
+            const uint64_t key = imageKey(*id);
+            (void)getOrCreateImageDescriptor(key, id->pixel_ptr_, id->pixel_width_, id->pixel_height_, id->pixel_width_ * id->pixel_height_ * 4);
+            const auto it = uploaded_.find(key);
+            if (it == uploaded_.end() || !it->second.opaque) continue;
+        }
+        if (const int64_t a = area(filled); a >= kBig && a > cover_area) {
+            cover = filled;
+            cover_area = a;
+        }
+    }
+    return hidden;
 }
 
 RenderResult VulkanEngine::paint(std::shared_ptr<RenderNode> root) {
@@ -595,6 +640,8 @@ RenderResult VulkanEngine::paint(std::shared_ptr<RenderNode> root) {
     if (changed.empty()) return RenderResult(-1);   // nothing that shows
     const VkRect2D region_rect{{region.x0, region.y0}, {static_cast<uint32_t>(region.x1 - region.x0), static_cast<uint32_t>(region.y1 - region.y0)}};
 
+    const std::vector<bool> hidden = partly ? findHidden(drawn, dl.getDataBuffer().data(), region) : std::vector<bool>();
+
     static int client_loop_count = 0;
     if (client_loop_count++ % 60 == 0) std::cout << "[xkit] Painting frame with " << dl.getCommands().size() << " commands.\n" << std::flush;
     vkResetCommandBuffer(command_buffer_, 0);
@@ -613,7 +660,9 @@ RenderResult VulkanEngine::paint(std::shared_ptr<RenderNode> root) {
     }
     PixelRect scissor = region;
     
-    for (const DrawnCommand& cmd : drawn) {
+    for (size_t at = 0; at < drawn.size(); ++at) {
+        const DrawnCommand& cmd = drawn[at];
+        if (partly && hidden[at]) continue;
         if (partly && cmd.bounds.within(region).empty()) continue;
         const PixelRect clip = cmd.clip.within(region);
         if (clip.empty()) continue;
@@ -818,7 +867,41 @@ void VulkanEngine::releaseImage(UploadedImage& u) noexcept {
     u = {};
 }
 
+namespace {
+std::mutex g_retired_mutex;
+std::vector<uint32_t> g_retired;   // texture ids
+}  // namespace
+
+void retireImageId(uint32_t id) {
+    const std::lock_guard lock(g_retired_mutex);
+    // (More than a window's drawing takes: nothing's drawing. They go when they're old.)
+    if (id && g_retired.size() < 256) g_retired.push_back(id);
+}
+
 void VulkanEngine::evictUnusedImages() noexcept {
+    // Retired ones, once a frame hasn't drawn them: kept for the next of their size.
+    {
+        const std::lock_guard lock(g_retired_mutex);
+        std::erase_if(g_retired, [&](uint32_t id) {
+            const auto it = uploaded_.find((uint64_t{1} << 63) | id);
+            if (it == uploaded_.end()) return true;
+            if (it->second.last_frame >= frame_no_) return false;
+            kept_bytes_ -= std::min(kept_bytes_, it->second.bytes);
+            spare_.push_back(it->second);
+            uploaded_.erase(it);
+            return true;
+        });
+    }
+    // A few, and none that nothing's wanted for a while.
+    constexpr size_t kSpares = 4;
+    for (auto it = spare_.begin(); it != spare_.end();) {
+        if (static_cast<size_t>(spare_.end() - it) > kSpares || it->last_frame + 60 < frame_no_) {
+            releaseImage(*it);
+            it = spare_.erase(it);
+        } else {
+            ++it;
+        }
+    }
     // An image known by its pointer goes once a frame hasn't drawn it: the pointer may
     // be another image's next. One with an id of its own (a texture_id: never reused) is
     // kept a while: scrolled out and back, it was uploaded again each time (a quarter
@@ -866,16 +949,25 @@ VkDescriptorSet VulkanEngine::getOrCreateImageDescriptor(uint64_t key, const uin
     if (!pixels || w == 0 || h == 0) return VK_NULL_HANDLE;
     VkImageCreateInfo ii{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,0,0,VK_IMAGE_TYPE_2D, (size == w*h ? VK_FORMAT_R8_UNORM : VK_FORMAT_R8G8B8A8_UNORM), {w,h,1}, 1, 1, VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_SHARING_MODE_EXCLUSIVE, 0, 0, VK_IMAGE_LAYOUT_UNDEFINED};
     VkImage img = VK_NULL_HANDLE;
-    if (vkCreateImage(device_, &ii, 0, &img) != VK_SUCCESS) return VK_NULL_HANDLE;
-    VkMemoryRequirements mr; vkGetImageMemoryRequirements(device_, img, &mr);
-    VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,0,mr.size, findMemoryType(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)};
     VkDeviceMemory mem = VK_NULL_HANDLE;
-    if (vkAllocateMemory(device_, &ai, 0, &mem) != VK_SUCCESS) {
-        LOG_WARN("image upload: no memory for a {}x{} image", w, h);
-        vkDestroyImage(device_, img, nullptr);
-        return VK_NULL_HANDLE;
+    UploadedImage reused;
+    if (const auto spare = std::find_if(spare_.begin(), spare_.end(), [&](const UploadedImage& u) { return u.width == w && u.height == h && u.bytes == size; });
+        spare != spare_.end()) {
+        reused = *spare;
+        spare_.erase(spare);
+        img = reused.image;
+        mem = reused.memory;
+    } else {
+        if (vkCreateImage(device_, &ii, 0, &img) != VK_SUCCESS) return VK_NULL_HANDLE;
+        VkMemoryRequirements mr; vkGetImageMemoryRequirements(device_, img, &mr);
+        VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,0,mr.size, findMemoryType(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)};
+        if (vkAllocateMemory(device_, &ai, 0, &mem) != VK_SUCCESS) {
+            LOG_WARN("image upload: no memory for a {}x{} image", w, h);
+            vkDestroyImage(device_, img, nullptr);
+            return VK_NULL_HANDLE;
+        }
+        vkBindImageMemory(device_, img, mem, 0);
     }
-    vkBindImageMemory(device_, img, mem, 0);
     // One staging buffer, kept and grown: an animation's canvas is a new image each
     // frame, and making and freeing a buffer for each was much of what it cost.
     // Every step checked: a grow that failed used to leave staging_map_ pointing into
@@ -906,6 +998,10 @@ VkDescriptorSet VulkanEngine::getOrCreateImageDescriptor(uint64_t key, const uin
             LOG_WARN("image upload: no staging buffer for {} bytes ({}x{})", size, w, h);
             if (smem) vkFreeMemory(device_, smem, nullptr);
             if (buf) vkDestroyBuffer(device_, buf, nullptr);
+            if (reused.image) {
+                releaseImage(reused);
+                return VK_NULL_HANDLE;
+            }
             vkDestroyImage(device_, img, nullptr);
             vkFreeMemory(device_, mem, nullptr);
             return VK_NULL_HANDLE;
@@ -917,6 +1013,13 @@ VkDescriptorSet VulkanEngine::getOrCreateImageDescriptor(uint64_t key, const uin
     }
     const VkBuffer sb = staging_buffer_;
     std::memcpy(staging_map_, pixels, size);
+    bool opaque = software_ && size == uint64_t{4} * w * h;
+    for (uint32_t y = 0; opaque && y < h; ++y) {
+        uint8_t all = 255;
+        const uint8_t* row = pixels + static_cast<size_t>(y) * w * 4;
+        for (uint32_t x = 0; x < w; ++x) all &= row[x * 4 + 3];
+        opaque = all == 255;
+    }
     VkCommandBufferAllocateInfo cbai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,0,command_pool_,VK_COMMAND_BUFFER_LEVEL_PRIMARY,1};
     VkCommandBuffer cmd; vkAllocateCommandBuffers(device_, &cbai, &cmd);
     VkCommandBufferBeginInfo cbi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,0,VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,0};
@@ -932,6 +1035,13 @@ VkDescriptorSet VulkanEngine::getOrCreateImageDescriptor(uint64_t key, const uin
     VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO,0,0,0,0,1,&cmd,0,0};
     vkQueueSubmit(queue_, 1, &si, 0); vkQueueWaitIdle(queue_);
     vkFreeCommandBuffers(device_, command_pool_, 1, &cmd);
+    if (reused.image) {
+        reused.last_frame = frame_no_;
+        reused.opaque = opaque;
+        uploaded_[key] = reused;
+        if (key >> 63) kept_bytes_ += size;
+        return reused.set;
+    }
     VkComponentMapping ident = {VK_COMPONENT_SWIZZLE_R, VK_COMPONENT_SWIZZLE_G, VK_COMPONENT_SWIZZLE_B, VK_COMPONENT_SWIZZLE_A};
     VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,0,0,img,VK_IMAGE_VIEW_TYPE_2D,ii.format,ident,{VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1}};
     VkImageView view; vkCreateImageView(device_, &vi, 0, &view);
@@ -945,7 +1055,7 @@ VkDescriptorSet VulkanEngine::getOrCreateImageDescriptor(uint64_t key, const uin
     VkDescriptorImageInfo dii{sampler_, view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
     VkWriteDescriptorSet wds{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,0,set,0,0,1,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,&dii,0,0};
     vkUpdateDescriptorSets(device_, 1, &wds, 0, 0);
-    uploaded_[key] = {set, img, mem, view, frame_no_, size};
+    uploaded_[key] = {set, img, mem, view, frame_no_, size, w, h, opaque};
     if (key >> 63) kept_bytes_ += size;
     return set;
 }

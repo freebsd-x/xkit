@@ -162,7 +162,10 @@ private:
         VkImageView     view{VK_NULL_HANDLE};
         uint64_t        last_frame{0};
         uint64_t        bytes{0};
+        uint32_t        width{0}, height{0};
+        bool            opaque{false};   // every pixel (looked at when the CPU draws)
     };
+    std::vector<UploadedImage> spare_;   // retired images, for new ones of their size
     uint64_t kept_bytes_{0};
     VkBuffer staging_buffer_{VK_NULL_HANDLE};
     VkDeviceMemory staging_memory_{VK_NULL_HANDLE};
@@ -208,6 +211,8 @@ private:
     bool shapedRunCached(const xrender::FontFace* face, const std::string& text) const;
     const std::vector<xrender::ShapedGlyph>& shapedRun(const xrender::FontFace* face, const std::string& text);
     void releaseImage(UploadedImage& u) noexcept;
+    // Which commands something opaque drawn later hides.
+    [[nodiscard]] std::vector<bool> findHidden(const std::vector<DrawnCommand>& drawn, const uint8_t* data, const PixelRect& region);
     void evictUnusedImages() noexcept;
 
     bool initVulkan(int w, int h);

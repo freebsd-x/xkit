@@ -312,7 +312,7 @@ public:
 }  // namespace
 
 TEST(EnginePartialRedraw, SamePixelsAsDrawingItAll) {
-    constexpr int W = 320, H = 240;
+    constexpr int W = 480, H = 360;
     VulkanEngine part, all;
     part.window_w_ = all.window_w_ = W;
     part.window_h_ = all.window_h_ = H;
@@ -322,9 +322,20 @@ TEST(EnginePartialRedraw, SamePixelsAsDrawingItAll) {
     const auto num = [&](int a, int b) { return std::uniform_int_distribution<int>(a, b)(rng); };
     std::vector<std::vector<uint8_t>> pictures;
     for (int i = 0; i < 3; ++i) pictures.push_back(solidTexture(16, 16, uint8_t(80 * i), 200, uint8_t(255 - 80 * i), i ? 255 : 120));
+    // A big picture whose pixels change, each time under a new id, the last one's retired
+    // (a canvas); opaque or not.
+    std::vector<uint8_t> canvas;
+    uint32_t canvas_id = 0;
+    const auto drawCanvas = [&] {
+        if (canvas_id) retireImageId(canvas_id);
+        canvas_id = nextImageId() + 5000;   // (not the pictures')
+        canvas = solidTexture(32, 32, uint8_t(num(0, 255)), uint8_t(num(0, 255)), uint8_t(num(0, 255)), 255);
+        if (num(0, 2) == 0) canvas[num(0, 32 * 32 - 1) * 4 + 3] = 100;
+    };
+    drawCanvas();
     const auto make = [&] {
         Doodle d;
-        const int kind = num(0, 3);
+        const int kind = num(0, 4);
         d.rect.x_ = num(-30, W) + num(0, 3) * 0.25f; d.rect.y_ = num(-30, H) + num(0, 3) * 0.25f;
         d.rect.width_ = num(1, 90); d.rect.height_ = num(1, 60);
         d.rect.r_ = num(0, 10) / 10.0f; d.rect.g_ = num(0, 10) / 10.0f; d.rect.b_ = num(0, 10) / 10.0f; d.rect.a_ = num(3, 10) / 10.0f;
@@ -338,6 +349,20 @@ TEST(EnginePartialRedraw, SamePixelsAsDrawingItAll) {
             const int p = num(0, 2);
             d.image.x_ = d.rect.x_; d.image.y_ = d.rect.y_; d.image.width_ = d.rect.width_; d.image.height_ = d.rect.height_;
             d.image.texture_id_ = 900 + p; d.image.pixel_ptr_ = pictures[p].data(); d.image.pixel_width_ = d.image.pixel_height_ = 16;
+        } else if (kind == 4) {   // something that hides what's under it
+            const float part = num(0, 1) * 0.5f, x = num(-5, 60) + part, y = num(-5, 40) + part;
+            const float w = num(300, W), h = num(230, H);
+            if (num(0, 1)) {
+                d.type = fbx::shared::CommandType::DrawRect;
+                d.rect.x_ = x; d.rect.y_ = y; d.rect.width_ = w; d.rect.height_ = h; d.rect.a_ = num(0, 3) ? 1.0f : 0.6f;
+                if (num(0, 3) == 0) d.rect.border_radius_ = 20;
+            } else {
+                d.type = fbx::shared::CommandType::DrawImage;
+                d.image.x_ = x; d.image.y_ = y; d.image.width_ = w; d.image.height_ = h;
+                d.image.texture_id_ = 1; d.image.pixel_width_ = d.image.pixel_height_ = 32;
+                d.image.opacity_ = num(0, 3) ? 1.0f : 0.5f;
+            }
+            if (num(0, 2)) d.clipped = false;
         } else {
             d.type = fbx::shared::CommandType::DrawText;
             const char* words[] = {"Hello", "gjpqy", "clock 12:34", "\xED\x95\x9C\xEA\xB8\x80", "A", "wide text here"};
@@ -361,6 +386,9 @@ TEST(EnginePartialRedraw, SamePixelsAsDrawingItAll) {
             default: ds[num(0, (int)ds.size() - 1)] = make(); break;
         }
         if (step % 100 == 99) { std::shuffle(ds.begin(), ds.end(), rng); }
+        if (num(0, 2) == 0) drawCanvas();
+        for (Doodle& d : ds)
+            if (d.type == fbx::shared::CommandType::DrawImage && d.image.pixel_width_ == 32) { d.image.texture_id_ = canvas_id; d.image.pixel_ptr_ = canvas.data(); }
         auto r = part.paint(node);
         (void)all.paint(node);
         const auto got = part.readbackPixels(W, H), want = all.readbackPixels(W, H);
