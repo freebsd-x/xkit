@@ -1,4 +1,6 @@
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include "xkit/engine.h"
 #include "xkit/shared_image.h"
 #include <unordered_map>
@@ -549,6 +551,54 @@ std::vector<bool> VulkanEngine::findHidden(const std::vector<DrawnCommand>& draw
     return hidden;
 }
 
+// XKIT_FRAME_DIFF=1: what in a frame differs from the one before (an app at rest
+// should send none). The first few commands that differ, with what they draw.
+template <class Cmds, class Data>
+static void logFrameDiff(const std::vector<uint8_t>& old_cmd_bytes, const std::vector<uint8_t>& old_data,
+                         const Cmds& cmds, const Data& data) {
+    static const bool on = [] { const char* e = std::getenv("XKIT_FRAME_DIFF"); return e && *e == '1'; }();
+    if (!on) return;
+    using fbx::shared::CommandType;
+    using fbx::shared::DrawCommand;
+    const auto* old_cmds = reinterpret_cast<const DrawCommand*>(old_cmd_bytes.data());
+    const size_t old_n = old_cmd_bytes.size() / sizeof(DrawCommand), n = cmds.size();
+    auto bytes = [](const DrawCommand& c, const uint8_t* d, size_t size) {
+        return std::string(reinterpret_cast<const char*>(d) + std::min<size_t>(c.data_offset_, size),
+                           std::min<size_t>(c.data_size_, size - std::min<size_t>(c.data_offset_, size)));
+    };
+    auto say = [](const char* when, const DrawCommand& c, const std::string& b) {
+        if (c.type_ == CommandType::DrawText && b.size() >= sizeof(fbx::shared::TextData)) {
+            const auto* t = reinterpret_cast<const fbx::shared::TextData*>(b.data());
+            std::fprintf(stderr, "[frame-diff]   %s text at %.0f,%.0f \"%.*s\"\n", when, t->x_, t->y_,
+                         static_cast<int>(std::min<size_t>(t->string_length_, b.size() - sizeof(*t))),
+                         b.data() + sizeof(*t));
+        } else if (c.type_ == CommandType::DrawRect && b.size() >= sizeof(fbx::shared::RectData)) {
+            const auto* r = reinterpret_cast<const fbx::shared::RectData*>(b.data());
+            std::fprintf(stderr, "[frame-diff]   %s rect %.0f,%.0f %.0fx%.0f rgba %.2f %.2f %.2f %.2f\n", when,
+                         r->x_, r->y_, r->width_, r->height_, r->r_, r->g_, r->b_, r->a_);
+        } else if (c.type_ == CommandType::DrawImage && b.size() >= sizeof(fbx::shared::ImageData)) {
+            const auto* im = reinterpret_cast<const fbx::shared::ImageData*>(b.data());
+            std::fprintf(stderr, "[frame-diff]   %s image %.0f,%.0f %.0fx%.0f id %u pixels %p %ux%u\n", when,
+                         im->x_, im->y_, im->width_, im->height_, im->texture_id_,
+                         static_cast<const void*>(im->pixel_ptr_), im->pixel_width_, im->pixel_height_);
+        } else {
+            std::fprintf(stderr, "[frame-diff]   %s command type %u, %u bytes\n", when,
+                         static_cast<unsigned>(c.type_), c.data_size_);
+        }
+    };
+    std::fprintf(stderr, "[frame-diff] %zu commands, %zu before\n", n, old_n);
+    int shown = 0;
+    for (size_t i = 0; i < std::max(n, old_n) && shown < 4; ++i) {
+        const std::string now = i < n ? bytes(cmds[i], data.data(), data.size()) : std::string();
+        const std::string was = i < old_n ? bytes(old_cmds[i], old_data.data(), old_data.size()) : std::string();
+        if (i < n && i < old_n && cmds[i].type_ == old_cmds[i].type_ && now == was) continue;
+        std::fprintf(stderr, "[frame-diff]  command %zu:\n", i);
+        if (i < old_n) say("was", old_cmds[i], was);
+        if (i < n) say("now", cmds[i], now);
+        ++shown;
+    }
+}
+
 RenderResult VulkanEngine::paint(std::shared_ptr<RenderNode> root) {
     uint32_t w = window_w_, h = window_h_;
     // Draw into the buffer the compositor is NOT currently sampling.
@@ -576,6 +626,7 @@ RenderResult VulkanEngine::paint(std::shared_ptr<RenderNode> root) {
                           std::memcmp(cmds.data(), last_frame_cmds_.data(), cmd_bytes) == 0 &&
                           std::memcmp(data.data(), last_frame_data_.data(), data.size()) == 0;
         if (same) return RenderResult(-1);
+        if (have_last_frame_) logFrameDiff(last_frame_cmds_, last_frame_data_, cmds, data);
         comparable = have_last_frame_ && w == last_frame_w_ && h == last_frame_h_;
         old_data = std::move(last_frame_data_);
         last_frame_cmds_.assign(reinterpret_cast<const uint8_t*>(cmds.data()), reinterpret_cast<const uint8_t*>(cmds.data()) + cmd_bytes);

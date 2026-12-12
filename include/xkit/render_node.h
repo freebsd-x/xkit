@@ -966,16 +966,24 @@ public:
                 v1 = 1.0f - v0;
             }
         }
-        fbx::shared::ImageData imgData = {
-            .x_ = globalOffset.x_, .y_ = globalOffset.y_,
-            .width_ = size_.width_, .height_ = size_.height_,
-            .texture_id_ = imageId_,
-            .pixel_ptr_ = pixels_.data(),
-            .pixel_width_ = pixelWidth_,
-            .pixel_height_ = pixelHeight_,
-            .uv_x0_ = u0, .uv_y0_ = v0,
-            .uv_x1_ = u1, .uv_y1_ = v1
-        };
+        // Its padding too is in the display list, which is compared byte for byte
+        // with the last frame's: left as the stack had it, an unchanged image was a
+        // new frame every time (the shell sent a screenful at every wakeup).
+        fbx::shared::ImageData imgData;
+        std::memset(&imgData, 0, sizeof(imgData));
+        imgData.x_ = globalOffset.x_;
+        imgData.y_ = globalOffset.y_;
+        imgData.width_ = size_.width_;
+        imgData.height_ = size_.height_;
+        imgData.texture_id_ = imageId_;
+        imgData.pixel_ptr_ = pixels_.data();
+        imgData.pixel_width_ = pixelWidth_;
+        imgData.pixel_height_ = pixelHeight_;
+        imgData.uv_x0_ = u0;
+        imgData.uv_y0_ = v0;
+        imgData.uv_x1_ = u1;
+        imgData.uv_y1_ = v1;
+        imgData.opacity_ = 1.0f;
         displayList.addCommand(fbx::shared::CommandType::DrawImage,
             {reinterpret_cast<const uint8_t*>(&imgData), sizeof(imgData)});
     }

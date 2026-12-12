@@ -10,6 +10,7 @@
 #include "xrender/display_list.h"
 #include "shared/protocol.h"
 #include <gtest/gtest.h>
+#include <cstddef>
 #include <cstring>
 #include <memory>
 #include <optional>
@@ -107,4 +108,38 @@ TEST(WidgetRender, ParentOffsetTranslatesDraws) {
         if (near(r.width_, 40) && near(r.height_, 40) && near(r.x_, 25) && near(r.y_, 60))
             { found = true; break; }
     EXPECT_TRUE(found) << "green rect not translated to (25,60)";
+}
+
+namespace {
+// Leaves its stack full of 0xab, where the next call's locals will be.
+__attribute__((noinline)) void scribbleOnTheStack() {
+    volatile unsigned char junk[4096];
+    for (auto& b : junk) b = 0xab;
+}
+}  // namespace
+
+// An image's command is the same bytes every time it is painted, its padding
+// included: frames are compared byte for byte, and one that differs is sent.
+TEST(WidgetRender, AnImagePaintsTheSameBytesEveryTime) {
+    RenderImage image(std::vector<uint8_t>(4 * 4 * 4, 0x80), 4, 4, 24.0f, 24.0f);
+    (void)image.layout(Constraints{0, 100, 0, 100});
+    std::vector<std::vector<uint8_t>> painted;
+    for (int i = 0; i < 2; i++) {
+        scribbleOnTheStack();
+        fbx::xrender::DisplayList dl;
+        image.paint(dl, {34.0f, 1028.0f});
+        ASSERT_EQ(1u, dl.getCommands().size());
+        ASSERT_EQ(shared::CommandType::DrawImage, dl.getCommands()[0].type_);
+        auto buf = dl.getDataBuffer();
+        painted.emplace_back(buf.begin(), buf.end());
+    }
+    ASSERT_EQ(sizeof(shared::ImageData), painted[0].size());
+    EXPECT_EQ(painted[0], painted[1]);
+    // Between texture_id_ and the pointer, and after opacity_: zeros.
+    const size_t gap = offsetof(shared::ImageData, texture_id_) + sizeof(uint32_t);
+    for (size_t at = gap; at < offsetof(shared::ImageData, pixel_ptr_); at++)
+        EXPECT_EQ(0, painted[0][at]) << at;
+    for (size_t at = offsetof(shared::ImageData, opacity_) + sizeof(float);
+         at < sizeof(shared::ImageData); at++)
+        EXPECT_EQ(0, painted[0][at]) << at;
 }
