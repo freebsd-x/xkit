@@ -635,6 +635,7 @@ RenderResult VulkanEngine::paint(std::shared_ptr<RenderNode> root) {
         last_frame_h_ = h;
         have_last_frame_ = true;
     }
+    if (before_drawing_) before_drawing_((generation_ << 1) | static_cast<uint32_t>(buf_idx));
     vkWaitForFences(device_, 1, &render_fence_, VK_TRUE, UINT64_MAX);
     freeSharedImages();
     evictUnusedImages();   // the last frame's GPU work is done: safe to free what it didn't use

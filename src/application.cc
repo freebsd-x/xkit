@@ -9,6 +9,7 @@
 #include "xkit/translator.h"
 #include "xkit/a11y_phrasing.h"
 #include "xkit/engine.h"
+#include "xkit/lent_buffers.h"
 #include "xkit/widget.h"
 #include "xserver/crash_handler.h"
 #include "xserver/ipc_socket.h"
@@ -636,7 +637,8 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
         .status_ = is_shell ? shared::RenderMessageStatus::ShellSurfaceCreated : shared::RenderMessageStatus::SurfaceCreated,
         .width_ = static_cast<uint32_t>(window_w),
         .height_ = static_cast<uint32_t>(window_h),
-        .stride_ = is_shell ? 0 : shared::kResizes
+        .stride_ = is_shell ? 0 : shared::kResizes,
+        .buffer_index_ = shared::kReleases   // we wait for BufferReleased
     };
 
     std::span<const uint8_t> payload(reinterpret_cast<const uint8_t*>(&handshake), sizeof(handshake));
@@ -908,6 +910,18 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
     auto last_draw = std::chrono::steady_clock::now();
     bool drew = true;   // the last pass laid out and drew
 
+    // The buffers the compositor may still be reading. Drawing into one of those
+    // rewrote what was on screen, half-drawn, if the compositor composited it again
+    // (a client drawing faster than it composites).
+    LentBuffers lent;
+    const auto takeRelease = [&](const std::vector<uint8_t>& data) {
+        if (data.size() != sizeof(shared::RenderMessage)) return false;
+        const auto* rm = reinterpret_cast<const shared::RenderMessage*>(data.data());
+        if (rm->status_ != shared::RenderMessageStatus::BufferReleased || rm->surface_id_ != my_surface_id) return false;
+        lent.released(rm->buffer_index_);
+        return true;
+    };
+
     // Render and export a frame.
     const auto present = [&](const std::shared_ptr<RenderNode>& root_node) {
         auto frame = renderer.paint(root_node);
@@ -929,12 +943,47 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
             auto send_res = shared_socket->sendMessage(payload, dmabuf_fd.get());
             if (!send_res) {
                 LOG_ERROR("Failed to send FrameReady: {}", send_res.error().message());
+            } else {
+                lent.sent(frame.buffer_index_);
             }
         }
 
     };
     // Messages read while breathing, for the loop to take first.
     std::deque<decltype(shared_socket->receiveMessage())> held;
+
+    // Before drawing into a buffer the compositor may still be reading, wait for its
+    // release: a tenth of a second at most (then draw anyway, as before). What else
+    // comes meanwhile is kept for the loop.
+    renderer.setBeforeDrawing([&](uint32_t index) {
+        if (!lent.mustWait(index)) return;
+        for (auto it = held.begin(); it != held.end();)   // a release read while breathing
+            if (*it && takeRelease(it->value().first)) it = held.erase(it); else ++it;
+        const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
+        while (lent.mustWait(index) && held.size() < 4096) {
+            const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(until - std::chrono::steady_clock::now()).count();
+            if (left <= 0) {
+                static bool said = false;
+                if (!std::exchange(said, true)) LOG_INFO("The compositor didn't release a buffer in time; drawing anyway");
+                return;
+            }
+            struct pollfd pfd{shared_socket->fd(), POLLIN, 0};
+            if (::poll(&pfd, 1, static_cast<int>(left)) <= 0) continue;
+            bool gone = false;
+            while (held.size() < 4096) {
+                auto got = shared_socket->receiveMessage();
+                if (!got) {
+                    const auto e = got.error();
+                    if (e == std::errc::resource_unavailable_try_again || e.value() == EAGAIN || e.value() == EWOULDBLOCK) break;
+                    held.push_back(std::move(got));   // (the loop says the compositor's gone)
+                    gone = true;
+                    break;
+                }
+                if (!takeRelease(got.value().first)) held.push_back(std::move(got));
+            }
+            if (gone) return;
+        }
+    });
     auto last_breath = std::chrono::steady_clock::now();
     g_breathe = [&] {
         const auto now = std::chrono::steady_clock::now();
@@ -1059,6 +1108,7 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
                         LOG_INFO("Window closed — exiting.");
                         return 0;
                     }
+                    if (takeRelease(data)) continue;
                     if (rm->status_ == shared::RenderMessageStatus::ConfigureRequest) {
                         if (resizes && rm->surface_id_ == my_surface_id && rm->width_ >= 64 && rm->height_ >= 64 &&
                             rm->width_ <= 16384 && rm->height_ <= 16384) {

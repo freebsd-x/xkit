@@ -4,6 +4,7 @@
 #include "xkit/theme.h"
 #include "xkit/render_node.h"
 #include "xserver/unique_fd.h"
+#include <functional>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -82,6 +83,11 @@ public:
     // (no device, or the buffer/copy could not be created).
     std::vector<uint32_t> readbackPixels(uint32_t w, uint32_t h);
 
+    // Called with the buffer paint() is about to draw into (counted as buffer_index_
+    // is), just before it does: the app waits there until the compositor no longer
+    // reads that buffer. Not called for a frame that's the same as the one before.
+    void setBeforeDrawing(std::function<void(uint32_t)> f) { before_drawing_ = std::move(f); }
+
     // Draw every frame whole, as a GPU does. (Drawing on the CPU, only what changed is.)
     void setWholeFrames(bool whole) noexcept { whole_frames_ = whole; }
 
@@ -126,6 +132,7 @@ private:
     VkRenderPass render_pass_{VK_NULL_HANDLE};
     VkRenderPass render_pass_over_{VK_NULL_HANDLE};   // the same, over what's there
     int current_buffer_{0};       // buffer the NEXT paint() will draw into
+    std::function<void(uint32_t)> before_drawing_;
     int last_painted_buffer_{0};  // buffer the LAST paint() drew into (readback)
     bool transparent_clear_{false}; // clear to transparent (desktop shell) vs opaque
     VkCommandPool command_pool_{VK_NULL_HANDLE};

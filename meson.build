@@ -91,6 +91,7 @@ if gtest_dep.found()
     ['xkit_calendar',      'tests/unit/calendar_test.cc',      'xkit Calendar'],
     ['xkit_date_picker',   'tests/unit/date_picker_test.cc',   'xkit DatePicker'],
     ['xkit_spinner',       'tests/unit/spinner_test.cc',       'xkit Spinner'],
+    ['xkit_lent_buffers',  'tests/unit/lent_buffers_test.cc',  'xkit LentBuffers'],
   ]
     test(t[2],
       executable(t[0], t[1],
