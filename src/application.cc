@@ -918,7 +918,8 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
         if (data.size() != sizeof(shared::RenderMessage)) return false;
         const auto* rm = reinterpret_cast<const shared::RenderMessage*>(data.data());
         if (rm->status_ != shared::RenderMessageStatus::BufferReleased || rm->surface_id_ != my_surface_id) return false;
-        lent.released(rm->buffer_index_);
+        if (rm->buffer_index_ == shared::kReleases) lent.compositorReleases();
+        else lent.released(rm->buffer_index_);
         return true;
     };
 

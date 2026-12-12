@@ -2,7 +2,7 @@
 // Which of a window's two buffers the compositor may still be reading
 // (protocol.h's BufferReleased). A buffer is lent when its FrameReady goes out and
 // back when the compositor releases it; the app doesn't draw into a lent one. Until
-// the compositor has released something, it's taken not to send releases (an older
+// the compositor has said it sends releases (or sent one), it's taken not to (an older
 // one), and nothing is waited for.
 
 #include <cstdint>
@@ -21,6 +21,8 @@ struct LentBuffers {
         heard_ = true;
         if ((index >> 1) == generation_) lent_[index & 1] = false;
     }
+    // The compositor says it sends releases (protocol.h's kReleases).
+    void compositorReleases() noexcept { heard_ = true; }
     // Whether drawing into this buffer must wait for its release.
     [[nodiscard]] bool mustWait(uint32_t index) noexcept {
         renew(index);

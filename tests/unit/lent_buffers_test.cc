@@ -14,6 +14,18 @@ TEST(LentBuffers, NoWaitUntilTheCompositorReleases) {
     EXPECT_FALSE(lent.heard());
 }
 
+// A compositor that says it sends releases is waited for from the first frames: the
+// third frame mustn't draw into the first one's buffer before its release.
+TEST(LentBuffers, WaitsFromTheStartWhenTold) {
+    LentBuffers lent;
+    lent.compositorReleases();
+    lent.sent(0);
+    lent.sent(1);
+    EXPECT_TRUE(lent.mustWait(0));
+    lent.released(0);
+    EXPECT_FALSE(lent.mustWait(0));
+}
+
 // The usual round: 0 shown, 1 drawn and shown, 0 released, so it may be drawn again;
 // 1 is still being read.
 TEST(LentBuffers, WaitsForTheShownBuffer) {
