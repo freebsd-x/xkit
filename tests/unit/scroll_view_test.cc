@@ -46,4 +46,57 @@ TEST_F(ScrollViewTest, ScrollingTranslatesChildOffset) {
     EXPECT_EQ(child_node->getOffset().y_, -150.0f);
 }
 
+// Keyboard focus scrolls its control into view (revealInScrollViews): a
+// 500-high view over 1000 of content, a 40-high control placed by hand.
+namespace {
+struct Reveal {
+    std::shared_ptr<RenderScrollView> view = std::make_shared<RenderScrollView>();
+    std::shared_ptr<RenderBox> content = std::make_shared<RenderBox>(100.0f, 1000.0f);
+    std::shared_ptr<RenderBox> target;
+    Reveal(float y, float h) : target(std::make_shared<RenderBox>(100.0f, h)) {
+        content->addChild(target);
+        view->addChild(content);
+        (void)view->layout({0, 500, 0, 500});
+        (void)target->layout({100, 100, h, h});
+        target->setOffset({0.0f, y});
+    }
+    float shownTop() const { return target->getAbsoluteOffset().y_ - view->getAbsoluteOffset().y_; }
+};
+}  // namespace
+
+TEST_F(ScrollViewTest, FocusBelowTheFoldScrollsDownJustEnough) {
+    Reveal r(800.0f, 40.0f);
+    EXPECT_TRUE(revealInScrollViews(*r.target));
+    EXPECT_FLOAT_EQ(r.view->getScrollY(), 356.0f);              // its bottom 16 above the view's
+    EXPECT_FLOAT_EQ(r.shownTop() + 40.0f, 500.0f - 16.0f);
+}
+
+TEST_F(ScrollViewTest, FocusAboveScrollsUp) {
+    Reveal r(100.0f, 40.0f);
+    r.view->setScrollY(400.0f);
+    r.view->applyScroll();
+    EXPECT_TRUE(revealInScrollViews(*r.target));
+    EXPECT_FLOAT_EQ(r.shownTop(), 16.0f);
+}
+
+TEST_F(ScrollViewTest, FocusAlreadyShownDoesNotMove) {
+    Reveal r(200.0f, 40.0f);
+    EXPECT_FALSE(revealInScrollViews(*r.target));
+    EXPECT_FLOAT_EQ(r.view->getScrollY(), 0.0f);
+}
+
+TEST_F(ScrollViewTest, FocusTallerThanTheViewShowsItsTop) {
+    Reveal r(300.0f, 700.0f);
+    EXPECT_TRUE(revealInScrollViews(*r.target));
+    EXPECT_FLOAT_EQ(r.shownTop(), 0.0f);
+}
+
+TEST_F(ScrollViewTest, FocusNearTheEndStopsAtTheEnd) {
+    // Can't scroll past the content: as far as it goes, the control in view.
+    Reveal r(950.0f, 40.0f);
+    (void)revealInScrollViews(*r.target);
+    EXPECT_FLOAT_EQ(r.view->getScrollY(), 500.0f);               // 1000 - 500
+    EXPECT_LE(r.shownTop() + 40.0f, 500.0f);
+}
+
 } // namespace fbx::xkit::testing

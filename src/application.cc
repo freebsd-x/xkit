@@ -403,6 +403,8 @@ static void focusElement(const std::shared_ptr<Element>& el) {
     if (node && node->cursor() == CursorShape::Text) clickElement(el);   // a field starts editing
     XApplication::requestFocus(el);   // also announces it for the screen reader
     setFocusRing(el);
+    // Scrolled into view: focus below the fold was focus nobody could see.
+    if (node && revealInScrollViews(*node)) XApplication::requestFrame();
 }
 
 // Move keyboard focus to the next / previous control under `root`.
@@ -453,6 +455,8 @@ static std::atomic<bool> g_ui_dump_requested{false};
 
 static void dumpUiText(const RenderNode& root) {
     std::fprintf(stderr, "[ui-dump] begin\n");
+    // The window's size, so a test can tell what is out of sight.
+    std::fprintf(stderr, "[ui-dump] window %.0fx%.0f\n", root.getSize().width_, root.getSize().height_);
     std::function<void(const RenderNode&)> walk = [&](const RenderNode& n) {
         if (!n.isVisible()) return;
         if (std::string t = n.visibleText(); !t.empty()) {

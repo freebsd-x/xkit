@@ -874,6 +874,36 @@ private:
     float max_scroll_{0.0f};
 };
 
+// Scrolls each scroll view `node` sits in just far enough that the node
+// shows, `margin` clear of the edge where there's room for that: innermost
+// first, so nested ones work. A node taller than the view shows its top.
+// For keyboard focus, which could land on a control below the fold and
+// stay out of sight. True if anything moved.
+inline bool revealInScrollViews(const RenderNode& node, float margin = 16.0f) noexcept {
+    bool moved = false;
+    for (auto p = node.parent(); p; p = p->parent()) {
+        auto* view = dynamic_cast<RenderScrollView*>(p.get());
+        if (!view) continue;
+        const float view_top = view->getAbsoluteOffset().y_;
+        const float view_h = view->getSize().height_;
+        const float top = node.getAbsoluteOffset().y_;
+        const float h = node.getSize().height_;
+        const float m = std::min(margin, std::max(0.0f, (view_h - h) / 2.0f));
+        float delta = 0.0f;
+        if (top < view_top + m)
+            delta = top - (view_top + m);                       // above: up to it
+        else if (top + h > view_top + view_h - m)
+            delta = std::min(top + h - (view_top + view_h - m),  // below: down to its bottom,
+                             top - (view_top + m));              // but never past its top
+        if (delta == 0.0f) continue;
+        const float before = view->getScrollY();
+        view->setScrollY(before + delta);
+        view->applyScroll();
+        moved = moved || view->getScrollY() != before;
+    }
+    return moved;
+}
+
 // Horizontal counterpart of RenderScrollView: lays its single child out at its
 // natural (unbounded) width, clamps its own box to the available width, and
 // translates the child by -scroll_x_ (scissor-clipped). Height passes through so
