@@ -61,7 +61,8 @@ std::string executable_dir() {
 }
 
 // Locate the directory holding the compiled UI shaders (ui_*.spv). Resolution
-// order: $FREEBSDX_SHADER_DIR, then next to the executable, then a couple of
+// order: $FREEBSDX_SHADER_DIR, then next to the executable, then where an
+// install puts them (<prefix>/share/freebsdx/freebsdx.p), then a couple of
 // dev build layouts relative to the cwd — so the client works no matter where
 // it is launched from instead of hardcoding "build/".
 std::string resolve_shader_dir() {
@@ -76,6 +77,7 @@ std::string resolve_shader_dir() {
     if (!exe.empty()) {
         candidates.push_back(exe + "/freebsdx.p");
         candidates.push_back(exe + "/../freebsdx.p");
+        candidates.push_back(exe + "/../share/freebsdx/freebsdx.p");   // installed
     }
     candidates.push_back("build-root/freebsdx.p");  // dev fallback
     candidates.push_back("build/freebsdx.p");       // dev fallback
