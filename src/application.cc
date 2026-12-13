@@ -11,6 +11,7 @@
 #include "xkit/engine.h"
 #include "xkit/lent_buffers.h"
 #include "xkit/widget.h"
+#include "xkit/touch_router.h"
 #include "xserver/crash_handler.h"
 #include "xserver/ipc_socket.h"
 #include "shared/protocol.h"
@@ -434,12 +435,7 @@ static bool handleScrollKeys(const shared::InputMessage& in, RenderNode& root,
     if (k != 102 && k != 104 && k != 107 && k != 109) return false;
     auto focus_node = focused ? focused->getRenderNode() : nullptr;
     RenderScrollView* view = focus_node ? scrollViewAround(focus_node.get()) : nullptr;
-    if (!view) {
-        auto hit = root.hitTest({g_cursor_x, g_cursor_y});
-        view = hit ? (dynamic_cast<RenderScrollView*>(hit.get()) && static_cast<RenderScrollView*>(hit.get())->maxScroll() > 0.0f
-                          ? static_cast<RenderScrollView*>(hit.get()) : scrollViewAround(hit.get()))
-                   : nullptr;
-    }
+    if (!view) view = scrollViewAt(root, {g_cursor_x, g_cursor_y});
     if (!view) view = mainScrollView(root);
     if (!view || !scrollByKey(*view, k)) return false;
     XApplication::requestFrame();
@@ -480,6 +476,9 @@ static void dumpUiText(const RenderNode& root) {
     std::fprintf(stderr, "[ui-dump] begin\n");
     // The window's size, so a test can tell what is out of sight.
     std::fprintf(stderr, "[ui-dump] window %.0fx%.0f\n", root.getSize().width_, root.getSize().height_);
+    // Where the pointer last was, in the window: with where it was put on the
+    // screen, a test learns where the window is.
+    std::fprintf(stderr, "[ui-dump] pointer %.0f,%.0f\n", g_cursor_x, g_cursor_y);
     std::function<void(const RenderNode&)> walk = [&](const RenderNode& n) {
         if (!n.isVisible()) return;
         if (std::string t = n.visibleText(); !t.empty()) {
@@ -925,6 +924,29 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
     // so we only send a set-shape request when the hovered widget's cursor changes.
     uint32_t last_cursor_shape = static_cast<uint32_t>(CursorShape::Default);
 
+    // One finger: a widget's own touch handling, else a tap is a click, a drag
+    // scrolls what's under it (or drags as a mouse would).
+    TouchRouter touch_router({
+        .raw = [&](const shared::InputMessage& m) { return root_element->handleEvent(m); },
+        .pointer = [&](const shared::InputMessage& m) {
+            cursor_x = std::clamp(static_cast<float>(m.value_a_), 0.0f, static_cast<float>(window_w));
+            cursor_y = std::clamp(static_cast<float>(m.value_b_), 0.0f, static_cast<float>(window_h));
+            g_cursor_x = cursor_x; g_cursor_y = cursor_y;
+            if (m.type_ == shared::InputEventType::MouseButton && m.char_value_ != 0) setFocusRing(nullptr);
+            if (auto capture = getPointerCapture()) {
+                (void)capture->handleEvent(m);
+                if (m.type_ == shared::InputEventType::MouseButton && m.char_value_ == 0) releasePointer();
+            } else {
+                (void)root_element->handleEvent(m);
+            }
+        },
+        .scrollAt = [&](Offset at) -> RenderScrollView* {
+            auto rn = root_element->getRenderNode();
+            return rn ? scrollViewAt(*rn, at) : nullptr;
+        },
+        .changed = [] { XApplication::requestFrame(); },
+    });
+
     // Re-issue the startup theme query until its reply lands (see query_theme).
     // Retry roughly twice a second for the first ~8s so we ride out the startup
     // IPC burst; after that, any theme change arrives via the ThemeChanged
@@ -1244,7 +1266,14 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
                                 cursor_y = static_cast<float>(input_msg.value_b_);
                                 g_cursor_x = cursor_x; g_cursor_y = cursor_y;
                             }
-                            (void)root_element->handleEvent(input_msg);
+                            if (input_msg.type_ == shared::InputEventType::TouchDown ||
+                                input_msg.type_ == shared::InputEventType::TouchMove ||
+                                input_msg.type_ == shared::InputEventType::TouchUp) {
+                                touch_router.handle(input_msg, std::chrono::duration<double, std::milli>(
+                                    std::chrono::steady_clock::now().time_since_epoch()).count());
+                            } else {
+                                (void)root_element->handleEvent(input_msg);
+                            }
                         } else if (input_msg.type_ == shared::InputEventType::GamepadButton ||
                                    input_msg.type_ == shared::InputEventType::GamepadAxis) {
                             if (g_gamepad_cb) {

@@ -1441,14 +1441,7 @@ public:
             // An impulse; it runs down by the time gone by (momentum), each frame and,
             // while something keeps the UI thread, in XApplication::breathe.
             velocity_y_ += event.value_b_ * 60.0f;
-            if (!moving_) {
-                moving_ = true;
-                last_ = std::chrono::steady_clock::now() - std::chrono::milliseconds(16);
-                XApplication::addScroller([weak = weak_from_this()] {
-                    auto self = std::static_pointer_cast<ScrollViewElement>(weak.lock());
-                    return self && self->advance();
-                });
-            }
+            glide();
             XApplication::requestFrame();
             return true;
         }
@@ -1457,12 +1450,42 @@ public:
         return false;
     }
 
+    void mount(std::shared_ptr<Element> parent) noexcept override {
+        SingleChildElement::mount(parent);
+        // A finger letting go of the page (TouchRouter): it glides on as after a
+        // wheel's turn, from the finger's speed; 0 stops it.
+        std::static_pointer_cast<RenderScrollView>(renderNode_)->setFlinger(
+            [weak = weak_from_this()](float velocity) {
+                auto self = std::static_pointer_cast<ScrollViewElement>(weak.lock());
+                return self && self->fling(velocity);
+            });
+    }
+
     void syncState() noexcept override {
         (void)advance();
         SingleChildElement::syncState();
     }
 
+    // True if it was gliding.
+    bool fling(float velocity) noexcept {
+        const bool was = moving_ && velocity_y_ != 0.0f;
+        velocity_y_ = velocity;
+        if (velocity != 0.0f) glide();
+        XApplication::requestFrame();
+        return was;
+    }
+
 private:
+    void glide() noexcept {
+        if (moving_) return;
+        moving_ = true;
+        last_ = std::chrono::steady_clock::now() - std::chrono::milliseconds(16);
+        XApplication::addScroller([weak = weak_from_this()] {
+            auto self = std::static_pointer_cast<ScrollViewElement>(weak.lock());
+            return self && self->advance();
+        });
+    }
+
     // The scroll bar: a press on the thumb drags it, on the track above or
     // below it moves a page that way. True if it was the bar's.
     bool barEvent(const shared::InputMessage& event) noexcept {

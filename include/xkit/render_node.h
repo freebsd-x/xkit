@@ -907,10 +907,17 @@ public:
     [[nodiscard]] bool atEnd(float direction) const noexcept { return direction < 0 ? scroll_y_ <= 0 : scroll_y_ >= max_scroll_; }
     [[nodiscard]] float getScrollY() const noexcept { return scroll_y_; }
     [[nodiscard]] float maxScroll() const noexcept { return max_scroll_; }
+    // A finger let go of it at `velocity` (pixels a frame, a sixtieth of a second;
+    // 0 stops it): glide on as a wheel's turn does. True if it was gliding. Its
+    // element sets how (it owns the glide).
+    using Flinger = std::function<bool(float velocity)>;
+    void setFlinger(Flinger f) noexcept { flinger_ = std::move(f); }
+    bool fling(float velocity) noexcept { return flinger_ ? flinger_(velocity) : false; }
 private:
     float scroll_y_{0.0f};
     float max_scroll_{0.0f};
     bool bar_active_{false};
+    Flinger flinger_;
 };
 
 // Scrolls each scroll view `node` sits in just far enough that the node
@@ -965,6 +972,15 @@ inline RenderScrollView* mainScrollView(RenderNode& root) noexcept {
     };
     walk(root);
     return best;
+}
+
+// The scroll view (with anything to scroll) a point of the window is over:
+// the innermost, or none.
+inline RenderScrollView* scrollViewAt(RenderNode& root, Offset point) noexcept {
+    auto hit = root.hitTest(point);
+    if (!hit) return nullptr;
+    if (auto* view = dynamic_cast<RenderScrollView*>(hit.get()); view && view->maxScroll() > 0.0f) return view;
+    return scrollViewAround(hit.get());
 }
 
 // Page Up / Page Down (a view's height, less 40 so the last lines stay in
