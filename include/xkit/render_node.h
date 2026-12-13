@@ -858,9 +858,45 @@ public:
         }
 
         displayList.addCommand(fbx::shared::CommandType::ResetScissor, {});
+
+        // The scroll bar: where the page is, and how much of it shows.
+        if (Thumb t; thumb(t)) {
+            fbx::shared::RectData bar = {
+                .x_ = go.x_ + t.x, .y_ = go.y_ + t.y, .width_ = t.w, .height_ = t.h,
+                .r_ = 0.5f, .g_ = 0.5f, .b_ = 0.5f, .a_ = bar_active_ ? 0.75f : 0.45f,
+                .border_radius_ = t.w / 2.0f, .shadow_blur_ = 0.0f, .shadow_alpha_ = 0.0f
+            };
+            displayList.addCommand(fbx::shared::CommandType::DrawRect,
+                {reinterpret_cast<const uint8_t*>(&bar), sizeof(bar)});
+        }
     }
 
     void paintSelf(fbx::xrender::DisplayList&, Offset) noexcept override {}
+
+    // The scroll bar's thumb, in the view's own coordinates (track: the
+    // right edge, 2 in from top and bottom). False with nothing to scroll.
+    struct Thumb { float x, y, w, h, track_top, track_len; };
+    static constexpr float kBarZone = 12.0f;   // the strip at the right a press grabs
+    [[nodiscard]] bool thumb(Thumb& t) const noexcept {
+        if (max_scroll_ <= 0.0f || children_.empty()) return false;
+        const float h = size_.height_;
+        const float content = std::max(h, children_[0]->getSize().height_);
+        t.track_top = 2.0f;
+        t.track_len = std::max(0.0f, h - 4.0f);
+        t.h = std::min(t.track_len, std::max(24.0f, t.track_len * h / content));
+        t.y = t.track_top + (scroll_y_ / max_scroll_) * (t.track_len - t.h);
+        t.w = 6.0f;
+        t.x = size_.width_ - 8.0f;
+        return true;
+    }
+    // Scrolled so the thumb's top is at `y` (a drag).
+    void setThumbTop(float y) noexcept {
+        Thumb t;
+        if (!thumb(t) || t.track_len <= t.h) return;
+        setScrollY((y - t.track_top) / (t.track_len - t.h) * max_scroll_);
+        applyScroll();
+    }
+    void setBarActive(bool on) noexcept { bar_active_ = on; }
 
     void setScrollY(float y) noexcept { scroll_y_ = std::max(0.0f, y); }
     // Its content moved to where it's scrolled, as far as it was last laid out to go.
@@ -874,6 +910,7 @@ public:
 private:
     float scroll_y_{0.0f};
     float max_scroll_{0.0f};
+    bool bar_active_{false};
 };
 
 // Scrolls each scroll view `node` sits in just far enough that the node

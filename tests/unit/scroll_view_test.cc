@@ -1,10 +1,12 @@
 #include "xkit/widget.h"
 #include "xkit/element.h"
 #include "xkit/render_node.h"
+#include "shared/protocol.h"
 #include <gtest/gtest.h>
 #include <memory>
 
 namespace fbx::xkit::testing {
+namespace shared = fbx::shared;
 
 class ScrollViewTest : public ::testing::Test {};
 
@@ -133,6 +135,66 @@ TEST_F(ScrollViewTest, TheViewAroundAndTheBiggest) {
     (void)still->layout({0, 500, 0, 500});
     EXPECT_EQ(scrollViewAround(inside.get()), nullptr);
     EXPECT_EQ(mainScrollView(*still), nullptr);
+}
+
+// The scroll bar: thumb geometry, then a drag and a track click through the
+// element (500 high over 1000: the thumb is half the 496 track).
+TEST_F(ScrollViewTest, ThumbShowsHowMuchAndWhere) {
+    Reveal r(0.0f, 10.0f);
+    RenderScrollView::Thumb t;
+    ASSERT_TRUE(r.view->thumb(t));
+    EXPECT_FLOAT_EQ(t.h, 248.0f);
+    EXPECT_FLOAT_EQ(t.y, 2.0f);
+    r.view->setScrollY(500.0f);
+    r.view->applyScroll();
+    ASSERT_TRUE(r.view->thumb(t));
+    EXPECT_FLOAT_EQ(t.y + t.h, 498.0f);                          // at the bottom
+    auto still = std::make_shared<RenderScrollView>();
+    still->addChild(std::make_shared<RenderBox>(100.0f, 100.0f));
+    (void)still->layout({0, 500, 0, 500});
+    EXPECT_FALSE(still->thumb(t));                               // nothing to scroll: no bar
+}
+
+namespace {
+shared::InputMessage mouse(shared::InputEventType type, int x, int y, bool down) {
+    shared::InputMessage m{};
+    m.type_ = type;
+    m.value_a_ = x;
+    m.value_b_ = y;
+    m.char_value_ = down ? 1 : 0;
+    m.modifiers_ = 272u << 16;
+    return m;
+}
+}  // namespace
+
+TEST_F(ScrollViewTest, DraggingTheThumbScrolls) {
+    auto sv = std::make_shared<ScrollViewWidget>(std::make_shared<Spacer>(400, 1000));
+    auto el = sv->createElement();
+    el->mount(nullptr);
+    auto node = std::static_pointer_cast<RenderScrollView>(el->getRenderNode());
+    (void)node->layout({0, 400, 0, 500});
+    using T = shared::InputEventType;
+    EXPECT_TRUE(el->handleEvent(mouse(T::MouseButton, 395, 100, true)));    // on the thumb
+    EXPECT_TRUE(el->handleEvent(mouse(T::MouseMove, 395, 224, false)));     // down 124
+    EXPECT_FLOAT_EQ(node->getScrollY(), 250.0f);                            // half the track's room
+    EXPECT_TRUE(el->handleEvent(mouse(T::MouseButton, 395, 224, false)));   // let go
+    (void)el->handleEvent(mouse(T::MouseMove, 395, 400, false));
+    EXPECT_FLOAT_EQ(node->getScrollY(), 250.0f);                            // no longer dragging
+}
+
+TEST_F(ScrollViewTest, ClickingTheTrackMovesAPage) {
+    auto sv = std::make_shared<ScrollViewWidget>(std::make_shared<Spacer>(400, 1000));
+    auto el = sv->createElement();
+    el->mount(nullptr);
+    auto node = std::static_pointer_cast<RenderScrollView>(el->getRenderNode());
+    (void)node->layout({0, 400, 0, 500});
+    using T = shared::InputEventType;
+    EXPECT_TRUE(el->handleEvent(mouse(T::MouseButton, 395, 450, true)));    // below the thumb
+    (void)el->handleEvent(mouse(T::MouseButton, 395, 450, false));
+    EXPECT_FLOAT_EQ(node->getScrollY(), 460.0f);                            // a page down
+    (void)el->handleEvent(mouse(T::MouseButton, 100, 450, true));           // the content, not the bar
+    (void)el->handleEvent(mouse(T::MouseButton, 100, 450, false));
+    EXPECT_FLOAT_EQ(node->getScrollY(), 460.0f);
 }
 
 } // namespace fbx::xkit::testing

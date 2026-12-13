@@ -1436,6 +1436,7 @@ public:
         : SingleChildElement(widget, std::make_shared<RenderScrollView>()) {}
 
     [[nodiscard]] bool handleEvent(const shared::InputMessage& event) noexcept override {
+        if (barEvent(event)) return true;
         if (event.type_ == shared::InputEventType::MouseWheel) {
             // An impulse; it runs down by the time gone by (momentum), each frame and,
             // while something keeps the UI thread, in XApplication::breathe.
@@ -1462,6 +1463,44 @@ public:
     }
 
 private:
+    // The scroll bar: a press on the thumb drags it, on the track above or
+    // below it moves a page that way. True if it was the bar's.
+    bool barEvent(const shared::InputMessage& event) noexcept {
+        auto node = std::static_pointer_cast<RenderScrollView>(renderNode_);
+        const Offset o = node->getAbsoluteOffset();
+        const float lx = static_cast<float>(event.value_a_) - o.x_;
+        const float ly = static_cast<float>(event.value_b_) - o.y_;
+        if (event.type_ == shared::InputEventType::MouseMove && dragging_) {
+            node->setThumbTop(ly - grab_);
+            XApplication::requestFrame();
+            return true;
+        }
+        if (event.type_ != shared::InputEventType::MouseButton) return false;
+        if (event.char_value_ == 0) {                       // up
+            if (!dragging_) return false;
+            dragging_ = false;
+            node->setBarActive(false);
+            XApplication::requestFrame();
+            return true;
+        }
+        RenderScrollView::Thumb t;
+        const Size sz = node->getSize();
+        if ((event.modifiers_ >> 16) != 272u || !node->thumb(t) ||
+            lx < sz.width_ - RenderScrollView::kBarZone || lx > sz.width_ || ly < 0.0f || ly > sz.height_)
+            return false;
+        velocity_y_ = 0.0f;                                  // a wheel's glide stops
+        if (ly >= t.y && ly <= t.y + t.h) {
+            dragging_ = true;
+            grab_ = ly - t.y;
+            node->setBarActive(true);
+            XApplication::capturePointer(shared_from_this());
+        } else {
+            (void)scrollByKey(*node, ly < t.y ? 104 : 109);  // Page Up / Page Down
+        }
+        XApplication::requestFrame();
+        return true;
+    }
+
     // True while it's still moving.
     bool advance() noexcept {
         if (!moving_) return false;
@@ -1488,6 +1527,8 @@ private:
     bool moving_ = false;
     std::chrono::steady_clock::time_point last_{};
     static constexpr float kDecay = 0.88f;
+    bool dragging_ = false;
+    float grab_ = 0.0f;   // where on the thumb it was taken
     float velocity_y_{0.0f};
 };
 

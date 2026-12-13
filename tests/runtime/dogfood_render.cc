@@ -183,5 +183,29 @@ int main() {
     };
     dumpAt(makeAdaptive(), 520.0f, "/tmp/dogfood-adaptive-wide.ppm");    // >=400 -> row
     dumpAt(makeAdaptive(), 260.0f, "/tmp/dogfood-adaptive-narrow.ppm");  // <400  -> column
+
+    // ── Scroll bar: a long page in a scroll view, a third of the way down. ──────
+    {
+        std::vector<std::shared_ptr<Widget>> rows;
+        for (int i = 0; i < 100; ++i)
+            rows.push_back(label(("Row " + std::to_string(i + 1)).c_str(), 18.0f, Color{0.1f, 0.1f, 0.12f, 1}));
+        auto page = std::make_shared<ContainerWidget>(std::make_shared<FlexColumn>(rows));
+        page->setBackgroundColor(Color{0.96f, 0.96f, 0.97f, 1});
+        page->setFixedSize((float)W, 0.0f);   // the window's width; as tall as its rows
+        auto el = std::make_shared<ScrollViewWidget>(page)->createElement();
+        el->mount(nullptr);
+        auto view = std::static_pointer_cast<RenderScrollView>(el->getRenderNode());
+        (void)view->layout(Constraints{0, (float)W, 0, (float)H});
+        view->setScrollY(view->maxScroll() / 3.0f);
+        view->applyScroll();
+        eng.paint(view);
+        auto buf = eng.readbackPixels(W, H);
+        if (FILE* f = buf.size() == static_cast<size_t>(W) * H ? std::fopen("/tmp/dogfood-scroll.ppm", "wb") : nullptr) {
+            std::fprintf(f, "P6\n%u %u\n255\n", W, H);
+            for (uint32_t px : buf) { unsigned char rgb[3] = {(unsigned char)((px>>16)&0xFF),(unsigned char)((px>>8)&0xFF),(unsigned char)(px&0xFF)}; std::fwrite(rgb,1,3,f); }
+            std::fclose(f);
+            std::fprintf(stderr, "dogfood_render: wrote /tmp/dogfood-scroll.ppm\n");
+        }
+    }
     return 0;
 }
