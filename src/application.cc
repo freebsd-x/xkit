@@ -423,6 +423,29 @@ static void moveFocusFrom(const RenderNode& root, bool forward) {
     focusElement(stops[i]);
 }
 
+// Page Up / Page Down / Home / End that nothing else used: scroll the view
+// around the focused control, else the one under the pointer, else the
+// window's biggest. True if something scrolled.
+static bool handleScrollKeys(const shared::InputMessage& in, RenderNode& root,
+                             const std::shared_ptr<Element>& focused) {
+    if (in.type_ != shared::InputEventType::KeyPress || in.value_b_ == 0) return false;
+    if (in.modifiers_ & (4u | 8u)) return false;   // Alt / Super: someone's shortcut
+    const int k = in.value_a_;
+    if (k != 102 && k != 104 && k != 107 && k != 109) return false;
+    auto focus_node = focused ? focused->getRenderNode() : nullptr;
+    RenderScrollView* view = focus_node ? scrollViewAround(focus_node.get()) : nullptr;
+    if (!view) {
+        auto hit = root.hitTest({g_cursor_x, g_cursor_y});
+        view = hit ? (dynamic_cast<RenderScrollView*>(hit.get()) && static_cast<RenderScrollView*>(hit.get())->maxScroll() > 0.0f
+                          ? static_cast<RenderScrollView*>(hit.get()) : scrollViewAround(hit.get()))
+                   : nullptr;
+    }
+    if (!view) view = mainScrollView(root);
+    if (!view || !scrollByKey(*view, k)) return false;
+    XApplication::requestFrame();
+    return true;
+}
+
 // Handle Tab / Shift+Tab / Enter / Space. True if consumed.
 static bool handleFocusKeys(const shared::InputMessage& in, const RenderNode& root) {
     if (in.type_ != shared::InputEventType::KeyPress || in.value_b_ == 0) return false;
@@ -1261,10 +1284,12 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
                             } else if (handleFocusKeys(input_msg, *root_element->getRenderNode())) {
                                 // Tab moved focus / Enter or Space activated the focused control
                             } else {
-                                // Keyboard and other events go to the focused element.
+                                // Keyboard and other events go to the focused element;
+                                // Page Up/Down, Home and End it doesn't use scroll.
                                 auto focused = getFocusedElement();
-                                if (focused) (void)focused->handleEvent(input_msg);
-                                else (void)root_element->handleEvent(input_msg);
+                                const bool used = focused ? focused->handleEvent(input_msg)
+                                                          : root_element->handleEvent(input_msg);
+                                if (!used) (void)handleScrollKeys(input_msg, *root_element->getRenderNode(), focused);
                             }
                         }
 

@@ -13,6 +13,7 @@
 #include <optional>
 #include <iostream>
 #include <algorithm>
+#include <functional>
 #include <span>
 #include <cstring>
 #include <cmath>
@@ -869,6 +870,7 @@ public:
     }
     [[nodiscard]] bool atEnd(float direction) const noexcept { return direction < 0 ? scroll_y_ <= 0 : scroll_y_ >= max_scroll_; }
     [[nodiscard]] float getScrollY() const noexcept { return scroll_y_; }
+    [[nodiscard]] float maxScroll() const noexcept { return max_scroll_; }
 private:
     float scroll_y_{0.0f};
     float max_scroll_{0.0f};
@@ -902,6 +904,50 @@ inline bool revealInScrollViews(const RenderNode& node, float margin = 16.0f) no
         moved = moved || view->getScrollY() != before;
     }
     return moved;
+}
+
+// The innermost scroll view around `node` that has anything to scroll.
+inline RenderScrollView* scrollViewAround(const RenderNode* node) noexcept {
+    for (auto p = node ? node->parent() : nullptr; p; p = p->parent())
+        if (auto* view = dynamic_cast<RenderScrollView*>(p.get()); view && view->maxScroll() > 0.0f) return view;
+    return nullptr;
+}
+
+// The biggest (by area) visible scroll view under `root` with anything to
+// scroll: the window's page, where nothing says which one.
+inline RenderScrollView* mainScrollView(RenderNode& root) noexcept {
+    RenderScrollView* best = nullptr;
+    float best_area = 0.0f;
+    std::function<void(RenderNode&)> walk = [&](RenderNode& n) {
+        if (!n.isVisible()) return;
+        if (auto* view = dynamic_cast<RenderScrollView*>(&n); view && view->maxScroll() > 0.0f) {
+            const float area = view->getSize().width_ * view->getSize().height_;
+            if (area > best_area) { best = view; best_area = area; }
+        }
+        for (const auto& c : n.children()) walk(*c);
+    };
+    walk(root);
+    return best;
+}
+
+// Page Up / Page Down (a view's height, less 40 so the last lines stay in
+// sight) and Home / End (top / bottom), as Linux keycodes. True if `key` is
+// one of them and the view moved.
+inline bool scrollByKey(RenderScrollView& view, int key) noexcept {
+    constexpr int kHome = 102, kPageUp = 104, kEnd = 107, kPageDown = 109;
+    const float page = std::max(40.0f, view.getSize().height_ - 40.0f);
+    const float before = view.getScrollY();
+    float to;
+    switch (key) {
+        case kPageUp:   to = before - page; break;
+        case kPageDown: to = before + page; break;
+        case kHome:     to = 0.0f; break;
+        case kEnd:      to = view.maxScroll(); break;
+        default:        return false;
+    }
+    view.setScrollY(to);
+    view.applyScroll();
+    return view.getScrollY() != before;
 }
 
 // Horizontal counterpart of RenderScrollView: lays its single child out at its

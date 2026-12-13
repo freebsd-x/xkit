@@ -99,4 +99,40 @@ TEST_F(ScrollViewTest, FocusNearTheEndStopsAtTheEnd) {
     EXPECT_LE(r.shownTop() + 40.0f, 500.0f);
 }
 
+// Page Up / Page Down / Home / End (scrollByKey): a 500-high view over 1000.
+TEST_F(ScrollViewTest, PageKeysMoveAViewLessOverlap) {
+    Reveal r(0.0f, 10.0f);
+    EXPECT_TRUE(scrollByKey(*r.view, 109));                       // Page Down
+    EXPECT_FLOAT_EQ(r.view->getScrollY(), 460.0f);                // 500 - 40 kept in sight
+    EXPECT_TRUE(scrollByKey(*r.view, 109));
+    EXPECT_FLOAT_EQ(r.view->getScrollY(), 500.0f);                // the end, not past it
+    EXPECT_FALSE(scrollByKey(*r.view, 109));                      // nothing further
+    EXPECT_TRUE(scrollByKey(*r.view, 104));                       // Page Up
+    EXPECT_FLOAT_EQ(r.view->getScrollY(), 40.0f);
+}
+
+TEST_F(ScrollViewTest, HomeAndEnd) {
+    Reveal r(0.0f, 10.0f);
+    EXPECT_TRUE(scrollByKey(*r.view, 107));                       // End
+    EXPECT_FLOAT_EQ(r.view->getScrollY(), 500.0f);
+    EXPECT_TRUE(scrollByKey(*r.view, 102));                       // Home
+    EXPECT_FLOAT_EQ(r.view->getScrollY(), 0.0f);
+    EXPECT_FALSE(scrollByKey(*r.view, 30));                       // another key: no
+}
+
+TEST_F(ScrollViewTest, TheViewAroundAndTheBiggest) {
+    Reveal r(100.0f, 40.0f);
+    EXPECT_EQ(scrollViewAround(r.target.get()), r.view.get());
+    EXPECT_EQ(mainScrollView(*r.view), r.view.get());
+    // Nothing to scroll: not a candidate.
+    auto still = std::make_shared<RenderScrollView>();
+    auto small = std::make_shared<RenderBox>(100.0f, 100.0f);
+    auto inside = std::make_shared<RenderBox>(10.0f, 10.0f);
+    small->addChild(inside);
+    still->addChild(small);
+    (void)still->layout({0, 500, 0, 500});
+    EXPECT_EQ(scrollViewAround(inside.get()), nullptr);
+    EXPECT_EQ(mainScrollView(*still), nullptr);
+}
+
 } // namespace fbx::xkit::testing
