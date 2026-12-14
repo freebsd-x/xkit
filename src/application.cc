@@ -904,7 +904,16 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
             // The fetch connection is this sandboxed app's too: the compositor treats it so.
             if (fetch_fd >= 0) (void)::send(fetch_fd, sp.data(), sp.size(), MSG_EOR);
         } else if (errno != ENOSYS) {
-            LOG_WARN("cap_enter() failed: {} — running unsandboxed", strerror(errno));
+            // An app that should be sandboxed and isn't stops here rather than
+            // run on unconfined. (The compositor no longer gives an unsandboxed
+            // app more either: it asks the kernel, not this message.)
+            // FBX_NO_SANDBOX=1 runs on, for debugging only.
+            const char* dbg = std::getenv("FBX_NO_SANDBOX");
+            if (!(dbg && std::strcmp(dbg, "1") == 0)) {
+                LOG_ERROR("cap_enter() failed: {} — not running unsandboxed", strerror(errno));
+                std::_Exit(1);
+            }
+            LOG_WARN("cap_enter() failed: {} — running unsandboxed (FBX_NO_SANDBOX=1)", strerror(errno));
         }
     }
 #endif
