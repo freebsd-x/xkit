@@ -18,6 +18,7 @@
 #include <fstream>
 #include <sstream>
 #include <sys/stat.h>
+#include <fcntl.h>
 #if defined(__FreeBSD__)
 #include <sys/sysctl.h>
 #endif
@@ -25,6 +26,11 @@
 namespace fbx::xkit {
 
 namespace {
+
+// The folder holding the text replacements file, opened before the sandbox
+// starts (application.cc): inside it a path can't be opened, and every
+// sandboxed app had silently gone without the user's replacements.
+int g_text_replace_dir = -1;
 
 // The user's text replacements (Settings → Text Replacement), re-read when the
 // file changes; stat'd at most once a second since this runs per keystroke.
@@ -37,15 +43,22 @@ const std::vector<shared::textreplace::Entry>& textReplacements() {
     last_check = now;
     const char* home = std::getenv("HOME");
     if (!home) return entries;
-    std::string path = shared::textreplace::filePath(home);
+    const std::string path = shared::textreplace::filePath(home);
+    // Through the folder handle when there is one, by path otherwise.
+    const int base = g_text_replace_dir >= 0 ? g_text_replace_dir : AT_FDCWD;
+    const std::string name = g_text_replace_dir >= 0 ? path.substr(path.rfind('/') + 1) : path;
     struct stat st{};
-    if (::stat(path.c_str(), &st) != 0) { entries.clear(); mtime = -1; return entries; }
+    if (::fstatat(base, name.c_str(), &st, 0) != 0) { entries.clear(); mtime = -1; return entries; }
     if (st.st_mtime == mtime) return entries;
     mtime = st.st_mtime;
-    std::ifstream f(path);
-    std::stringstream body;
-    body << f.rdbuf();
-    entries = shared::textreplace::parse(body.str());
+    std::string body;
+    if (const int fd = ::openat(base, name.c_str(), O_RDONLY | O_CLOEXEC); fd >= 0) {
+        char b[4096];
+        ssize_t n;
+        while ((n = ::read(fd, b, sizeof(b))) > 0) body.append(b, static_cast<size_t>(n));
+        ::close(fd);
+    }
+    entries = shared::textreplace::parse(body);
     return entries;
 }
 
@@ -3666,6 +3679,12 @@ public:
 std::shared_ptr<Element> DrawingSurfaceWidget::createElement() noexcept {
     return std::make_shared<DrawingSurfaceElement>(
         std::static_pointer_cast<DrawingSurfaceWidget>(shared_from_this()));
+}
+
+// Called before the sandbox starts (application.cc): a read-only handle on the
+// folder of the text replacements file.
+namespace detail {
+void keepTextReplacementsFolder(int dir_fd) noexcept { g_text_replace_dir = dir_fd; }
 }
 
 } // namespace fbx::xkit

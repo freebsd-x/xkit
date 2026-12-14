@@ -35,6 +35,8 @@
 #include <deque>
 #include <utility>
 #include <mutex>
+#include <filesystem>
+#include <dlfcn.h>
 #include <string>
 #include <vector>
 #if defined(__has_feature)
@@ -608,6 +610,11 @@ static void auditLayout(const RenderNode& root, float window_w, float window_h) 
     dump(root, 0, 0, 0);
 }
 
+namespace { bool g_sandbox_shell = false; }
+namespace detail { void keepTextReplacementsFolder(int dir_fd) noexcept; }   // widget.cc
+
+void XApplication::sandboxShell() noexcept { g_sandbox_shell = true; }
+
 int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_path_arg, bool allow_background, bool is_shell, InitCallback on_init, bool transparent_bg, uint32_t shell_surface_id) noexcept {
     // $XBUS_SOCKET, set by the compositor that started us, wins over what the app was
     // built to ask for (every app names the desktop's usual socket): a headless run's
@@ -817,9 +824,10 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
     //   - Vulkan device + pipelines: opened/compiled during renderer.init()
     //   - Font atlas: loaded from disk during renderer.init() (FT_New_Face fd stays open)
     //   - Mesa shader cache: written during renderer.init(); subsequent writes fail silently
-    // The shell is excluded — it needs fork()/exec() to launch apps.
+    // The shell only when it asked (sandboxShell()): it starts apps through a
+    // launcher it forked first. Other shell surfaces (the lock screen) aren't.
 #ifdef __FreeBSD__
-    if (!is_shell) {
+    if (!is_shell || g_sandbox_shell) {
         // XBus socket: restrict to I/O and event-wait only
         cap_rights_t sock_rights;
         cap_rights_init(&sock_rights,
@@ -880,6 +888,27 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
         // Read the time zone now: libc loads it on first use, and in the sandbox
         // that fails and every time shown is UTC.
         tzset();
+
+        // libthr dlopen()s "/lib/libgcc_s.so.1" when a thread ends by
+        // pthread_exit() (to unwind it). A full path makes the runtime linker
+        // open the file even though the library is loaded, and in the sandbox
+        // that fails: the thread ended without its destructors. Opening it by
+        // that path now records the path, so the later call finds it.
+        (void)dlopen("/lib/libgcc_s.so.1", RTLD_LAZY);
+
+        // The text replacements' folder, read-only: the file is re-read when
+        // Settings changes it (widget.cc).
+        if (const char* home = std::getenv("HOME"); home && *home) {
+            const std::string dir = std::string(home) + "/.config/freebsdx";
+            // Made if missing: replacements added later must be seen too.
+            std::error_code ec;
+            std::filesystem::create_directories(dir, ec);
+            const int fd = open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+            cap_rights_t r;
+            cap_rights_init(&r, CAP_LOOKUP, CAP_READ, CAP_FSTAT, CAP_FSTATAT, CAP_SEEK, CAP_FCNTL);
+            if (fd >= 0 && cap_rights_limit(fd, &r) == 0) detail::keepTextReplacementsFolder(fd);
+            else if (fd >= 0) close(fd);
+        }
 
         // Sanitizer builds: let the runtime cache the module map (and start its
         // symbolizer) now; inside capability mode it can't read either, and a

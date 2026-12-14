@@ -24,6 +24,11 @@ public:
     // doesn't collide with the still-running desktop's surface state.
     static int Run(std::shared_ptr<Widget> rootWidget, const std::string& socket_path = "/tmp/freebsdx.sock", bool sandboxed = false, bool is_shell = false, InitCallback on_init = nullptr, bool transparent_bg = false, uint32_t shell_surface_id = 999) noexcept;
 
+    // The desktop shell calls this (in on_init, once it has what it needs from
+    // outside the sandbox) to be sandboxed like the apps; other shell surfaces
+    // stay as they are.
+    static void sandboxShell() noexcept;
+
     static void requestFocus(std::shared_ptr<Element> element) noexcept;
     static std::shared_ptr<Element> getFocusedElement() noexcept;
 
