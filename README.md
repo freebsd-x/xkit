@@ -11,6 +11,12 @@ repo init -u https://github.com/freebsd-x/manifest.git
 repo sync
 ```
 
+## Writing an app
+
+[docs/GUIDE.md](docs/GUIDE.md) goes from nothing to an app in the launcher,
+starting from [template/](template), which builds outside the source tree
+against the installed SDK (the `freebsd-x` package).
+
 ## License
 
 Released under the MIT License — see [LICENSE](LICENSE).

@@ -1,0 +1,192 @@
+# Writing a FreeBSD-X app
+
+This guide takes you from nothing to an app in the launcher. It starts from
+the template in [`template/`](../template), which builds outside the FreeBSD-X
+source tree against the installed SDK.
+
+## What you need
+
+- The `freebsd-x` package. It installs the desktop and the SDK: the headers in
+  `/usr/local/include/freebsdx`, `libfreebsdx-ui.so`, its pkg-config file
+  (`freebsdx-ui`), and `xpkg`.
+- `pkg install meson ninja pkgconf`. The compiler in FreeBSD's base system
+  (clang) is enough: the SDK needs C++23.
+
+## Build and run the template
+
+```sh
+cp -R template ~/src/hello && cd ~/src/hello
+meson setup build && ninja -C build
+./build/hello
+```
+
+Run `./build/hello` in the Terminal on the desktop. The window opens beside
+your other apps.
+
+To test without touching your session, start a compositor of your own with no
+screen, on its own socket:
+
+```sh
+export XBUS_SOCKET=$HOME/test.sock
+freebsdx --headless --headless-size=1280x800 &
+./build/hello
+```
+
+An app connects to `$XBUS_SOCKET` when it is set, and to the desktop's
+socket when it isn't.
+
+## Put it in the launcher
+
+```sh
+./bundle.sh
+```
+
+The script copies the binary into `Hello.xapp/bin/` and runs `xpkg install`,
+which puts the bundle in `~/.local/share/freebsdx/apps/`. The shell looks for
+apps when it starts, so restart the desktop to see the app:
+`fbx-session restart`.
+
+`xpkg list` shows what is installed; `xpkg uninstall org.example.hello`
+removes it. As root, `xpkg install` installs for everyone, into
+`/usr/local/share/freebsdx/apps`.
+
+### The bundle
+
+```
+Hello.xapp/
+  manifest.json
+  Resources/icon.svg      (or icon.png)
+  bin/hello               (bundle.sh puts it here)
+```
+
+```json
+{
+  "name": "Hello",
+  "identifier": "org.example.hello",
+  "version": "0.1.0",
+  "executable": "bin/hello",
+  "mime_types": ["text/plain"]
+}
+```
+
+- `name` is what the launcher shows.
+- `identifier` is a reverse-domain name, under 32 characters. It is how the
+  system knows your app: its permissions and its settings are kept under it.
+  Identifiers under `com.freebsdx.` belong to the system's apps. A user's
+  bundle that claims one, or one a system app already has, isn't recognised.
+- `executable` is the binary, relative to the bundle.
+- `mime_types` (optional) are the file types the app opens. Opening such a
+  file in Files starts the app with `--open PATH`. Open that path before
+  `XApplication::Run` sandboxes the app (see below); `TextEditor.xapp` shows
+  how.
+- A bundle may hold only files and folders: `xpkg` refuses symbolic links.
+
+## Share it
+
+```sh
+./bundle.sh pack                          # Hello-0.1.0.xpkg
+xpkg sign Hello-0.1.0.xpkg my.key         # minisign; writes .minisig beside it
+```
+
+Someone you give both files to installs it with `xpkg install
+Hello-0.1.0.xpkg`. If they trust your key (`xpkg trust my.pub`) and turn on
+`xpkg signing-policy on`, xpkg installs only packages signed by a key they
+trust.
+
+## How an app is made
+
+Read the template's [`src/main.cc`](../template/src/main.cc) alongside this
+section.
+
+**Widgets.** You build a tree of widgets once and keep it. Changing a widget
+(its text, whether it is shown, its children) shows on the next frame.
+Layout is flex: `FlexColumn` and `FlexRow`, with `Spacer`, padding,
+`setFlexGrow` and fixed sizes. The headers in `xkit/widget.h` and the other
+`xkit/*.h` files are the reference.
+
+The widget set:
+
+- Text and input: `TextWidget`, `TextInputWidget`,
+  `MultilineTextInputWidget` (an editor: selection, undo, find, a caret API).
+- Controls: `ButtonWidget`, `CheckboxWidget`, `SwitchWidget`,
+  `RadioButtonWidget`, `SliderWidget`, `StepperWidget`, `DropdownWidget`,
+  `SegmentedControlWidget`, `DatePickerWidget`.
+- Layout: `ScrollViewWidget`, `StackWidget`, `SplitterWidget`, `CardWidget`,
+  `ExpanderWidget`, `WrapRowWidget`, `AdaptiveWidget`.
+- Data: `TableWidget`, `ListTileWidget`, `TabBarWidget`.
+- Status: `ProgressBarWidget`, `SpinnerWidget`, `BadgeWidget`,
+  `TooltipWidget`.
+- Graphics: `ImageWidget`, `DrawingSurfaceWidget`.
+- Windows: `Dialog` (`alert`, `confirm`, `show`), menus (`xkit/menu.h`),
+  toasts (`xkit/toast.h`).
+
+**Running.** `XApplication::Run(root, socket, …, on_init)` connects to the
+desktop, opens the window and runs until the window closes. `on_init` runs
+once, after the app is connected: set the title and shortcuts there.
+
+**One thread for the UI.** Widgets aren't thread-safe. Do slow work (a big
+file, a search) on a thread of your own. Hand its results back with
+`XApplication::post(fn)`, which runs `fn` on the UI thread. For timed work
+use `XApplication::setOnFrame` and `wakeIn(ms)`.
+
+**Keys.** `XApplication::setOnShortcut` sees every key before the focused
+widget does; return true to consume it. Key codes are evdev's (`S` is 31);
+modifier bits are 1 Shift, 2 Ctrl and 8 Super.
+
+**Closing.** By default the window closes when the user closes it. If the app
+has unsaved work, call `XApplication::setOnCloseRequest(cb)` before `Run`.
+Closing then calls `cb` instead, which can ask the user and call
+`XApplication::closeWindow()` when it is done. An app that hangs can still be
+closed: if it hasn't answered after 3 seconds, closing it again ends it.
+
+## The sandbox
+
+Every app runs in a Capsicum sandbox. It starts when `Run` has connected,
+just after `on_init`, and from then on the app can't open a path, a socket or
+another program. Anything the app needs from disk at startup (its settings
+file, a file passed with `--open`) has to be opened before then.
+
+- **Files.** Ask the user. `XFileDialog::pickToOpen` and `pickToSave` show the
+  system's file picker and give the app back an open file: what the user
+  chose, and nothing else. The template's Save button does this.
+- **Network.** `xkit::fetch(url, done)` (`xkit/fetch.h`) asks the compositor
+  to fetch a URL. Each app may fetch only from hosts on a list built into
+  the compositor (`core/xserver/include/xserver/fetch_policy.h`), checked
+  against the app's verified identity. **Apps from outside the system have
+  no hosts yet**, so they have no network; there is no way yet to ask for
+  one.
+- **The clipboard, drag and drop, notifications** and the other desktop
+  services go through `XApplication` and the `xkit/` headers. They need
+  nothing from you.
+
+The compositor knows which app is calling by the binary that is running,
+never by what the app says about itself: a bundle's identity is its own
+`executable`.
+
+## Accessibility
+
+Give every control a name a screen reader can say:
+
+```cpp
+button->setAccessibilityLabel("Save");
+button->setAccessibilityRole("button");
+```
+
+Buttons whose only content is text are named from that text. Icon buttons
+need a label. For a change the user should hear about (an error, "Saved"),
+call `XApplication::announce(text)`.
+
+## Compatibility
+
+Rebuild your app for each release of the SDK: C++ gives no binary
+compatibility to promise. `libfreebsdx-ui.so.1` carries a major version,
+raised whenever a release breaks something, so a binary built for an older one
+refuses to load rather than misbehaving. The layout of the messages between
+apps and the desktop is frozen. [`ABI.md`](ABI.md) has the details.
+
+## Where to look next
+
+- The template: [`template/`](../template).
+- The system's own apps, in `apps/*.xapp` in the workspace. TextEditor is a
+  complete one: files, find and replace, a close prompt, shortcuts.
+- The headers: `/usr/local/include/freebsdx/xkit/`.
