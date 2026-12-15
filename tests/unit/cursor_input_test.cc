@@ -486,7 +486,8 @@ TEST(MultilineCursor, DoubleClickDragExtendsByWordsAcrossLines) {
     f.send(mouse(xbar, 4));              // click 1 in "bar" on line 0
     f.paint();                           // frame repaints between clicks
     f.send(mouse(xbar, 4));             // click 2 → select "bar", drag by word
-    f.send(moveTo(xbaz, 20));            // drag to "baz" on line 1 → selects "bar\nbaz"
+    // Line 1 is the second 16 px line: 10 px padding, line 0, a 2 px gap → y 28..44.
+    f.send(moveTo(xbaz, 36));            // drag to "baz" on line 1 → selects "bar\nbaz"
     typeM(f, "Z");
     EXPECT_EQ(f.w->text(), "foo Z qux");
 }

@@ -2100,13 +2100,86 @@ std::shared_ptr<Element> TextInputWidget::createElement() noexcept { return std:
 // placeholder's, text wrapped to it, the column shrank to the wrapped lines,
 // and so on down to one character per line. An editor fills its space;
 // unbounded (scroll sentinel) it still sizes to its content.
-class RenderEditorColumn : public RenderFlexColumn {
+// The multi-line field's text as one node. Each visual line's place follows from
+// its number (a line is the font size tall, kGap apart, inside kPad of padding), so
+// only the lines inside the window are painted and nothing per line is kept. (A node
+// per line, every one laid out and painted each frame, cost a 5,000-line file
+// ~170 ms a frame, typing or not.)
+class RenderEditorLines : public RenderNode {
 public:
-    [[nodiscard]] Size performLayout(const Constraints& c) noexcept override {
-        Size s = RenderFlexColumn::performLayout(c);
-        if (c.max_width_ < 50000.0f) s.width_ = c.max_width_;
-        return s;
+    static constexpr float kPad = 10.0f, kGap = 2.0f;
+    struct State {
+        std::string text;                     // the field's (or the placeholder)
+        std::vector<WrapSegment> segments;    // its visual lines
+        bool placeholder = false;
+        std::size_t cursor = 0, sel_b = 0, sel_e = 0;
+        std::string preedit;
+        bool focused = false;
+        Color text_c{1, 1, 1, 1}, caret_c{1, 1, 1, 1}, sel_c{0.3f, 0.5f, 0.9f, 0.4f};
+    };
+    explicit RenderEditorLines(float fs) noexcept : fs_(fs) {}
+    [[nodiscard]] State& state() noexcept { return st_; }
+    [[nodiscard]] float lineHeight() const noexcept { return fs_ + kGap; }
+    [[nodiscard]] std::size_t lineCount() const noexcept { return std::max<std::size_t>(1, st_.segments.size()); }
+    // Where visual line i's top is, from the node's top-left.
+    [[nodiscard]] float lineTop(std::size_t i) const noexcept { return kPad + static_cast<float>(i) * lineHeight(); }
+    // The visual line at y (from the node's top), clamped to the lines there are.
+    [[nodiscard]] std::size_t lineAt(float y) const noexcept {
+        const float f = std::floor((y - kPad + kGap * 0.5f) / lineHeight());
+        if (!(f > 0.0f)) return 0;
+        return std::min(static_cast<std::size_t>(f), lineCount() - 1);
     }
+
+    [[nodiscard]] Size performLayout(const Constraints& c) noexcept override {
+        const std::size_t n = lineCount();
+        float w = c.max_width_;
+        if (!(w < 50000.0f)) {   // unbounded: as wide as the widest line (rare)
+            w = 0.0f;
+            for (const auto& sg : st_.segments)
+                w = std::max(w, fbx::xrender::FontManager::measureText(st_.text.substr(sg.start, sg.end - sg.start), fs_));
+            w += 2.0f * kPad + 2.0f;
+        }
+        const float h = 2.0f * kPad + static_cast<float>(n) * fs_ + static_cast<float>(n - 1) * kGap;
+        return c.clamp({w, h});
+    }
+
+    void paintSelf(fbx::xrender::DisplayList& dl, Offset o) noexcept override {
+        // The lines inside the window (the scroll view's offset is in o).
+        int win_w = 0, win_h = 0;
+        XApplication::windowSize(win_w, win_h);
+        const float bottom = win_h > 0 ? static_cast<float>(win_h) : 1e9f;
+        const std::size_t n = lineCount();
+        const std::size_t first = lineAt(-o.y_);
+        for (std::size_t i = first; i < n; ++i) {
+            const float y = o.y_ + lineTop(i);
+            if (y > bottom) break;
+            const WrapSegment sg = i < st_.segments.size() ? st_.segments[i] : WrapSegment{0, 0, false};
+            RenderTextField tf(fs_);
+            tf.setDisplay(st_.text.substr(sg.start, sg.end - sg.start));
+            const bool caret_here = st_.focused && !st_.placeholder && caretOn(i);
+            tf.setFocused(caret_here);
+            tf.setCursorIndex(caret_here ? st_.cursor - sg.start : 0);
+            tf.setPreedit(caret_here ? st_.preedit : std::string{});
+            const std::size_t lo = std::max(st_.sel_b, sg.start), hi = std::min(st_.sel_e, sg.end);
+            tf.setSelection(!st_.placeholder && hi > lo ? lo - sg.start : 0, !st_.placeholder && hi > lo ? hi - sg.start : 0);
+            tf.setColors(st_.text_c, st_.caret_c, st_.sel_c);
+            tf.paintSelf(dl, {o.x_ + kPad, y});
+        }
+    }
+
+    // Is the caret on visual line i? At a line's end it stays there only if the line
+    // ends in a newline or is the last; a soft wrap hands it to the next (column 0).
+    [[nodiscard]] bool caretOn(std::size_t i) const noexcept {
+        if (i >= st_.segments.size()) return i == 0;
+        const WrapSegment& sg = st_.segments[i];
+        if (st_.cursor >= sg.start && st_.cursor < sg.end) return true;
+        if (st_.cursor == sg.end) return sg.newline || i + 1 == st_.segments.size();
+        return false;
+    }
+
+private:
+    float fs_;
+    State st_;
 };
 
 class MultilineTextInputElement : public Element {
@@ -2116,11 +2189,7 @@ public:
         edit_.text = widget->text();
         edit_.cursor = edit_.anchor = edit_.text.size();
         fs_   = widget->fontSize();
-        renderNode_ = std::make_shared<RenderEditorColumn>();
-        auto col = std::static_pointer_cast<RenderFlexColumn>(renderNode_);
-        col->setCrossAxisAlignment(CrossAxisAlignment::Start);
-        col->setPadding(10.0f);
-        col->setGap(2.0f);
+        renderNode_ = std::make_shared<RenderEditorLines>(fs_);
         renderNode_->setCursor(CursorShape::Text);
         apply_widget_props(renderNode_, widget_);
         refresh(/*force=*/true);
@@ -2132,6 +2201,7 @@ public:
         if (w->text() != edit_.text) {
             edit_.text = w->text();
             edit_.cursor = edit_.anchor = edit_.text.size();
+            ++text_version_;
         }
         refresh();   // change-detected: keeps the caret in step with focus
     }
@@ -2149,6 +2219,7 @@ public:
         if (w->text() != edit_.text) {
             edit_.text = w->text();
             edit_.cursor = edit_.anchor = edit_.text.size();
+            ++text_version_;
         }
         std::weak_ptr<Element> weak = shared_from_this();
         w->setFocusHook([weak]() { if (auto e = weak.lock()) XApplication::requestFocus(e); });
@@ -2306,31 +2377,25 @@ public:
 private:
     void commitEdit() noexcept {
         goal_valid_ = false;   // a text edit moves the caret horizontally
+        ++text_version_;
         if (auto w = std::static_pointer_cast<MultilineTextInputWidget>(widget_)) {
             w->setText(edit_.text);
             refresh();
             if (const auto& cb = w->onChange()) cb(edit_.text);
         }
     }
-    // Freeze the current line nodes' painted geometry (window x/y + byte range) so
-    // a drag can hit-test against it even as refresh() rebuilds the nodes.
-    void snapshotLineGeometry() noexcept {
-        drag_geom_.clear();
-        for (std::size_t i = 0; i < lines_.size() && i < segments_.size(); ++i) {
-            auto off = lines_[i].first->getAbsoluteOffset();
-            drag_geom_.push_back({off.x_, off.y_, segments_[i].start, segments_[i].end});
-        }
+    [[nodiscard]] RenderEditorLines& linesNode() const noexcept {
+        return *std::static_pointer_cast<RenderEditorLines>(renderNode_);
     }
-    // Byte index at (cx,cy) using the geometry snapshot: pick the line whose y-band
-    // contains cy (clamped), then map cx within it.
+    // Where the text is on screen, as a press finds it: a drag maps against the same.
+    void snapshotLineGeometry() noexcept { drag_origin_ = renderNode_->getAbsoluteOffset(); }
+    // Byte index at (cx,cy): the visual line under cy (clamped), then cx within it.
     [[nodiscard]] std::size_t indexFromClick(float cx, float cy) const noexcept {
-        if (drag_geom_.empty()) return 0;
-        std::size_t best = 0;
-        for (std::size_t i = 0; i < drag_geom_.size(); ++i)
-            if (cy >= drag_geom_[i].y) best = i;
-        const auto& g = drag_geom_[best];
+        if (segments_.empty()) return 0;
+        const auto& node = linesNode();
+        const WrapSegment& g = segments_[std::min(node.lineAt(cy - drag_origin_.y_), segments_.size() - 1)];
         std::string lineText = edit_.text.substr(g.start, g.end - g.start);
-        return g.start + indexFromX(lineText, cx - g.x, fs_);
+        return g.start + indexFromX(lineText, cx - drag_origin_.x_ - RenderEditorLines::kPad, fs_);
     }
     void mapCaret(float cx, float cy, bool extend) noexcept {
         edit_.setCursor(indexFromClick(cx, cy), extend);
@@ -2353,9 +2418,10 @@ private:
         else if (e <= sel_lo_) { edit_.anchor = sel_hi_; edit_.cursor = b; }
         else                   { edit_.anchor = sel_lo_; edit_.cursor = sel_hi_; }
     }
-    // Rebuild the per-line RenderTextField nodes when anything visible changed,
-    // placing the caret/selection on the right line. Change-detected (sig_) so a
-    // steady field emits no per-frame damage (avoids flicker).
+    // Hand the lines node what it draws when anything visible changed: the wrapped
+    // text again only when the text or the width did, and then only the logical
+    // lines not wrapped before at that width. Change-detected (sig_) so a steady
+    // field emits no per-frame damage.
     void refresh(bool force = false) noexcept {
         bool focused = (XApplication::getFocusedElement().get() == this);
         bool empty   = edit_.text.empty() && preedit_.empty();
@@ -2363,53 +2429,75 @@ private:
         // Content width also affects the wrap, so it's part of the signature — a
         // resize re-wraps even when the text/caret are unchanged.
         int wrap_w = static_cast<int>(renderNode_->getSize().width_);
+        const bool placeholder = empty && !focused;
 
-        std::string sig = (empty && !focused ? "P" : "p")
-                        + edit_.text + '\x01' + preedit_ + '\x01'
+        std::string sig = std::string(placeholder ? "P" : "p") + std::to_string(text_version_) + '\x01' + preedit_ + '\x01'
                         + std::to_string(c) + ':' + std::to_string(sb) + ':' + std::to_string(se)
                         + (focused ? "F" : "f") + '\x01' + std::to_string(wrap_w);
         if (!force && sig == sig_) return;
         sig_ = sig;
 
-        renderNode_->clearChildren();
-        lines_.clear();
-        segments_.clear();
-
-        if (empty && !focused) {
+        auto& st = linesNode().state();
+        st.text_c = placeholder ? placeholder_color_ : text_color_;
+        st.caret_c = caret_color_;
+        st.sel_c = selection_color_;
+        st.focused = focused;
+        st.preedit = preedit_;
+        st.cursor = c; st.sel_b = sb; st.sel_e = se;
+        if (placeholder) {
             auto w = std::static_pointer_cast<MultilineTextInputWidget>(widget_);
-            std::string ph = w ? w->placeholder() : std::string{};
-            auto tf = std::make_shared<RenderTextField>(fs_);
-            tf->setDisplay(ph);
-            tf->setColors(placeholder_color_, caret_color_, selection_color_);
-            renderNode_->addChild(tf);
-            lines_.emplace_back(tf, 0);
-            segments_.push_back({0, 0, false});
+            st.text = w ? w->placeholder() : std::string{};
+            st.placeholder = true;
+            segments_ = {{0, st.text.size(), false}};
+            st.segments = segments_;
+            wrapped_version_ = static_cast<uint64_t>(-1);
             return;
         }
-
-        const std::string& t = edit_.text;
         // Soft-wrap to the field's laid-out content width (from the previous frame;
         // one-frame lag on resize is fine). <=0 (not yet laid out) disables wrapping.
-        float avail = renderNode_->getSize().width_ - 20.0f;   // padding 10 each side
-        float fs = fs_;
-        segments_ = wrapText(t, avail, [fs](const std::string& s) {
-            return fbx::xrender::FontManager::measureText(s, fs);
-        });
-        for (std::size_t i = 0; i < segments_.size(); ++i) {
-            const WrapSegment& sg = segments_[i];
-            auto tf = std::make_shared<RenderTextField>(fs_);
-            tf->setDisplay(t.substr(sg.start, sg.end - sg.start));
-            bool caret_here = focused && caretOnSegment(c, i);
-            tf->setFocused(caret_here);
-            tf->setCursorIndex(caret_here ? (c - sg.start) : 0);
-            tf->setPreedit(caret_here ? preedit_ : std::string{});
-            std::size_t lo = std::max(sb, sg.start), hi = std::min(se, sg.end);
-            if (hi > lo) tf->setSelection(lo - sg.start, hi - sg.start);
-            else         tf->setSelection(0, 0);
-            tf->setColors(text_color_, caret_color_, selection_color_);
-            renderNode_->addChild(tf);
-            lines_.emplace_back(tf, sg.start);
+        const float avail = renderNode_->getSize().width_ - 2.0f * RenderEditorLines::kPad;
+        if (force || st.placeholder || wrapped_version_ != text_version_ || wrapped_avail_ != avail) {
+            rewrap(avail);
+            st.text = edit_.text;
+            st.segments = segments_;
+            st.placeholder = false;
+            wrapped_version_ = text_version_;
         }
+    }
+
+    // Wrap the text into visual lines, each logical line looked up in what was wrapped
+    // before at this width and size: an edit wraps only the line it changed.
+    void rewrap(float avail) noexcept {
+        if (avail != wrapped_avail_ || fs_ != wrapped_fs_) {
+            wrap_cache_.clear();
+            wrapped_avail_ = avail;
+            wrapped_fs_ = fs_;
+        }
+        const std::string& t = edit_.text;
+        const float fs = fs_;
+        const auto measure = [fs](const std::string& s) { return fbx::xrender::FontManager::measureText(s, fs); };
+        segments_.clear();
+        std::size_t lines = 0;
+        for (std::size_t ls = 0;; ++lines) {
+            const std::size_t nl = t.find('\n', ls);
+            const bool has_nl = nl != std::string::npos;
+            const std::size_t le = has_nl ? nl : t.size();
+            std::string line = t.substr(ls, le - ls);
+            auto it = wrap_cache_.find(line);
+            if (it == wrap_cache_.end()) {
+                std::vector<std::pair<uint32_t, uint32_t>> parts;
+                for (const WrapSegment& w : wrapText(line, avail, measure))
+                    parts.emplace_back(static_cast<uint32_t>(w.start), static_cast<uint32_t>(w.end));
+                it = wrap_cache_.emplace(std::move(line), std::move(parts)).first;
+            }
+            for (std::size_t k = 0; k < it->second.size(); ++k)
+                segments_.push_back({ls + it->second[k].first, ls + it->second[k].second,
+                                     has_nl && k + 1 == it->second.size()});
+            if (!has_nl) break;
+            ls = nl + 1;
+        }
+        if (segments_.empty()) segments_.push_back({0, 0, false});
+        if (wrap_cache_.size() > 4 * (lines + 64)) wrap_cache_.clear();   // (kept to what's near)
     }
 
     // Which visual segment the caret at byte c belongs to. At a segment's end the
@@ -2463,13 +2551,15 @@ private:
     std::string   preedit_;
     std::string   sig_;
     float         fs_{16.0f};
-    // Visual segments from soft-wrap + their per-line render nodes, rebuilt each
-    // refresh (parallel: segments_[i] ↔ lines_[i]).
+    // Visual segments from soft-wrap (the lines node has a copy to draw).
     std::vector<WrapSegment> segments_;
-    std::vector<std::pair<std::shared_ptr<RenderTextField>, std::size_t>> lines_;
-    // Frozen line geometry for the in-progress drag (survives node rebuilds).
-    struct LineGeom { float x, y; std::size_t start, end; };
-    std::vector<LineGeom> drag_geom_;
+    // The text's edits, counted: the wrap is redone only when it changed.
+    uint64_t text_version_{0}, wrapped_version_{static_cast<uint64_t>(-1)};
+    // Logical lines wrapped before, at this width and font size.
+    std::unordered_map<std::string, std::vector<std::pair<uint32_t, uint32_t>>> wrap_cache_;
+    float wrapped_avail_{-1.0f}, wrapped_fs_{0.0f};
+    // Where the text was on screen when the press began (a drag maps against it).
+    Offset drag_origin_{0, 0};
     // Multi-click (double/triple) detection + press-drag unit selection.
     std::chrono::steady_clock::time_point last_click_{};
     std::size_t   last_click_idx_{static_cast<std::size_t>(-1)};
