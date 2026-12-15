@@ -70,6 +70,9 @@ public:
     // a keyboard user can always leave.
     [[nodiscard]] virtual bool wantsTabKey() const noexcept { return false; }
 
+    // It has the keyboard now, however it got it (a click, Tab, or from the start).
+    virtual void onFocused() noexcept {}
+
     [[nodiscard]] virtual bool handleEvent(const shared::InputMessage& event) noexcept {
         // 1. Perform hit-testing for mouse events
         if (event.type_ == shared::InputEventType::MouseMove || event.type_ == shared::InputEventType::MouseButton) {

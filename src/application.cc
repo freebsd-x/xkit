@@ -263,6 +263,7 @@ void XApplication::requestFocus(std::shared_ptr<Element> element) noexcept {
     // said once, or the screen reader starts it over.
     const bool again = element && element == g_focused_element;
     g_focused_element = element;
+    if (element && !again) element->onFocused();
     // Auto-announce the focused element for screen readers, phrased the way a
     // screen reader speaks ("Save, button" / "Wi-Fi, switch, on").
     if (element && !again) {
@@ -532,17 +533,27 @@ static void auditLayout(const RenderNode& root, float window_w, float window_h) 
         return out.empty() ? std::string("(no text)") : out;
     };
     int reported = 0;
-    std::function<void(const RenderNode&, bool)> walk = [&](const RenderNode& n, bool parent_bad) {
+    // A page in a scroll view can be as long as its rows make it: there, only a box
+    // much longer than what's in it counts.
+    auto filled = [](const RenderNode& n) {
+        float end = 0;
+        const float top = n.getAbsoluteOffset().y_;
+        for (const auto& c : n.children())
+            end = std::max(end, c->getAbsoluteOffset().y_ + c->getSize().height_ - top);
+        return end >= n.getSize().height_ / 2;
+    };
+    std::function<void(const RenderNode&, bool, bool)> walk = [&](const RenderNode& n, bool parent_bad, bool scrolls) {
         Size sz = n.getSize();
-        bool bad = sz.width_ > 4 * window_w || sz.height_ > 4 * window_h;
+        bool bad = sz.width_ > 4 * window_w || (sz.height_ > 4 * window_h && !(scrolls && filled(n)));
+        scrolls = scrolls || dynamic_cast<const RenderScrollView*>(&n) != nullptr;
         if (bad && !parent_bad) {
             ++reported;
             std::fprintf(stderr, "[layout-audit] %.0fx%.0f%s: %s\n", sz.width_, sz.height_,
                          n.isVisible() ? "" : " (hidden)", texts(n).c_str());
         }
-        for (const auto& c : n.children()) walk(*c, bad || parent_bad);
+        for (const auto& c : n.children()) walk(*c, bad || parent_bad, scrolls);
     };
-    walk(root, false);
+    walk(root, false, false);
     std::fprintf(stderr, "[layout-audit] %d oversized subtree(s)\n", reported);
 
     // The opposite failure: content laid out into a zero-width or zero-height

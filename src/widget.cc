@@ -1658,13 +1658,22 @@ static std::string utf8Of(uint32_t cp) {
 // Focused text fields activate the compositor IME; locale 0 means "the system
 // default input method" (Settings → Input Method). Password fields never get
 // one (they deactivate instead).
+// `g_ime_field`: the field it's on for. One that goes away once another has the
+// keyboard (a page rebuilt, a dialog closed) must not turn it off for that one.
+static const void* g_ime_field = nullptr;
 static void imeDeactivate() noexcept {
     auto* bus = XApplication::getBus();
     if (!bus) return;
     bus->Call("com.freebsdx.IME", static_cast<uint32_t>(shared::IMEOpcode::Deactivate), {},
               [](const shared::XBusMessage&) {});
 }
-static void imeActivate(uint32_t locale, bool password) noexcept {
+static void imeLeave(const void* field) noexcept {
+    if (g_ime_field != field) return;
+    g_ime_field = nullptr;
+    imeDeactivate();
+}
+static void imeActivate(const void* field, uint32_t locale, bool password) noexcept {
+    g_ime_field = field;
     auto* bus = XApplication::getBus();
     if (!bus) return;
     if (password) { imeDeactivate(); return; }
@@ -1870,6 +1879,7 @@ public:
         apply_widget_props(renderNode_, widget_);
         refreshField(/*force=*/true);
     }
+    void onFocused() noexcept override { sendImeActivate(); }
     void unmount() noexcept override {
         std::static_pointer_cast<TextInputWidget>(widget_)->setSelectAllHook(nullptr);
         sendImeDeactivate();
@@ -2031,9 +2041,9 @@ public:
 private:
     void sendImeActivate() noexcept {
         auto tw = std::static_pointer_cast<TextInputWidget>(widget_);
-        imeActivate(tw ? tw->locale() : 0, tw && tw->passwordMode());
+        imeActivate(this, tw ? tw->locale() : 0, tw && tw->passwordMode());
     }
-    void sendImeDeactivate() noexcept { imeDeactivate(); }
+    void sendImeDeactivate() noexcept { imeLeave(this); }
 
     // The rendered form of the buffer (masked per byte in password mode).
     [[nodiscard]] std::string displayString() const {
@@ -2292,7 +2302,8 @@ public:
         apply_widget_props(renderNode_, widget_);
         refresh(/*force=*/true);
     }
-    void unmount() noexcept override { imeDeactivate(); renderNode_->clearChildren(); parent_.reset(); }
+    void onFocused() noexcept override { imeActivate(this, 0, false); }
+    void unmount() noexcept override { imeLeave(this); renderNode_->clearChildren(); parent_.reset(); }
 
     [[nodiscard]] bool wantsTabKey() const noexcept override {
         auto w = std::static_pointer_cast<MultilineTextInputWidget>(widget_);
@@ -2312,7 +2323,7 @@ public:
     [[nodiscard]] bool handleInput(const shared::InputMessage& event) noexcept {
         if (event.type_ == shared::InputEventType::MouseButton && event.char_value_ != 0) {
             XApplication::requestFocus(shared_from_this());
-            imeActivate(0, false);   // the system default input method
+            imeActivate(this, 0, false);   // the system default input method
             goal_valid_ = false;   // a click sets a new horizontal goal
             last_kind_ = EditKind::Boundary;   // and ends the current undo group
             // Snapshot the line geometry now (nodes still carry valid offsets); a
