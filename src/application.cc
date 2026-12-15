@@ -1317,7 +1317,7 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
                                 t == T::StylusDown || t == T::StylusMove || t == T::StylusUp ||
                                 t == T::StylusProximity || t == T::GesturePinchBegin ||
                                 t == T::GesturePinchUpdate || t == T::GesturePinchEnd ||
-                                t == T::ImePreedit || t == T::ImeCommit ||
+                                t == T::ImePreedit || t == T::ImeCommit || t == T::ImeQuery ||
                                 t == T::GamepadButton || t == T::GamepadAxis;
                             if (!for_widgets) {
                                 shared::XBusMessage action{};

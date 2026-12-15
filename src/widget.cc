@@ -6,6 +6,7 @@
 #include "xkit/application.h"
 #include "xkit/clipboard.h"
 #include "xrender/image_decoder.h"
+#include "shared/ime_text.h"
 #include "shared/text_replace.h"
 #include <iostream>
 #include <cmath>
@@ -1673,6 +1674,29 @@ static void imeActivate(uint32_t locale, bool password) noexcept {
               {reinterpret_cast<const uint8_t*>(&req), sizeof(req)}, [](const shared::XBusMessage&) {});
 }
 
+// Type what the input method finished, in place of what it was made from.
+static void imeInsert(TextEditState& e, const shared::ImeText& t) {
+    if (!e.hasSelection()) e.anchor = t.replaceFrom(e.text, e.cursor);
+    e.insert(t.text());
+}
+// Tell the input method what it asked: what's selected or before the caret, and where
+// the caret is in the window.
+static void imeAnswer(int32_t query, const TextEditState& e, Offset caret, float height) noexcept {
+    auto* bus = XApplication::getBus();
+    if (!bus) return;
+    shared::IMEContext c{};
+    c.query_ = static_cast<uint32_t>(query);
+    c.x_ = caret.x_; c.y_ = caret.y_; c.height_ = height;
+    c.selected_ = e.hasSelection() ? 1u : 0u;
+    const std::size_t from = e.hasSelection() ? e.selBegin() : 0, to = std::min(e.hasSelection() ? e.selEnd() : e.cursor, e.text.size());
+    std::size_t begin = std::max(from, to - std::min(to, sizeof(c.text_)));
+    while (begin < to && (static_cast<unsigned char>(e.text[begin]) & 0xC0) == 0x80) ++begin;
+    c.bytes_ = static_cast<uint32_t>(to - begin);
+    std::memcpy(c.text_, e.text.data() + begin, to - begin);
+    bus->Call("com.freebsdx.IME", static_cast<uint32_t>(shared::IMEOpcode::Context),
+              {reinterpret_cast<const uint8_t*>(&c), sizeof(c)}, nullptr);
+}
+
 static void expandReplacement(TextEditState& e, UndoHistory& h, EditKind& last, char boundary) {
     if (!shared::textreplace::isBoundary(boundary) || e.hasSelection()) return;
     std::size_t begin = 0;
@@ -1737,6 +1761,9 @@ public:
         if (focused_) rect(dl, x, o.y_, 1.5f, fontSize_, caret_c_);
         glyphs(dl, x, o.y_, after, text_c_);
     }
+    // The caret, from the field's own corner.
+    [[nodiscard]] float caretX() const noexcept { return measure(display_.substr(0, std::min(cursor_, display_.size()))) + measure(preedit_); }
+    [[nodiscard]] float fontSize() const noexcept { return fontSize_; }
 private:
     [[nodiscard]] float measure(const std::string& s) const noexcept {
         return s.empty() ? 0.0f : fbx::xrender::FontManager::measureText(s, fontSize_);
@@ -1883,22 +1910,22 @@ public:
             }
             return Element::handleEvent(event);
         } else if (event.type_ == shared::InputEventType::ImePreedit) {
-            uint32_t len = std::min(event.modifiers_, 8u);
-            std::string preedit(len, '\0');
-            if (len > 0) std::memcpy(preedit.data(), &event.value_a_, std::min(len, 4u));
-            if (len > 4) std::memcpy(preedit.data() + 4, &event.value_b_, len - 4u);
-            preedit_ = preedit;
+            if (!ime_text_.take(event)) return true;   // (more of it follows)
+            preedit_ = ime_text_.text();
             refreshField();
+            return true;
+        } else if (event.type_ == shared::InputEventType::ImeQuery) {
+            const auto tw = std::static_pointer_cast<TextInputWidget>(widget_);
+            if (tw && tw->passwordMode()) return true;   // never leaves the field
+            const Offset o = field_node_->getAbsoluteOffset();
+            imeAnswer(event.value_a_, edit_, {o.x_ + field_node_->caretX(), o.y_}, field_node_->fontSize());
             return true;
         } else if (event.type_ == shared::InputEventType::ImeCommit) {
             preedit_.clear();
-            uint32_t len = std::min(event.modifiers_, 8u);
-            if (len > 0) {
-                std::string committed(len, '\0');
-                std::memcpy(committed.data(), &event.value_a_, std::min(len, 4u));
-                if (len > 4) std::memcpy(committed.data() + 4, &event.value_b_, len - 4u);
+            if (!ime_text_.take(event)) return true;
+            if (!ime_text_.text().empty()) {
                 undoCheckpoint(history_, edit_, EditKind::Boundary, last_kind_);
-                edit_.insert(committed);
+                imeInsert(edit_, ime_text_);
                 commit();
             }
             return true;
@@ -2084,6 +2111,7 @@ private:
 
     TextEditState edit_;
     std::string   preedit_;   // in-progress IME composition
+    shared::ImeText ime_text_;
     std::string   sig_;       // last-rendered signature (change-detection)
     UndoHistory   history_;
     EditKind      last_kind_{EditKind::Boundary};
@@ -2320,22 +2348,23 @@ public:
             }
             return Element::handleEvent(event);
         } else if (event.type_ == shared::InputEventType::ImePreedit) {
-            uint32_t len = std::min(event.modifiers_, 8u);
-            std::string preedit(len, '\0');
-            if (len > 0) std::memcpy(preedit.data(), &event.value_a_, std::min(len, 4u));
-            if (len > 4) std::memcpy(preedit.data() + 4, &event.value_b_, len - 4u);
-            preedit_ = preedit;
+            if (!ime_text_.take(event)) return true;   // (more of it follows)
+            preedit_ = ime_text_.text();
             refresh();
+            return true;
+        } else if (event.type_ == shared::InputEventType::ImeQuery) {
+            const auto& node = linesNode();
+            const Offset o = renderNode_->getAbsoluteOffset();
+            imeAnswer(event.value_a_, edit_,
+                      {o.x_ + RenderEditorLines::kPad + (segments_.empty() ? 0.0f : caretX()), o.y_ + node.lineTop(caretSegmentIndex(edit_.cursor))},
+                      node.lineHeight());
             return true;
         } else if (event.type_ == shared::InputEventType::ImeCommit) {
             preedit_.clear();
-            uint32_t len = std::min(event.modifiers_, 8u);
-            if (len > 0) {
-                std::string committed(len, '\0');
-                std::memcpy(committed.data(), &event.value_a_, std::min(len, 4u));
-                if (len > 4) std::memcpy(committed.data() + 4, &event.value_b_, len - 4u);
+            if (!ime_text_.take(event)) return true;
+            if (!ime_text_.text().empty()) {
                 undoCheckpoint(history_, edit_, EditKind::Boundary, last_kind_);
-                edit_.insert(committed);
+                imeInsert(edit_, ime_text_);
                 commitEdit();
             }
             return true;
@@ -2692,6 +2721,7 @@ private:
 
     TextEditState edit_;
     std::string   preedit_;
+    shared::ImeText ime_text_;
     std::string   sig_;
     float         fs_{16.0f};
     // Visual segments from soft-wrap (the lines node has a copy to draw).
