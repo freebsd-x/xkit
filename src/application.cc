@@ -772,6 +772,16 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
         }
     }
 
+    // The user's text size and reduce motion (accessibility): asked for now;
+    // the answer, and every change after, comes in as a Preferences message.
+    {
+        shared::XBusMessage ask{};
+        ask.magic_ = shared::XBUS_MAGIC;
+        std::strncpy(ask.service_name_, "com.freebsdx.Accessibility", sizeof(ask.service_name_) - 1);
+        ask.opcode_ = static_cast<uint32_t>(shared::AccessibilityOpcode::Preferences);
+        (void)shared_socket->sendMessage({reinterpret_cast<const uint8_t*>(&ask), sizeof(ask)});
+    }
+
     LOG_INFO("Initializing xkit Native Vulkan Client Renderer...");
     VulkanEngine renderer;
     if (!renderer.init(window_w, window_h, scale)) {
@@ -1203,6 +1213,18 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
                     if (xm->magic_ == shared::XBUS_MAGIC &&
                         std::strcmp(xm->service_name_, "com.freebsdx.DnD") == 0) {
                         handleDnDMessage(*xm);
+                        continue;
+                    }
+                    // The accessibility preferences: text size and reduce motion,
+                    // taken up from the next frame on.
+                    if (xm->magic_ == shared::XBUS_MAGIC &&
+                        std::strcmp(xm->service_name_, "com.freebsdx.Accessibility") == 0 &&
+                        xm->opcode_ == static_cast<uint32_t>(shared::AccessibilityOpcode::Preferences)) {
+                        shared::AccessibilityPreferences p{};
+                        std::memcpy(&p, xm->payload_, sizeof(p));
+                        prefs::g_text_scale = textScaleFor(p.text_size_);
+                        prefs::g_reduce_motion = p.reduce_motion_ != 0;
+                        XApplication::requestFrame();
                         continue;
                     }
                     // LocaleChanged: repoint the Translator live. Strings created

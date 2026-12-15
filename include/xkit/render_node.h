@@ -22,6 +22,22 @@ namespace fbx::xkit {
 
 class Element;
 
+// ── The user's accessibility preferences ─────────────────────────────────────
+// Set by XApplication from the desktop's settings (com.freebsdx.Accessibility
+// Preferences), live. Text: every text node, field and editor draws and lays
+// out at its size times textScale(). Motion: nothing glides or springs.
+namespace prefs {
+inline float g_text_scale = 1.0f;
+inline bool  g_reduce_motion = false;
+}  // namespace prefs
+[[nodiscard]] inline float textScale() noexcept { return prefs::g_text_scale; }
+[[nodiscard]] inline bool reduceMotion() noexcept { return prefs::g_reduce_motion; }
+// The text size setting (0 small, 1 normal, 2 large, 3 larger) as a factor.
+[[nodiscard]] inline float textScaleFor(uint32_t size) noexcept {
+    constexpr float kScales[] = {0.875f, 1.0f, 1.25f, 1.5f};
+    return kScales[size > 3 ? 1 : size];
+}
+
 // ── Readable text ────────────────────────────────────────────────────────────
 // WCAG relative luminance / contrast ratio, and the rule unstyled text follows:
 // the theme's text colour when it reads on the fill actually behind it (4.5:1),
@@ -764,9 +780,10 @@ public:
 
     // ── Layout ────────────────────────────────────────────────────────────
     [[nodiscard]] Size performLayout(const Constraints& constraints) noexcept override {
+        const float fs = fontSize_ * textScale();
         float textWidth = fbx::xrender::FontManager::measureText(
-            text_, fontSize_, font_family_, font_weight_, font_style_);
-        return constraints.clamp({textWidth, fontSize_});
+            text_, fs, font_family_, font_weight_, font_style_);
+        return constraints.clamp({textWidth, fs});
     }
 
     // ── Paint ─────────────────────────────────────────────────────────────
@@ -777,7 +794,7 @@ public:
         fbx::shared::TextData td{};
         td.x_             = globalOffset.x_;
         td.y_             = globalOffset.y_;
-        td.font_size_     = fontSize_;
+        td.font_size_     = fontSize_ * textScale();
         td.r_             = c.r;  td.g_ = c.g;  td.b_ = c.b;  td.a_ = c.a;
         td.string_length_ = static_cast<uint32_t>(text_.size());
         td.font_weight_   = static_cast<uint16_t>(font_weight_);

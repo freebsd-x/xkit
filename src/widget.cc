@@ -1482,7 +1482,7 @@ public:
     // True if it was gliding.
     bool fling(float velocity) noexcept {
         const bool was = moving_ && velocity_y_ != 0.0f;
-        velocity_y_ = velocity;
+        velocity_y_ = reduceMotion() ? 0.0f : velocity;   // reduce motion: a let-go page stays put
         if (velocity != 0.0f) glide();
         XApplication::requestFrame();
         return was;
@@ -1545,6 +1545,15 @@ private:
         const float frames = std::min(std::chrono::duration<float>(now - last_).count() * 60.0f, 6.0f);
         last_ = now;
         auto scroll_node = std::static_pointer_cast<RenderScrollView>(renderNode_);
+        if (reduceMotion()) {
+            // Reduce motion: all the way at once (as far as the glide would have gone).
+            scroll_node->setScrollY(scroll_node->getScrollY() + velocity_y_ / (1.0f - kDecay));
+            scroll_node->applyScroll();
+            velocity_y_ = 0.0f;
+            moving_ = false;
+            XApplication::requestFrame();
+            return false;
+        }
         // (The sum of what each frame would have moved it.)
         const float left = std::pow(kDecay, frames);
         scroll_node->setScrollY(scroll_node->getScrollY() + velocity_y_ * (1.0f - left) / (1.0f - kDecay));
@@ -1699,6 +1708,7 @@ static bool isRedoKey(bool ctrl, bool shift, int kc) {
 class RenderTextField : public RenderNode {
 public:
     explicit RenderTextField(float fontSize) noexcept : fontSize_(fontSize) {}
+    void setFontSize(float fs) noexcept { fontSize_ = fs; }
     void setDisplay(const std::string& d) noexcept { display_ = d; }
     void setPreedit(const std::string& p) noexcept { preedit_ = p; }
     [[nodiscard]] std::string visibleText() const override { return display_ + preedit_; }   // masked for passwords
@@ -1763,7 +1773,7 @@ public:
         edit_.text = widget->text();
         edit_.cursor = edit_.anchor = edit_.text.size();   // start at the end
         renderNode_ = std::make_shared<RenderFlexRow>();
-        field_node_ = std::make_shared<RenderTextField>(widget->fontSize());
+        field_node_ = std::make_shared<RenderTextField>(widget->fontSize() * textScale());
         renderNode_->addChild(field_node_);
         renderNode_->setCursor(CursorShape::Text);
         // Vertically centre the text within the field's box and give it a small
@@ -2050,6 +2060,7 @@ private:
         bool focused  = (XApplication::getFocusedElement().get() == this);
         bool password = tw && tw->passwordMode();
         bool empty    = edit_.text.empty() && preedit_.empty();
+        if (tw) field_node_->setFontSize(tw->fontSize() * textScale());   // (the text size setting, live)
         std::string disp;
         bool ph = false;
         std::size_t cur = edit_.cursor, sb = edit_.selBegin(), se = edit_.selEnd();
@@ -2191,7 +2202,7 @@ public:
         widget_ = std::static_pointer_cast<Widget>(widget);
         edit_.text = widget->text();
         edit_.cursor = edit_.anchor = edit_.text.size();
-        fs_   = widget->fontSize();
+        fs_   = widget->fontSize() * textScale();
         renderNode_ = std::make_shared<RenderEditorLines>(fs_);
         renderNode_->setCursor(CursorShape::Text);
         apply_widget_props(renderNode_, widget_);
@@ -2445,8 +2456,8 @@ private:
 
     // A size the app set (zoom): the lines are drawn and wrapped at it from now on.
     void adoptFontSize(const MultilineTextInputWidget& w) noexcept {
-        if (w.fontSize() == fs_ || !(w.fontSize() > 0.0f)) return;
-        fs_ = w.fontSize();
+        if (w.fontSize() * textScale() == fs_ || !(w.fontSize() > 0.0f)) return;
+        fs_ = w.fontSize() * textScale();
         linesNode().setFontSize(fs_);
         refresh(/*force=*/true);
     }

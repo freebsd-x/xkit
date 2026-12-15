@@ -2,6 +2,7 @@
 
 #include "xkit/signal.h"
 #include "xkit/layout.h"
+#include "xkit/render_node.h"   // reduceMotion()
 #include <functional>
 #include <vector>
 #include <memory>
@@ -103,6 +104,7 @@ public:
         : Signal<T>(std::move(initial)), ticker_(std::move(ticker)) {}
 
     void animateTo(T target, float duration_sec) noexcept {
+        if (reduceMotion()) { this->set(target); return; }   // (an accessibility setting)
         T start = this->get();
         float elapsed = 0.0f;
         
@@ -120,6 +122,7 @@ public:
     }
 
     void springTo(T target, SpringSimulation spring = SpringSimulation()) noexcept {
+        if (reduceMotion()) { this->set(target); return; }
         float velocity = 0.0f;
         
         ticker_->addAnimation([this, target, spring, velocity](float dt) mutable -> bool {
