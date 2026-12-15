@@ -80,6 +80,8 @@ static std::function<void(float, float, const std::string&)> g_drop_cb;
 static bool g_dnd_source_active = false;  // true while we are the drag source
 static std::function<void(const XApplication::GamepadEvent&)> g_gamepad_cb;
 static std::function<bool(const shared::InputMessage&)> g_shortcut_cb;
+static std::function<void()> g_close_request_cb;   // set: we ask before closing (kAsksToClose)
+static bool g_close_window = false;                // closeWindow(): Run() ends
 static float g_cursor_x = 0.0f, g_cursor_y = 0.0f;  // last known pointer position
 
 void XApplication::cursorPosition(float& x, float& y) noexcept {
@@ -673,6 +675,7 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
         .height_ = static_cast<uint32_t>(window_h),
         .stride_ = is_shell ? 0 : shared::kResizes,
         .geom_x_ = static_cast<int32_t>(shared::kScales),   // we draw at the display's scale
+        .geom_y_ = g_close_request_cb && !is_shell ? static_cast<int32_t>(shared::kAsksToClose) : 0,
         .buffer_index_ = shared::kReleases   // we wait for BufferReleased
     };
 
@@ -1122,6 +1125,14 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
 
     // --- Main Application Loop ---
     while (true) {
+        if (g_close_window) {   // closeWindow(): the window goes, then the app
+            shared::RenderMessage bye{};
+            bye.surface_id_ = my_surface_id;
+            bye.status_ = shared::RenderMessageStatus::SurfaceClosed;
+            (void)shared_socket->sendMessage({reinterpret_cast<const uint8_t*>(&bye), sizeof(bye)});
+            LOG_INFO("Window closed by the app — exiting.");
+            return 0;
+        }
         if (drew && !*theme_applied && theme_retries_left > 0 && ++theme_retry_frames >= 6) {
             theme_retry_frames = 0;
             --theme_retries_left;
@@ -1204,6 +1215,19 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
                         rm->surface_id_ == my_surface_id && !is_shell) {
                         LOG_INFO("Window closed — exiting.");
                         return 0;
+                    }
+                    // Asked to close (we said kAsksToClose): "got it" at once, so the
+                    // compositor knows we're not hanging, then the app decides.
+                    if (rm->status_ == shared::RenderMessageStatus::CloseRequested &&
+                        rm->surface_id_ == my_surface_id && !is_shell) {
+                        shared::RenderMessage got{};
+                        got.surface_id_ = my_surface_id;
+                        got.status_ = shared::RenderMessageStatus::CloseRequested;
+                        (void)shared_socket->sendMessage({reinterpret_cast<const uint8_t*>(&got), sizeof(got)});
+                        if (g_close_request_cb) g_close_request_cb();
+                        else g_close_window = true;
+                        requestFrame();
+                        continue;
                     }
                     if (takeRelease(data)) continue;
                     if (rm->status_ == shared::RenderMessageStatus::ConfigureRequest) {
@@ -1520,6 +1544,15 @@ void XApplication::setOnDrop(
 void XApplication::setOnShortcut(
     std::function<bool(const shared::InputMessage&)> cb) noexcept {
     g_shortcut_cb = std::move(cb);
+}
+
+void XApplication::setOnCloseRequest(std::function<void()> cb) noexcept {
+    g_close_request_cb = std::move(cb);
+}
+
+void XApplication::closeWindow() noexcept {
+    g_close_window = true;
+    requestFrame();   // (wakes the loop)
 }
 
 void XApplication::setTitle(const std::string& title) noexcept {

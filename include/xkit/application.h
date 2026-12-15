@@ -78,6 +78,14 @@ public:
     // the event (e.g. Ctrl+S for save) so a focused text field never sees it.
     static void setOnShortcut(std::function<bool(const fbx::shared::InputMessage&)> cb) noexcept;
 
+    // The user asked to close the window (its close button, Super+Q): called instead
+    // of the app ending, so it can ask "Save changes?" first; closeWindow() then ends
+    // it. Set it before Run(): the compositor is told at the window's creation. (An
+    // app that stops responding is closed anyway when the user closes it again.)
+    static void setOnCloseRequest(std::function<void()> cb) noexcept;
+    // Close the window and end Run() (returning 0), after the current event.
+    static void closeWindow() noexcept;
+
     // Called once per frame, before the widget tree is synced and laid out.
     static void setOnFrame(std::function<void()> cb) noexcept;
     // The next frame's callback in this long, at most (it's 100 ms when nothing moves):
