@@ -1,4 +1,5 @@
 #include <cmath>
+#include <dlfcn.h>
 #include <cstdio>
 #include <cstdlib>
 #include "xkit/engine.h"
@@ -60,11 +61,22 @@ std::string executable_dir() {
     return {};
 }
 
+// The folder of the library this code is in (libfreebsdx-ui.so for an app
+// linked against the installed SDK; the executable when linked in statically).
+std::string library_dir() {
+    Dl_info info{};
+    if (::dladdr(reinterpret_cast<void*>(&library_dir), &info) == 0 || !info.dli_fname) return {};
+    std::string p(info.dli_fname);
+    auto slash = p.find_last_of('/');
+    return slash == std::string::npos ? std::string{} : p.substr(0, slash);
+}
+
 // Locate the directory holding the compiled UI shaders (ui_*.spv). Resolution
 // order: $FREEBSDX_SHADER_DIR, then next to the executable, then where an
-// install puts them (<prefix>/share/freebsdx/freebsdx.p), then a couple of
-// dev build layouts relative to the cwd — so the client works no matter where
-// it is launched from instead of hardcoding "build/".
+// install puts them (<prefix>/share/freebsdx/freebsdx.p) as seen from the
+// executable and from the SDK library (an app installed anywhere else, as a
+// user's apps are, finds them through the library), then a couple of dev build
+// layouts relative to the cwd.
 std::string resolve_shader_dir() {
     auto has_shaders = [](const std::string& d) {
         return access((d + "/ui_solid.vert.spv").c_str(), R_OK) == 0;
@@ -79,6 +91,8 @@ std::string resolve_shader_dir() {
         candidates.push_back(exe + "/../freebsdx.p");
         candidates.push_back(exe + "/../share/freebsdx/freebsdx.p");   // installed
     }
+    if (const std::string lib = library_dir(); !lib.empty() && lib != exe)
+        candidates.push_back(lib + "/../share/freebsdx/freebsdx.p");   // <prefix>/lib → <prefix>/share
     candidates.push_back("build-root/freebsdx.p");  // dev fallback
     candidates.push_back("build/freebsdx.p");       // dev fallback
     for (const auto& d : candidates)
