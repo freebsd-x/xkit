@@ -3,7 +3,9 @@
 #include "xkit/render_node.h"
 #include "shared/protocol.h"
 #include <gtest/gtest.h>
+#include <cstring>
 #include <memory>
+#include <vector>
 
 namespace fbx::xkit::testing {
 namespace shared = fbx::shared;
@@ -195,6 +197,34 @@ TEST_F(ScrollViewTest, ClickingTheTrackMovesAPage) {
     (void)el->handleEvent(mouse(T::MouseButton, 100, 450, true));           // the content, not the bar
     (void)el->handleEvent(mouse(T::MouseButton, 100, 450, false));
     EXPECT_FLOAT_EQ(node->getScrollY(), 460.0f);
+}
+
+// One scroll view in another: the inner one is cut to the outer, which goes on
+// being cut after it.
+TEST_F(ScrollViewTest, ClipsNest) {
+    auto outer = std::make_shared<RenderScrollView>(), inner = std::make_shared<RenderScrollView>();
+    inner->addChild(std::make_shared<RenderBox>(100.0f, 1000.0f));
+    outer->addChild(inner);
+    (void)outer->layout({400, 400, 500, 500});   // (at just these sizes)
+    (void)inner->layout({600, 600, 300, 300});
+    inner->setOffset({50, 400});
+    fbx::xrender::DisplayList dl;
+    outer->paint(dl);
+    std::vector<shared::ScissorData> sets;
+    size_t resets = 0;
+    for (const auto& c : dl.getCommands()) {
+        if (c.type_ == shared::CommandType::ResetScissor) { ++resets; EXPECT_EQ(sets.size(), 3u); }
+        if (c.type_ != shared::CommandType::SetScissor) continue;
+        shared::ScissorData d{};
+        std::memcpy(&d, dl.getDataBuffer().data() + c.data_offset_, sizeof d);
+        sets.push_back(d);
+    }
+    ASSERT_EQ(sets.size(), 3u);
+    EXPECT_EQ(resets, 1u);
+    const auto is = [](const shared::ScissorData& d, float x, float y, float w, float h) { return d.x_ == x && d.y_ == y && d.width_ == w && d.height_ == h; };
+    EXPECT_TRUE(is(sets[0], 0, 0, 400, 500));
+    EXPECT_TRUE(is(sets[1], 50, 400, 350, 100));
+    EXPECT_TRUE(is(sets[2], 0, 0, 400, 500));
 }
 
 } // namespace fbx::xkit::testing

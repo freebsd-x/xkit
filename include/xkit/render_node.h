@@ -826,6 +826,40 @@ private:
     std::string              font_family_;
 };
 
+// While it lives, what's drawn stays within `area`. The engine only has "set" and
+// "reset": one inside another is set to what both leave, and puts the outer one
+// back (a reset there let the rest of a scrolled panel out over the taskbar).
+class ClipScope {
+public:
+    ClipScope(fbx::xrender::DisplayList& dl, fbx::shared::ScissorData area) noexcept : dl_(dl), outer_(current()), clip_(area) {
+        if (outer_) {
+            const auto& o = outer_->clip_;
+            const float r = std::min(area.x_ + area.width_, o.x_ + o.width_), b = std::min(area.y_ + area.height_, o.y_ + o.height_);
+            clip_.x_ = std::max(area.x_, o.x_);
+            clip_.y_ = std::max(area.y_, o.y_);
+            clip_.width_ = std::max(0.0f, r - clip_.x_);
+            clip_.height_ = std::max(0.0f, b - clip_.y_);
+        }
+        current() = this;
+        set(clip_);
+    }
+    ~ClipScope() {
+        current() = outer_;
+        if (outer_) set(outer_->clip_);
+        else dl_.addCommand(fbx::shared::CommandType::ResetScissor, {});
+    }
+    ClipScope(const ClipScope&) = delete;
+    ClipScope& operator=(const ClipScope&) = delete;
+private:
+    static ClipScope*& current() noexcept { static thread_local ClipScope* c = nullptr; return c; }
+    void set(const fbx::shared::ScissorData& c) noexcept {
+        dl_.addCommand(fbx::shared::CommandType::SetScissor, {reinterpret_cast<const uint8_t*>(&c), sizeof(c)});
+    }
+    fbx::xrender::DisplayList& dl_;
+    ClipScope* outer_;
+    fbx::shared::ScissorData clip_;
+};
+
 class RenderScrollView : public RenderNode {
 public:
     [[nodiscard]] Size performLayout(const Constraints& constraints) noexcept override {
@@ -870,15 +904,10 @@ public:
         if (adapt::active())
             displayList.transformRectColors(own_start, displayList.commandCount(), adapt::fill);
 
-        fbx::shared::ScissorData sd = {go.x_, go.y_, size_.width_, size_.height_};
-        displayList.addCommand(fbx::shared::CommandType::SetScissor,
-            {reinterpret_cast<const uint8_t*>(&sd), sizeof(sd)});
-
-        for (const auto& child : children_) {
-            child->paint(displayList, go);
+        {
+            ClipScope clip(displayList, {go.x_, go.y_, size_.width_, size_.height_});
+            for (const auto& child : children_) child->paint(displayList, go);
         }
-
-        displayList.addCommand(fbx::shared::CommandType::ResetScissor, {});
 
         // The scroll bar: where the page is, and how much of it shows.
         if (Thumb t; thumb(t)) {
@@ -1047,11 +1076,8 @@ public:
         Offset go = {parentOffset.x_ + offset_.x_, parentOffset.y_ + offset_.y_};
         AdaptScope adapting(*this);
         BackdropScope backdrop(*this);
-        fbx::shared::ScissorData sd = {go.x_, go.y_, size_.width_, size_.height_};
-        displayList.addCommand(fbx::shared::CommandType::SetScissor,
-            {reinterpret_cast<const uint8_t*>(&sd), sizeof(sd)});
+        ClipScope clip(displayList, {go.x_, go.y_, size_.width_, size_.height_});
         for (const auto& child : children_) child->paint(displayList, go);
-        displayList.addCommand(fbx::shared::CommandType::ResetScissor, {});
     }
     void paintSelf(fbx::xrender::DisplayList&, Offset) noexcept override {}
 
@@ -1446,10 +1472,11 @@ public:
         auto theme = fbx::xkit::ThemeManager::getInstance().getCurrentTheme();
         // Animate thumb_x_ toward target
         float target = value_ ? 22.0f : 2.0f;
-        thumb_x_ += (target - thumb_x_) * 0.3f;
+        thumb_x_ = reduceMotion() ? target : thumb_x_ + (target - thumb_x_) * 0.3f;
 
-        // Track
-        Color track_color = value_ ? theme.accent : Color{0.7f, 0.7f, 0.7f, 1.0f};
+        // Track. Off, it's dark enough for the white thumb to show on it, under
+        // high contrast too (a light grey turned as white as the thumb).
+        Color track_color = value_ ? theme.accent : Color{0.45f, 0.45f, 0.45f, 1.0f};
         fbx::shared::RectData track = {
             .x_ = go.x_, .y_ = go.y_,
             .width_ = 44.0f, .height_ = 24.0f,
