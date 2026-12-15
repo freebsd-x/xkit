@@ -17,6 +17,18 @@ TEST(A11yPhrasing, RoleWordMappings) {
     EXPECT_EQ(roleWord("TextArea"), "text area");
 }
 
+TEST(A11yPhrasing, ACaptionsIconGoesUnsaid) {
+    EXPECT_EQ(describe(NodeDesc{.role = "Button", .label = "↻ Refresh"}), "Refresh, button");
+    EXPECT_EQ(describe(NodeDesc{.role = "Button", .label = "+ New Note"}), "New Note, button");
+    EXPECT_EQ(describe(NodeDesc{.role = "Button", .label = "✏  Compose"}), "Compose, button");
+}
+
+TEST(A11yPhrasing, SymbolsThatAreTheCaptionStay) {
+    EXPECT_EQ(describe(NodeDesc{.role = "Button", .label = "−"}), "−, button");
+    EXPECT_EQ(describe(NodeDesc{.role = "Label", .label = "(empty)"}), "(empty)");
+    EXPECT_EQ(describe(NodeDesc{.role = "Button", .label = "1×"}), "1×, button");
+}
+
 TEST(A11yPhrasing, AnUnnamedTextAreaIsSaidOnce) {
     EXPECT_EQ(describe(NodeDesc{.role = "TextArea"}), "text area");
 }

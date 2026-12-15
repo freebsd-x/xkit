@@ -14,6 +14,23 @@ std::string lower(std::string_view s) {
 }
 bool eq(std::string_view a, const char* b) { return a == b; }
 
+// Is this byte the start of something said as a word: an ASCII letter or
+// digit, or the lead byte of Latin/Greek/Cyrillic… (C2–DF) or CJK/Hangul
+// (E3–EF)? Arrows, symbols (E2) and emoji (F0+) aren't.
+bool wordByte(unsigned char c) {
+    return std::isalnum(c) || (c >= 0xC2 && c <= 0xDF) || (c >= 0xE3 && c <= 0xEF);
+}
+
+// A caption's icon goes unsaid: "↻ Refresh" is "Refresh", "+ New Note" is
+// "New Note". Only symbols set off by a space before the words; "−", "(empty)"
+// and "1×" stay as they are.
+std::string_view withoutLeadingIcon(std::string_view label) {
+    size_t i = 0;
+    while (i < label.size() && !wordByte(static_cast<unsigned char>(label[i]))) ++i;
+    if (i == 0 || i == label.size() || label[i - 1] != ' ') return label;
+    return label.substr(i);
+}
+
 void append(std::string& out, std::string_view piece) {
     if (piece.empty()) return;
     if (!out.empty()) out += ", ";
@@ -44,7 +61,7 @@ std::string describe(const NodeDesc& n) noexcept {
 
     // Label, then role word. A structural role with no role word speaks the
     // label alone; a control with no label speaks its role word alone.
-    if (!n.label.empty()) out = n.label;
+    if (!n.label.empty()) out = withoutLeadingIcon(n.label);
     append(out, rw);
 
     // State / value.
