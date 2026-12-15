@@ -259,10 +259,13 @@ bool XApplication::focusWidget(const std::shared_ptr<Widget>& widget) noexcept {
 }
 
 void XApplication::requestFocus(std::shared_ptr<Element> element) noexcept {
+    // Focused again (Tab clicks a field, which focuses it, then focuses it):
+    // said once, or the screen reader starts it over.
+    const bool again = element && element == g_focused_element;
     g_focused_element = element;
     // Auto-announce the focused element for screen readers, phrased the way a
     // screen reader speaks ("Save, button" / "Wi-Fi, switch, on").
-    if (element) {
+    if (element && !again) {
         auto tree = element->getSemanticTree();
         // No name of its own (or only a generic one — "Switch", "Text field"):
         // use the text around it.
