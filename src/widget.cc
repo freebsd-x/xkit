@@ -2118,6 +2118,7 @@ public:
         Color text_c{1, 1, 1, 1}, caret_c{1, 1, 1, 1}, sel_c{0.3f, 0.5f, 0.9f, 0.4f};
     };
     explicit RenderEditorLines(float fs) noexcept : fs_(fs) {}
+    void setFontSize(float fs) noexcept { fs_ = fs; }
     [[nodiscard]] State& state() noexcept { return st_; }
     [[nodiscard]] float lineHeight() const noexcept { return fs_ + kGap; }
     [[nodiscard]] std::size_t lineCount() const noexcept { return std::max<std::size_t>(1, st_.segments.size()); }
@@ -2203,6 +2204,7 @@ public:
             edit_.cursor = edit_.anchor = edit_.text.size();
             ++text_version_;
         }
+        adoptFontSize(*w);
         refresh();   // change-detected: keeps the caret in step with focus
     }
     void mount(std::shared_ptr<Element> parent) noexcept override {
@@ -2211,6 +2213,7 @@ public:
         auto w = std::static_pointer_cast<MultilineTextInputWidget>(widget_);
         std::weak_ptr<Element> weak = shared_from_this();
         w->setFocusHook([weak]() { if (auto e = weak.lock()) XApplication::requestFocus(e); });
+        installEditHooks(*w);
         if (w->autofocus()) XApplication::requestFocus(shared_from_this());
     }
     void update(std::shared_ptr<Widget> newWidget) noexcept override {
@@ -2223,12 +2226,29 @@ public:
         }
         std::weak_ptr<Element> weak = shared_from_this();
         w->setFocusHook([weak]() { if (auto e = weak.lock()) XApplication::requestFocus(e); });
+        installEditHooks(*w);
+        adoptFontSize(*w);
         apply_widget_props(renderNode_, widget_);
         refresh(/*force=*/true);
     }
     void unmount() noexcept override { imeDeactivate(); renderNode_->clearChildren(); parent_.reset(); }
 
+    [[nodiscard]] bool wantsTabKey() const noexcept override {
+        auto w = std::static_pointer_cast<MultilineTextInputWidget>(widget_);
+        return w && !w->tabText().empty();
+    }
+
     [[nodiscard]] bool handleEvent(const shared::InputMessage& event) noexcept override {
+        const bool keyed = event.type_ == shared::InputEventType::KeyPress ||
+                           event.type_ == shared::InputEventType::ImeCommit;
+        if (keyed) reveal_ = true;   // a key moves the caret: keep it in view
+        const bool used = handleInput(event);
+        if (reveal_) revealCaret();
+        reportCaret();
+        return used;
+    }
+
+    [[nodiscard]] bool handleInput(const shared::InputMessage& event) noexcept {
         if (event.type_ == shared::InputEventType::MouseButton && event.char_value_ != 0) {
             XApplication::requestFocus(shared_from_this());
             imeActivate(0, false);   // the system default input method
@@ -2324,9 +2344,17 @@ public:
                     if (const auto& cb = w->onSubmit()) cb(edit_.text);
                 } else {
                     undoCheckpoint(history_, edit_, EditKind::Boundary, last_kind_);
-                    edit_.insert('\n');
+                    auto w = std::static_pointer_cast<MultilineTextInputWidget>(widget_);
+                    edit_.insert('\n' + (w->autoIndent() ? indentBefore(edit_.selBegin()) : std::string{}));
                     commitEdit();
                 }
+                return true;
+            } else if (kc == 15 && !ctrl) {      // Tab (when it's the field's: wantsTabKey)
+                auto w = std::static_pointer_cast<MultilineTextInputWidget>(widget_);
+                if (w->tabText().empty()) return false;
+                undoCheckpoint(history_, edit_, EditKind::Boundary, last_kind_);
+                edit_.insert(w->tabText());
+                commitEdit();
                 return true;
             } else if (kc == 105) { edit_.moveLeft(shift);  last_kind_ = EditKind::Boundary; refresh(); return true; }  // ←
             else if   (kc == 106) { edit_.moveRight(shift); last_kind_ = EditKind::Boundary; refresh(); return true; }  // →
@@ -2375,6 +2403,88 @@ public:
     }
 
 private:
+    // The leading spaces and tabs of the line holding byte i, up to i.
+    [[nodiscard]] std::string indentBefore(std::size_t i) const {
+        const std::string& t = edit_.text;
+        std::size_t ls = i == 0 ? 0 : t.rfind('\n', i - 1);
+        ls = ls == std::string::npos ? 0 : (i == 0 ? 0 : ls + 1);
+        std::size_t e = ls;
+        while (e < i && (t[e] == ' ' || t[e] == '\t')) ++e;
+        return t.substr(ls, e - ls);
+    }
+
+    void installEditHooks(MultilineTextInputWidget& w) {
+        std::weak_ptr<Element> weak = shared_from_this();
+        auto self = [weak]() {
+            return std::static_pointer_cast<MultilineTextInputElement>(weak.lock());
+        };
+        w.setEditHooks(
+            [self](std::size_t anchor, std::size_t cursor) {
+                if (auto e = self()) {
+                    e->edit_.anchor = anchor; e->edit_.cursor = cursor; e->edit_.clamp();
+                    e->goal_valid_ = false; e->last_kind_ = EditKind::Boundary;
+                    e->reveal_ = true;
+                    e->refresh(); e->revealCaret(); e->reportCaret();
+                    XApplication::requestFrame();
+                }
+            },
+            [self](std::size_t begin, std::size_t end, const std::string& s) {
+                if (auto e = self()) {
+                    undoCheckpoint(e->history_, e->edit_, EditKind::Boundary, e->last_kind_);
+                    e->edit_.anchor = begin; e->edit_.cursor = end; e->edit_.clamp();
+                    e->edit_.insert(s);
+                    e->last_kind_ = EditKind::Boundary;
+                    e->reveal_ = true;
+                    e->commitEdit(); e->revealCaret(); e->reportCaret();
+                    XApplication::requestFrame();
+                }
+            });
+    }
+
+    // A size the app set (zoom): the lines are drawn and wrapped at it from now on.
+    void adoptFontSize(const MultilineTextInputWidget& w) noexcept {
+        if (w.fontSize() == fs_ || !(w.fontSize() > 0.0f)) return;
+        fs_ = w.fontSize();
+        linesNode().setFontSize(fs_);
+        refresh(/*force=*/true);
+    }
+
+    // Tell the widget (and its onCaret) where the caret went, when it moved.
+    void reportCaret() noexcept {
+        auto w = std::static_pointer_cast<MultilineTextInputWidget>(widget_);
+        if (!w) return;
+        const MultilineTextInputWidget::Caret c{edit_.cursor, edit_.anchor};
+        const auto was = w->caret();
+        if (c.cursor == was.cursor && c.anchor == was.anchor) return;
+        w->noteCaret(c);
+        if (const auto& cb = w->onCaret()) cb(c);
+    }
+
+    // Scroll the nearest scroll view around the field so the caret's line shows, a
+    // line clear of its edges when it can. Its layout clamps what is set here.
+    void revealCaret() noexcept {
+        reveal_ = false;
+        RenderScrollView* sv = nullptr;
+        for (auto n = renderNode_->parent(); n; n = n->parent())
+            if ((sv = dynamic_cast<RenderScrollView*>(n.get()))) break;
+        if (!sv || segments_.empty()) return;
+        const float view_h = sv->getSize().height_;
+        if (!(view_h > 0.0f)) return;
+        const auto& node = linesNode();
+        const float lh = node.lineHeight();
+        const float top = renderNode_->getAbsoluteOffset().y_ + node.lineTop(caretSegmentIndex(edit_.cursor));
+        const float view_top = sv->getAbsoluteOffset().y_;
+        const float margin = view_h > 4.0f * lh ? lh : 0.0f;
+        float delta = 0.0f;
+        if (top < view_top + margin)
+            delta = top - (view_top + margin);
+        else if (top + lh > view_top + view_h - margin)
+            delta = top + lh - (view_top + view_h - margin);
+        if (delta == 0.0f) return;
+        sv->setScrollY(sv->getScrollY() + delta);
+        XApplication::requestFrame();
+    }
+
     void commitEdit() noexcept {
         goal_valid_ = false;   // a text edit moves the caret horizontally
         ++text_version_;
@@ -2560,6 +2670,8 @@ private:
     float wrapped_avail_{-1.0f}, wrapped_fs_{0.0f};
     // Where the text was on screen when the press began (a drag maps against it).
     Offset drag_origin_{0, 0};
+    // The caret moved by a key or the app: scroll it into view.
+    bool reveal_{false};
     // Multi-click (double/triple) detection + press-drag unit selection.
     std::chrono::steady_clock::time_point last_click_{};
     std::size_t   last_click_idx_{static_cast<std::size_t>(-1)};

@@ -575,12 +575,11 @@ private:
     std::function<void()> focus_hook_;
 };
 
-// Multi-line text field. Like TextInputWidget, editing is append-at-end
-// (typing appends, Backspace deletes the last character — including a newline,
-// which merges lines); there is no mid-string caret. The difference is that
-// Return inserts a newline instead of committing, and the content is rendered as
-// a column of lines. Ctrl+Return fires onSubmit for forms that want an explicit
-// "send". Wrap it in a ScrollViewWidget for long content.
+// Multi-line text field: a caret and selection (keys, clicks, drags, double and
+// triple clicks), soft word-wrap, undo/redo and the clipboard. Return inserts a
+// newline; Ctrl+Return fires onSubmit for forms that want an explicit "send".
+// Wrap it in a ScrollViewWidget for long content: only the lines in the window
+// are drawn, and the view follows the caret as keys move it.
 class MultilineTextInputWidget : public Widget {
 public:
     using OnChangedCallback = std::function<void(const std::string&)>;
@@ -611,14 +610,54 @@ public:
     void setFocusHook(std::function<void()> f) noexcept { focus_hook_ = std::move(f); }
     void focus() const { if (focus_hook_) focus_hook_(); }
 
+    // The caret and the selection, as byte offsets into text(): the caret is at
+    // cursor, the selection runs from anchor to it (anchor == cursor: none).
+    struct Caret { std::size_t cursor = 0, anchor = 0; };
+    using OnCaretCallback = std::function<void(Caret)>;
+    // Where they were after the last thing the user or the app did in the field.
+    [[nodiscard]] Caret caret() const noexcept { return caret_; }
+    // Called when either moves (typing, clicks, keys, select(), replaceRange()).
+    void setOnCaret(OnCaretCallback cb) noexcept { onCaret_ = std::move(cb); }
+    [[nodiscard]] const OnCaretCallback& onCaret() const noexcept { return onCaret_; }
+    // Select anchor..cursor (clamped to the text) and scroll the caret into view.
+    void select(std::size_t anchor, std::size_t cursor) const { if (select_hook_) select_hook_(anchor, cursor); }
+    // Replace [begin, end) with s as one undoable edit; the caret goes after it.
+    // Calls onChanged, as typing would.
+    void replaceRange(std::size_t begin, std::size_t end, const std::string& s) const {
+        if (replace_hook_) replace_hook_(begin, end, s);
+    }
+
+    // What Tab inserts: "\t", or four spaces, say, for an editor. Unset (""), Tab
+    // moves the focus on, as in any other field.
+    void setTabText(std::string t) noexcept { tab_text_ = std::move(t); }
+    [[nodiscard]] const std::string& tabText() const noexcept { return tab_text_; }
+    // Return starts the new line with the current line's leading spaces and tabs.
+    void setAutoIndent(bool b) noexcept { auto_indent_ = b; }
+    [[nodiscard]] bool autoIndent() const noexcept { return auto_indent_; }
+
+    // For the field's element: what select() and replaceRange() reach, and where
+    // it reports the caret.
+    void setEditHooks(std::function<void(std::size_t, std::size_t)> select,
+                      std::function<void(std::size_t, std::size_t, const std::string&)> replace) noexcept {
+        select_hook_ = std::move(select);
+        replace_hook_ = std::move(replace);
+    }
+    void noteCaret(Caret c) noexcept { caret_ = c; }
+
 private:
     std::string text_;
     std::string placeholder_;
     OnChangedCallback onChange_;
     OnSubmitCallback  onSubmit_;
+    OnCaretCallback   onCaret_;
     bool autofocus_{false};
+    bool auto_indent_{false};
     float font_size_{16.0f};
+    std::string tab_text_;
+    Caret caret_{};
     std::function<void()> focus_hook_;
+    std::function<void(std::size_t, std::size_t)> select_hook_;
+    std::function<void(std::size_t, std::size_t, const std::string&)> replace_hook_;
 };
 
 class ImageWidget : public Widget {

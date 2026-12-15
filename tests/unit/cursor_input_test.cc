@@ -501,3 +501,104 @@ TEST(MultilineCursor, DragAcrossLinesSelectsThenReplaces) {
     typeM(f, "Z");                   // replaces the selection
     EXPECT_EQ(f.w->text(), "Zcd");
 }
+
+// ── The field's editing API (what an editor builds find, go-to-line and the
+// line:column status on) ──
+
+TEST(MultilineEditing, SelectAndReplaceRangeAreOneUndoableEdit) {
+    auto f = makeMulti();
+    typeM(f, "hello world");
+    f.w->select(0, 5);
+    EXPECT_EQ(f.w->caret().cursor, 5u);
+    EXPECT_EQ(f.w->caret().anchor, 0u);
+    f.w->replaceRange(6, 11, "there");
+    EXPECT_EQ(f.w->text(), "hello there");
+    EXPECT_EQ(f.w->caret().cursor, 11u) << "the caret goes after the replacement";
+    EXPECT_EQ(f.w->caret().anchor, 11u);
+    f.send(key(44, 0, 2));                       // Ctrl+Z
+    EXPECT_EQ(f.w->text(), "hello world") << "a replacement undoes in one step";
+}
+
+TEST(MultilineEditing, SelectClampsToTheText) {
+    auto f = makeMulti();
+    typeM(f, "abc");
+    f.w->select(1, 99);
+    EXPECT_EQ(f.w->caret().cursor, 3u);
+    EXPECT_EQ(f.w->caret().anchor, 1u);
+    typeM(f, "Z");
+    EXPECT_EQ(f.w->text(), "aZ");
+}
+
+TEST(MultilineEditing, OnCaretReportsEachMove) {
+    auto f = makeMulti();
+    std::vector<std::size_t> seen;
+    f.w->setOnCaret([&](MultilineTextInputWidget::Caret c) { seen.push_back(c.cursor); });
+    typeM(f, "ab");
+    f.send(key(105));                            // ←
+    f.send(key(105));                            // ←
+    f.send(key(105));                            // ← at 0 already: no move, no call
+    EXPECT_EQ(seen, (std::vector<std::size_t>{1, 2, 1, 0}));
+}
+
+TEST(MultilineEditing, AutoIndentStartsTheNewLineWithTheIndent) {
+    auto f = makeMulti();
+    f.w->setAutoIndent(true);
+    typeM(f, "\t  foo");
+    f.send(key(28));                             // Return
+    typeM(f, "x");
+    EXPECT_EQ(f.w->text(), "\t  foo\n\t  x");
+}
+
+TEST(MultilineEditing, WithoutAutoIndentReturnIsABareNewline) {
+    auto f = makeMulti();
+    typeM(f, "  foo");
+    f.send(key(28));
+    typeM(f, "x");
+    EXPECT_EQ(f.w->text(), "  foo\nx");
+}
+
+TEST(MultilineEditing, TabIsTheFieldsOnlyWhenItHasTabText) {
+    auto f = makeMulti();
+    EXPECT_FALSE(f.el->wantsTabKey()) << "by default Tab moves the focus on";
+    f.w->setTabText("    ");
+    EXPECT_TRUE(f.el->wantsTabKey());
+    f.send(key(15, '\t'));
+    EXPECT_EQ(f.w->text(), "    ");
+}
+
+TEST(MultilineEditing, TypingPastTheBottomScrollsTheCaretIntoView) {
+    auto field = std::make_shared<MultilineTextInputWidget>();
+    auto view = std::make_shared<ScrollViewWidget>(field);
+    view->setFixedSize(300, 120);
+    auto sv_el = view->createElement();
+    sv_el->mount(nullptr);
+    auto sv_node = std::static_pointer_cast<RenderScrollView>(sv_el->getRenderNode());
+    auto lay = [&] { (void)sv_node->layout(Constraints{0, 300, 0, 120}); };
+    lay();
+    auto field_node = sv_node->children().at(0);
+    auto el = field_node->getOwnerElement();
+    ASSERT_TRUE(el);
+    XApplication::requestFocus(el);
+    for (int i = 0; i < 20; ++i) {
+        for (char c : std::string("line")) (void)el->handleEvent(key(0, static_cast<unsigned char>(c)));
+        (void)el->handleEvent(key(28));
+        lay();
+    }
+    // 21 lines of 18 px: the caret's line (the last) ends at 10 + 21 * 18 = 388.
+    EXPECT_GT(sv_node->getScrollY(), 0.0f) << "the view followed the caret down";
+    const float caret_bottom = 10.0f + 21.0f * 18.0f - sv_node->getScrollY();
+    EXPECT_LE(caret_bottom, 120.0f) << "the caret's line is inside the view";
+    // And back to the top: Ctrl+Home isn't a key here, so the app's select() does it.
+    field->select(0, 0);
+    lay();
+    EXPECT_EQ(sv_node->getScrollY(), 0.0f);
+}
+
+TEST(MultilineEditing, ASetFontSizeIsTakenUp) {
+    auto f = makeMulti();
+    typeM(f, "abc");
+    f.w->setFontSize(32.0f);
+    f.el->syncState();
+    auto dl = f.paint();
+    EXPECT_GT(f.el->getRenderNode()->getSize().height_, 40.0f) << "a 32 px line and padding";
+}
