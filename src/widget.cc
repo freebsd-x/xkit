@@ -2181,6 +2181,26 @@ public:
         }
     }
 
+    // The lines inside the window, as paintSelf draws them (with the preedit
+    // on the caret's line). For FBX_UI_DUMP.
+    [[nodiscard]] std::vector<TextLine> visibleLines() const override {
+        std::vector<TextLine> out;
+        int win_w = 0, win_h = 0;
+        XApplication::windowSize(win_w, win_h);
+        const float bottom = win_h > 0 ? static_cast<float>(win_h) : 1e9f;
+        const Offset o = getAbsoluteOffset();
+        for (std::size_t i = lineAt(-o.y_); i < st_.segments.size(); ++i) {
+            const float y = lineTop(i);
+            if (o.y_ + y > bottom) break;
+            const WrapSegment& sg = st_.segments[i];
+            std::string t = st_.text.substr(sg.start, sg.end - sg.start);
+            if (st_.focused && caretOn(i) && !st_.preedit.empty())
+                t.insert(std::min(st_.cursor - sg.start, t.size()), st_.preedit);
+            out.push_back({{kPad, y}, std::move(t)});
+        }
+        return out;
+    }
+
     // Is the caret on visual line i? At a line's end it stays there only if the line
     // ends in a newline or is the last; a soft wrap hands it to the next (column 0).
     [[nodiscard]] bool caretOn(std::size_t i) const noexcept {

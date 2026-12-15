@@ -177,6 +177,10 @@ public:
     // The text this node shows on screen, if any (labels, and a field's
     // displayed — for passwords, masked — contents). For FBX_UI_DUMP.
     [[nodiscard]] virtual std::string visibleText() const { return {}; }
+    // A node that draws several lines itself (the multi-line field): each
+    // line it shows now, with its place from the node's top-left. For FBX_UI_DUMP.
+    struct TextLine { Offset at; std::string text; };
+    [[nodiscard]] virtual std::vector<TextLine> visibleLines() const { return {}; }
     struct AdaptScope {
         bool saved;
         explicit AdaptScope(const RenderNode& n) noexcept : saved(adapt::active()) {

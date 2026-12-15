@@ -503,6 +503,12 @@ static void dumpUiText(const RenderNode& root) {
             for (char& c : t) if (c == '\n') c = ' ';
             std::fprintf(stderr, "[ui-dump] %.0f,%.0f %s\n", o.x_, o.y_, t.c_str());
         }
+        if (auto lines = n.visibleLines(); !lines.empty()) {
+            const Offset o = n.getAbsoluteOffset();
+            for (const auto& l : lines)
+                if (!l.text.empty())
+                    std::fprintf(stderr, "[ui-dump] %.0f,%.0f %s\n", o.x_ + l.at.x_, o.y_ + l.at.y_, l.text.c_str());
+        }
         for (const auto& c : n.children()) walk(*c);
     };
     walk(root);
