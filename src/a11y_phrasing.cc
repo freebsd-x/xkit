@@ -24,6 +24,7 @@ void append(std::string& out, std::string_view piece) {
 std::string roleWord(std::string_view role) noexcept {
     if (eq(role, "Button"))    return "button";
     if (eq(role, "TextInput")) return "text field";
+    if (eq(role, "TextArea"))  return "text area";
     if (eq(role, "Checkbox"))  return "checkbox";
     if (eq(role, "Switch"))    return "switch";
     if (eq(role, "Slider"))    return "slider";

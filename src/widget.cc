@@ -1965,14 +1965,16 @@ public:
     [[nodiscard]] SemanticNode getSemanticTree() const noexcept override {
         auto abs = renderNode_->getAbsoluteOffset();
         auto sz  = renderNode_->getSize();
-        std::string lbl = renderNode_->accessibilityLabel().empty()
-                              ? "Text field"
-                              : renderNode_->accessibilityLabel();
+        auto tw = std::static_pointer_cast<TextInputWidget>(widget_);
+        // Its name: its label, else its placeholder ("Search"), which says what
+        // goes in it; "Text field" lets the reader look around it for one.
+        std::string lbl = renderNode_->accessibilityLabel();
+        if (lbl.empty() && tw) lbl = tw->placeholder();
+        if (lbl.empty()) lbl = "Text field";
         bool is_focused = (XApplication::getFocusedElement().get() == this);
         // A password field never exposes what's typed: the semantic tree is
         // spoken by the screen reader and sent to the compositor. Say how many
         // characters there are, as screen readers do for secure fields.
-        auto tw = std::static_pointer_cast<TextInputWidget>(widget_);
         const bool secure = tw && tw->passwordMode();
         std::string value = edit_.text;
         if (secure) {
@@ -2396,7 +2398,7 @@ public:
         bool is_focused = (XApplication::getFocusedElement().get() == this);
         return SemanticNode{
             .id = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(this) & 0xFFFFFFFF),
-            .role = "TextArea", .label = "Text area", .value = edit_.text,
+            .role = "TextArea", .label = renderNode_->accessibilityLabel(), .value = edit_.text,
             .focused = is_focused,
             .x = abs.x_, .y = abs.y_, .width = sz.width_, .height = sz.height_
         };

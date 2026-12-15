@@ -140,14 +140,21 @@ static bool saysSomething(const std::string& text) {
     return false;
 }
 
+// A control of its own (a focus stop: something clicked or typed into).
+static bool isControl(const RenderNode& n) {
+    return (n.cursor() == CursorShape::Pointer || n.cursor() == CursorShape::Text) && n.getOwnerElement();
+}
+
 // The first visible text in `n`'s subtree that says something, skipping the
-// subtree `skip`.
-static std::string firstMeaningfulText(const RenderNode& n, const RenderNode* skip) {
+// subtree `skip` and, below `n`, other controls: a button's caption names the
+// button, not the field beside it ("Back" isn't the address field's name).
+static std::string firstMeaningfulText(const RenderNode& n, const RenderNode* skip, bool top = true) {
     if (&n == skip || !n.isVisible()) return {};
+    if (!top && isControl(n)) return {};
     if (auto* t = dynamic_cast<const RenderText*>(&n))
         return saysSomething(t->text()) ? t->text() : std::string{};
     for (const auto& c : n.children())
-        if (auto s = firstMeaningfulText(*c, skip); !s.empty()) return s;
+        if (auto s = firstMeaningfulText(*c, skip, false); !s.empty()) return s;
     return {};
 }
 
@@ -261,7 +268,9 @@ void XApplication::requestFocus(std::shared_ptr<Element> element) noexcept {
         // use the text around it.
         auto lower = [](std::string v) { for (char& c : v) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c))); return v; };
         const std::string l = lower(tree.label);
-        if (!saysSomething(l) || l == lower(tree.role) || l == "text field" || l == "container") {
+        // (Not a text area's: the text around it would be the text in it.)
+        if (tree.role != "TextArea" &&
+            (!saysSomething(l) || l == lower(tree.role) || l == "text field" || l == "container")) {
             if (auto node = element->getRenderNode())
                 if (auto near = nearestLabel(*node); !near.empty()) tree.label = near;
         }

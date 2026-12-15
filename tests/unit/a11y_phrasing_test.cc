@@ -14,6 +14,11 @@ TEST(A11yPhrasing, RoleWordMappings) {
     EXPECT_EQ(roleWord("TextInput"), "text field");
     EXPECT_EQ(roleWord("Radio"), "radio button");
     EXPECT_EQ(roleWord("Switch"), "switch");
+    EXPECT_EQ(roleWord("TextArea"), "text area");
+}
+
+TEST(A11yPhrasing, AnUnnamedTextAreaIsSaidOnce) {
+    EXPECT_EQ(describe(NodeDesc{.role = "TextArea"}), "text area");
 }
 
 TEST(A11yPhrasing, StructuralRolesHaveNoRoleWord) {
