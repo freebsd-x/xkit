@@ -65,7 +65,8 @@ Hello.xapp/
   "identifier": "org.example.hello",
   "version": "0.1.0",
   "executable": "bin/hello",
-  "mime_types": ["text/plain"]
+  "mime_types": ["text/plain"],
+  "network": ["api.example.com"]
 }
 ```
 
@@ -79,6 +80,8 @@ Hello.xapp/
   file in Files starts the app with `--open PATH`. Open that path before
   `XApplication::Run` sandboxes the app (see below); `TextEditor.xapp` shows
   how.
+- `network` (optional) are the hosts the app fetches from; see the sandbox,
+  below.
 - A bundle may hold only files and folders: `xpkg` refuses symbolic links.
 
 ## Share it
@@ -150,11 +153,14 @@ file, a file passed with `--open`) has to be opened before then.
   system's file picker and give the app back an open file: what the user
   chose, and nothing else. The template's Save button does this.
 - **Network.** `xkit::fetch(url, done)` (`xkit/fetch.h`) asks the compositor
-  to fetch a URL. Each app may fetch only from hosts on a list built into
-  the compositor (`core/xserver/include/xserver/fetch_policy.h`), checked
-  against the app's verified identity. **Apps from outside the system have
-  no hosts yet**, so they have no network; there is no way yet to ask for
-  one.
+  to fetch a URL. Name the hosts you need in the manifest:
+  `"network": ["api.example.com"]`. The first time your app fetches, the user
+  sees the list and allows it or not; the fetch waits for the answer, and is
+  refused (`Denied`) if it's no. An update that names another host asks again.
+  Up to four full host names, no wildcards or addresses, and only `https://`
+  URLs; redirects aren't followed, a reply may be up to 8 MB, and hosts on
+  this machine or the local network can't be reached. If one entry isn't
+  allowed, the whole list is ignored.
 - **The clipboard, drag and drop, notifications** and the other desktop
   services go through `XApplication` and the `xkit/` headers. They need
   nothing from you.
