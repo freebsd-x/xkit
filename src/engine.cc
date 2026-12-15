@@ -148,9 +148,16 @@ VulkanEngine::~VulkanEngine() {
     if (instance_) vkDestroyInstance(instance_, nullptr);
 }
 
-bool VulkanEngine::init(int w, int h) {
-    window_w_ = w;
-    window_h_ = h;
+uint32_t VulkanEngine::devicePixels(int logical, float scale) noexcept {
+    return static_cast<uint32_t>(std::max(1L, std::lround(static_cast<double>(logical) * scale)));
+}
+
+static float saneScale(float s) noexcept { return std::isfinite(s) && s >= 0.5f && s <= 4.0f ? s : 1.0f; }
+
+bool VulkanEngine::init(int w, int h, float scale) {
+    scale_ = saneScale(scale);
+    window_w_ = devicePixels(w, scale_);
+    window_h_ = devicePixels(h, scale_);
     VkApplicationInfo ai{VK_STRUCTURE_TYPE_APPLICATION_INFO, nullptr, "xapp", 1, "xkit", 1, VK_API_VERSION_1_3};
     const char* ext[] = { VK_KHR_EXTERNAL_MEMORY_CAPABILITIES_EXTENSION_NAME, VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME };
     VkInstanceCreateInfo ici{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, nullptr, 0, &ai, 0, nullptr, 2, ext};
@@ -338,12 +345,17 @@ void VulkanEngine::destroyTarget(RenderTarget& t) noexcept {
     t = {};
 }
 
-bool VulkanEngine::resize(int w, int h) {
-    if (w <= 0 || h <= 0) return false;
-    if (static_cast<uint32_t>(w) == window_w_ && static_cast<uint32_t>(h) == window_h_) return true;
+bool VulkanEngine::resize(int lw, int lh, float scale) {
+    if (lw <= 0 || lh <= 0) return false;
+    scale = saneScale(scale);
+    const uint32_t w = devicePixels(lw, scale), h = devicePixels(lh, scale);
+    if (w == window_w_ && h == window_h_) {
+        if (scale != scale_) { scale_ = scale; have_last_frame_ = false; }   // (drawn again)
+        return true;
+    }
     RenderTarget fresh[kBufferCount];
     for (RenderTarget& t : fresh)
-        if (!createTarget(t, static_cast<uint32_t>(w), static_cast<uint32_t>(h))) {
+        if (!createTarget(t, w, h)) {
             for (RenderTarget& made : fresh) destroyTarget(made);
             return false;
         }
@@ -352,8 +364,9 @@ bool VulkanEngine::resize(int w, int h) {
         destroyTarget(targets_[b]);   // (the compositor has its own hold on what it shows)
         targets_[b] = fresh[b];
     }
-    window_w_ = static_cast<uint32_t>(w);
-    window_h_ = static_cast<uint32_t>(h);
+    window_w_ = w;
+    window_h_ = h;
+    scale_ = scale;
     ++generation_;
     current_buffer_ = last_painted_buffer_ = 0;
     have_last_frame_ = false;
@@ -613,6 +626,7 @@ RenderResult VulkanEngine::paint(std::shared_ptr<RenderNode> root) {
     RenderNode::paintBackdrop() = transparent_clear_ ? Color{0.06f, 0.16f, 0.38f, 1.0f}
                                                      : ThemeManager::getInstance().windowBackground();
     fbx::xrender::DisplayList dl; root->paint(dl, {0,0});
+    dl.scaleGeometry(scale_);   // laid out in logical pixels, drawn in the buffer's
 
     // The same drawing as the frame before, at the same size: that frame stands. No GPU
     // work and no new buffer for the compositor (an app at rest used to render and send

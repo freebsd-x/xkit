@@ -2,6 +2,7 @@
 #include "xkit/application.h"
 #include "xkit/fetch.h"
 #include <sys/socket.h>
+#include <cmath>
 #include "xkit/element.h"
 #include "xkit/animation.h"
 #include "xkit/render_node.h"
@@ -671,6 +672,7 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
         .width_ = static_cast<uint32_t>(window_w),
         .height_ = static_cast<uint32_t>(window_h),
         .stride_ = is_shell ? 0 : shared::kResizes,
+        .geom_x_ = static_cast<int32_t>(shared::kScales),   // we draw at the display's scale
         .buffer_index_ = shared::kReleases   // we wait for BufferReleased
     };
 
@@ -683,6 +685,8 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
     LOG_INFO("Waiting for SurfaceReady acknowledgment from Master Server...");
     bool ready = false;
     bool resizes = false;   // the compositor's windows resize as ours does (protocol.h's kResizes)
+    bool scaled = false;    // it tells us the display's scale (kScales)
+    float scale = 1.0f;     // device pixels to a logical one
     while (!ready) {
         auto msg_res = shared_socket->receiveMessage();
         if (msg_res) {
@@ -705,6 +709,9 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
                     window_w = static_cast<int>(res->width_);
                     window_h = static_cast<int>(res->height_);
                     resizes = !is_shell && res->buffer_index_ == shared::kResizes;
+                    scaled = static_cast<uint32_t>(res->geom_x_) == shared::kScales;
+                    if (scaled && std::isfinite(res->damage_x_) && res->damage_x_ >= 0.5f && res->damage_x_ <= 4.0f)
+                        scale = res->damage_x_;
                     g_window_w = window_w;
                     g_window_h = window_h;
                     // No size: refused (a reserved or taken id, too many surfaces, a shell
@@ -752,7 +759,7 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
 
     LOG_INFO("Initializing xkit Native Vulkan Client Renderer...");
     VulkanEngine renderer;
-    if (!renderer.init(window_w, window_h)) {
+    if (!renderer.init(window_w, window_h, scale)) {
         LOG_ERROR("Vulkan Engine initialization failed.");
         return 1;
     }
@@ -1019,8 +1026,9 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
             shared::RenderMessage frame_msg{
                 .surface_id_ = my_surface_id,
                 .status_ = shared::RenderMessageStatus::FrameReady,
-                .width_ = (uint32_t)window_w,
-                .height_ = (uint32_t)window_h,
+                .width_ = renderer.window_w_,    // the buffer's pixels
+                .height_ = renderer.window_h_,
+                .stride_ = scaled ? static_cast<uint32_t>(std::lround(renderer.scale() * 1000.0f)) : 0u,
                 .damage_x_ = frame.damage_x_,
                 .damage_y_ = frame.damage_y_,
                 .damage_width_ = frame.damage_width_,
@@ -1157,6 +1165,7 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
         last_time = frame_start;
 
         int new_w = window_w, new_h = window_h;   // what the compositor says the window is now
+        float new_scale = renderer.scale();       // and at what scale
         // Drain all pending IPC messages
         while (true) {
             auto msg_res = held.empty() ? shared_socket->receiveMessage() : std::move(held.front());
@@ -1198,11 +1207,17 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
                     }
                     if (takeRelease(data)) continue;
                     if (rm->status_ == shared::RenderMessageStatus::ConfigureRequest) {
-                        if (resizes && rm->surface_id_ == my_surface_id && rm->width_ >= 64 && rm->height_ >= 64 &&
+                        // With the display's scale (kScales): it changed. The shell, which
+                        // doesn't resize otherwise, takes the screen's new logical size.
+                        const bool with_scale = scaled && static_cast<uint32_t>(rm->geom_x_) == shared::kScales;
+                        if ((resizes || with_scale) && rm->surface_id_ == my_surface_id && rm->width_ >= 64 && rm->height_ >= 64 &&
                             rm->width_ <= 16384 && rm->height_ <= 16384) {
                             new_w = static_cast<int>(rm->width_);
                             new_h = static_cast<int>(rm->height_);
                         }
+                        if (with_scale && rm->surface_id_ == my_surface_id && std::isfinite(rm->damage_x_) &&
+                            rm->damage_x_ >= 0.5f && rm->damage_x_ <= 4.0f)
+                            new_scale = rm->damage_x_;
                         continue;
                     }
                 }
@@ -1389,8 +1404,8 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
             }
         }
 
-        if (new_w != window_w || new_h != window_h) {
-            if (renderer.resize(new_w, new_h)) {
+        if (new_w != window_w || new_h != window_h || new_scale != renderer.scale()) {
+            if (renderer.resize(new_w, new_h, new_scale)) {
                 window_w = new_w;
                 window_h = new_h;
                 g_window_w = window_w;

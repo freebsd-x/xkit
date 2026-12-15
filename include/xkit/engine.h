@@ -63,11 +63,18 @@ public:
     VulkanEngine();
     ~VulkanEngine();
 
-    bool init(int w, int h);
+    // w × h is the window's size in logical pixels; `scale` device pixels to each
+    // (HiDPI: protocol.h's kScales). The buffers are w × scale by h × scale, and
+    // what's painted, laid out in logical pixels, is drawn scaled to them.
+    bool init(int w, int h, float scale = 1.0f);
     RenderResult paint(std::shared_ptr<RenderNode> root);
-    // The window's now this size: new buffers to draw in (the old ones stay, and false,
-    // if they can't be had).
-    bool resize(int w, int h);
+    // The window's now this size (logical), at this scale (or the one it had): new
+    // buffers to draw in (the old ones stay, and false, if they can't be had).
+    bool resize(int w, int h) { return resize(w, h, scale_); }
+    bool resize(int w, int h, float scale);
+    [[nodiscard]] float scale() const noexcept { return scale_; }
+    // A logical length, in the buffers' pixels.
+    [[nodiscard]] static uint32_t devicePixels(int logical, float scale) noexcept;
     uint32_t getStride() const noexcept;
 
     // When true, paint() clears the surface to fully transparent instead of the
@@ -94,8 +101,10 @@ public:
     // See xkit/shared_image.h.
     [[nodiscard]] std::shared_ptr<SharedImage> makeSharedImage(uint32_t w, uint32_t h);
 
+    // The buffers' size, in device pixels (logical × scale_).
     uint32_t window_w_{1920};
     uint32_t window_h_{1080};
+    float scale_{1.0f};
 
 private:
     int drm_fd_{-1};
