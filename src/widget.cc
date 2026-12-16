@@ -352,11 +352,9 @@ public:
         else if (auto gesture = std::dynamic_pointer_cast<GestureDetectorWidget>(widget_)) child_widget = gesture->child();
         else if (auto drag = std::dynamic_pointer_cast<DragSourceWidget>(widget_)) child_widget = drag->child();
 
-        if (child_widget && child_widget->isVisible()) {
-            child_element_ = child_widget->createElement();
-            child_element_->mount(shared_from_this());
-            renderNode_->addChild(child_element_->getRenderNode());
-        }
+        hidden_child_.reset();
+        if (child_widget && child_widget->isVisible()) mountChild(child_widget);
+        else hidden_child_ = child_widget;
     }
     void update(std::shared_ptr<Widget> newWidget) noexcept override {
         widget_ = std::move(newWidget);
@@ -373,6 +371,9 @@ public:
         // As containers of many do: a button or box given another colour, padding or size
         // while it's on screen kept those it was mounted with.
         apply_widget_props(renderNode_, widget_);
+        // Hidden when this was mounted, and shown since: it never appeared (the taskbar's
+        // buttons of open windows).
+        if (hidden_child_ && hidden_child_->isVisible()) mountChild(std::exchange(hidden_child_, nullptr));
         if (child_element_) child_element_->syncState();
     }
     [[nodiscard]] bool handleEvent(const shared::InputMessage& event) noexcept override {
@@ -390,6 +391,14 @@ public:
 
 protected:
     std::shared_ptr<Element> child_element_;
+
+private:
+    void mountChild(const std::shared_ptr<Widget>& child) noexcept {
+        child_element_ = child->createElement();
+        child_element_->mount(shared_from_this());
+        renderNode_->addChild(child_element_->getRenderNode());
+    }
+    std::shared_ptr<Widget> hidden_child_;   // not mounted yet
 };
 
 std::shared_ptr<Element> ContainerWidget::createElement() noexcept { return std::make_shared<SingleChildElement>(shared_from_this(), std::make_shared<RenderBox>(0, 0)); }

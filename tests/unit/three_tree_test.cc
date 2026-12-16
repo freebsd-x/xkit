@@ -131,4 +131,26 @@ TEST_F(ThreeTreeTest, ValuesChangedAfterMountReachRenderNodes) {
     EXPECT_FLOAT_EQ(std::dynamic_pointer_cast<RenderProgressBar>(nodes[2])->value(), 0.5f);
 }
 
+// A button's content that was hidden when the button was made appears once it's shown
+// (the taskbar's buttons of open windows never did), and can go again.
+TEST_F(ThreeTreeTest, ContentHiddenAtFirstCanBeShown) {
+    auto content = std::make_shared<TextWidget>("Calculator", 12.0f);
+    content->setVisibility(false);
+    auto button = std::make_shared<ButtonWidget>(std::static_pointer_cast<Widget>(content), [] {});
+    auto element = button->createElement();
+    element->mount(nullptr);
+    element->syncState();
+    EXPECT_TRUE(element->getRenderNode()->children().empty());
+
+    content->setVisibility(true);
+    element->syncState();
+    element->syncState();
+    ASSERT_EQ(element->getRenderNode()->children().size(), 1u);
+    EXPECT_TRUE(element->getRenderNode()->children()[0]->isVisible());
+
+    content->setVisibility(false);
+    element->syncState();
+    EXPECT_FALSE(element->getRenderNode()->children()[0]->isVisible());
+}
+
 } // namespace fbx::xkit::testing
