@@ -178,6 +178,23 @@ The compositor knows which app is calling by the binary that is running,
 never by what the app says about itself: a bundle's identity is its own
 `executable`.
 
+## Printing
+
+No permission is needed: the desktop asks the user what to print on, and your app makes the
+PDF once they've pressed Print. `textPdf` and `picturePdf` (`xkit/print_pdf.h`) make one from
+a text or a picture, `PdfWriter` from anything else, and a PDF you already have will do.
+
+```cpp
+#include "xkit/print.h"
+
+Print::document("notes.txt", {}, [text](const Print::Job& job, std::string& error) {
+    return textPdf("notes.txt", text, job.paper, job.range, /*monospace=*/true, error);
+});
+```
+
+"Save as PDF" and the messages when something goes wrong are taken care of. For Ctrl+P, ask
+`Print::isShortcut` in your `setOnShortcut` handler.
+
 ## Accessibility
 
 Give every control a name a screen reader can say:

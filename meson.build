@@ -23,6 +23,8 @@ xkit_srcs = files(
   'src/fetch.cc',
   'src/clipboard.cc',
   'src/app_settings.cc',
+  'src/print.cc',
+  'src/print_pdf.cc',
   'src/translator.cc',
   'src/a11y_phrasing.cc',
   'src/dialog.cc',
@@ -58,7 +60,7 @@ libxkit = static_library('xkit',
   # so we avoid pulling xrender objects into both libxkit and libxrender.
   # freetype_dep is needed because xrender headers (font_manager.h) are
   # transitively included by xkit headers via render_node.h → display_list.h.
-  dependencies        : [thread_dep, gbm_dep, egl_dep, glesv2_dep, freetype_dep, harfbuzz_dep, execinfo_dep] + ffmpeg_deps,
+  dependencies        : [thread_dep, gbm_dep, egl_dep, glesv2_dep, freetype_dep, harfbuzz_dep, execinfo_dep, dependency('zlib')] + ffmpeg_deps,
 )
 
 xkit_dep = declare_dependency(
@@ -66,7 +68,7 @@ xkit_dep = declare_dependency(
   include_directories : xkit_inc,
   # xrender_dep propagates transitively to every consumer of xkit_dep;
   # execinfo_dep so consumers link backtrace() pulled in by crash_handler.
-  dependencies        : [xrender_dep, thread_dep, gbm_dep, egl_dep, glesv2_dep, execinfo_dep] + ffmpeg_deps,
+  dependencies        : [xrender_dep, thread_dep, gbm_dep, egl_dep, glesv2_dep, execinfo_dep, dependency('zlib')] + ffmpeg_deps,
 )
 
 # ── Unit tests ────────────────────────────────────────────────────────────────

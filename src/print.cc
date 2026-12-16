@@ -1,167 +1,109 @@
 #include "xkit/print.h"
+#include "shared/protocol.h"
+#include "xkit/application.h"
+#include "xkit/file_dialog.h"
+#include "xkit/toast.h"
+#include "xkit/xbus_client.h"
+
+#include <cerrno>
 #include <cstring>
-#include <span>
+#include <fcntl.h>
+#include <memory>
+#include <sys/mman.h>
+#include <unistd.h>
 
 namespace fbx::xkit {
 
-// ─── ListPrinters ─────────────────────────────────────────────────────────────
+namespace {
 
-void XPrint::listPrinters(XBusClient& bus,
-                           uint32_t page,
-                           PrinterListCallback cb) noexcept {
-    // Payload is a single uint32_t: the 0-based page number.
-    uint32_t page_payload = page;
-    std::span<const uint8_t> payload(
-        reinterpret_cast<const uint8_t*>(&page_payload), sizeof(page_payload));
+bool g_asking = false;
 
-    bus.Call("com.freebsdx.Print",
-             static_cast<uint32_t>(shared::PrintOpcode::ListPrinters),
-             payload,
-             [cb = std::move(cb)](const shared::XBusMessage& msg) {
-                 if (!cb) return;
-                 shared::PrinterListPage pl{};
-                 std::memcpy(&pl, msg.payload_, sizeof(pl));
+void failed(const std::string& why) { (void)Toast::show("Couldn't print: " + why, 5000); }
 
-                 std::vector<shared::PrinterInfo> result;
-                 if (pl.count_ > 0) {
-                     result.push_back(pl.printer_);
-                 }
-
-                 // done when this page is the last one (page_ >= total_-1),
-                 // or when total_ == 0, or when count_ == 0.
-                 bool done = (pl.total_ == 0) ||
-                             (pl.count_ == 0) ||
-                             (pl.page_ + 1 >= pl.total_);
-                 cb(result, done);
-             });
+bool writeAll(int fd, const std::string& bytes) {
+    for (size_t done = 0; done < bytes.size();) {
+        const ssize_t n = ::pwrite(fd, bytes.data() + done, bytes.size() - done, static_cast<off_t>(done));
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) return false;
+        done += static_cast<size_t>(n);
+    }
+    return true;
 }
 
-void XPrint::listPrinters(XBusClient& bus,
-                           PrinterListCallback cb) noexcept {
-    listPrinters(bus, 0u, std::move(cb));
+// "report.txt" is saved as "report.pdf".
+std::string pdfName(std::string title) {
+    const size_t dot = title.rfind('.');
+    if (dot != std::string::npos && dot > 0 && title.size() - dot <= 6 && title.find(' ', dot) == std::string::npos) title.resize(dot);
+    for (char& c : title) if (c == '/') c = '-';
+    while (title.size() > 100) {                 // (whole characters, and what the request holds)
+        while ((title.back() & 0xC0) == 0x80) title.pop_back();
+        title.pop_back();
+    }
+    if (title.empty() || title.front() == '.') title = "Document";
+    return title + ".pdf";
 }
 
-// ─── PrintFile ────────────────────────────────────────────────────────────────
-
-void XPrint::printFile(XBusClient& bus,
-                        const std::string& file_path,
-                        const std::string& title,
-                        const std::string& printer_name,
-                        uint32_t copies,
-                        uint32_t color_mode,
-                        uint32_t duplex,
-                        uint32_t paper_size,
-                        JobCallback cb) noexcept {
-    shared::PrintRequest req{};
-    std::strncpy(req.printer_name_, printer_name.c_str(), sizeof(req.printer_name_) - 1);
-    std::strncpy(req.file_path_,    file_path.c_str(),    sizeof(req.file_path_) - 1);
-    std::strncpy(req.title_,        title.c_str(),        sizeof(req.title_) - 1);
-    req.copies_     = (copies >= 1) ? copies : 1u;
-    req.color_mode_ = color_mode;
-    req.duplex_     = duplex;
-    req.paper_size_ = paper_size;
-
-    std::span<const uint8_t> payload(
-        reinterpret_cast<const uint8_t*>(&req), sizeof(req));
-
-    bus.Call("com.freebsdx.Print",
-             static_cast<uint32_t>(shared::PrintOpcode::PrintFile),
-             payload,
-             [cb = std::move(cb)](const shared::XBusMessage& msg) {
-                 if (!cb) return;
-                 shared::PrintResponse resp{};
-                 std::memcpy(&resp, msg.payload_, sizeof(resp));
-                 std::string message(resp.message_,
-                     strnlen(resp.message_, sizeof(resp.message_)));
-                 cb(resp.success_ != 0, resp.job_id_, message);
-             });
+void save(XBusClient& bus, const std::string& title, std::shared_ptr<const std::string> pdf) {
+    XFileDialog::pickToSave(bus, "Save as PDF", pdfName(title), [pdf](XFileDialog::Picked p) {
+        if (p.cancelled) return;
+        if (!p.fd) { (void)Toast::show("Couldn't save the PDF: " + p.error, 5000); return; }
+        // (A longer file that was there before is cut only once the new one is in place.)
+        if (!writeAll(p.fd.get(), *pdf) || ::ftruncate(p.fd.get(), static_cast<off_t>(pdf->size())) != 0) {
+            (void)Toast::show(std::string("Couldn't save the PDF: ") + std::strerror(errno), 5000);
+            return;
+        }
+        (void)Toast::show("Saved " + p.path.substr(p.path.rfind('/') + 1));
+    });
 }
 
-// ─── ShowPrintDialog ──────────────────────────────────────────────────────────
-
-void XPrint::showPrintDialog(XBusClient& bus,
-                              const std::string& file_path,
-                              const std::string& title,
-                              JobCallback cb) noexcept {
-    shared::PrintDialogRequest dreq{};
-    std::strncpy(dreq.file_path_, file_path.c_str(), sizeof(dreq.file_path_) - 1);
-    std::strncpy(dreq.title_,     title.c_str(),     sizeof(dreq.title_) - 1);
-
-    std::span<const uint8_t> payload(
-        reinterpret_cast<const uint8_t*>(&dreq), sizeof(dreq));
-
-    bus.Call("com.freebsdx.Print",
-             static_cast<uint32_t>(shared::PrintOpcode::ShowDialog),
-             payload,
-             [cb = std::move(cb)](const shared::XBusMessage& msg) {
-                 if (!cb) return;
-                 shared::PrintResponse resp{};
-                 std::memcpy(&resp, msg.payload_, sizeof(resp));
-                 std::string message(resp.message_,
-                     strnlen(resp.message_, sizeof(resp.message_)));
-                 cb(resp.success_ != 0, resp.job_id_, message);
-             });
+void submit(XBusClient& bus, uint32_t ticket, const std::string& pdf) {
+    xserver::UniqueFd fd(::shm_open(SHM_ANON, O_RDWR | O_CLOEXEC, 0600));
+    if (!fd || ::ftruncate(fd.get(), static_cast<off_t>(pdf.size())) != 0 || !writeAll(fd.get(), pdf)) {
+        failed("there isn't enough memory");
+        return;
+    }
+    shared::PrintSubmit req{ticket};
+    // (How it went is the desktop's to say, in a notification.)
+    bus.Call("com.freebsdx.Print", static_cast<uint32_t>(shared::PrintSpoolerOpcode::Submit),
+             {reinterpret_cast<const uint8_t*>(&req), sizeof(req)}, nullptr, std::move(fd));
 }
 
-// ─── GetJobStatus ─────────────────────────────────────────────────────────────
+}  // namespace
 
-void XPrint::getJobStatus(XBusClient& bus,
-                           uint32_t job_id,
-                           const std::string& printer_name,
-                           StatusCallback cb) noexcept {
-    // Payload: uint32_t job_id + char printer_name[48]
-    struct QueryPayload {
-        uint32_t job_id_;
-        char     printer_name_[48];
-    } q{};
-    static_assert(sizeof(QueryPayload) == 52);
-
-    q.job_id_ = job_id;
-    std::strncpy(q.printer_name_, printer_name.c_str(), sizeof(q.printer_name_) - 1);
-
-    std::span<const uint8_t> payload(
-        reinterpret_cast<const uint8_t*>(&q), sizeof(q));
-
-    bus.Call("com.freebsdx.Print",
-             static_cast<uint32_t>(shared::PrintOpcode::GetJobStatus),
-             payload,
-             [cb = std::move(cb)](const shared::XBusMessage& msg) {
-                 if (!cb) return;
-                 shared::PrintJobStatus status{};
-                 std::memcpy(&status, msg.payload_, sizeof(status));
-                 cb(status);
-             });
+bool Print::isShortcut(int type, int code, int pressed, int modifiers) noexcept {
+    return type == static_cast<int>(shared::InputEventType::KeyPress) && code == 25 && pressed != 0 &&
+           (modifiers & 0xF) == 2;
 }
 
-// ─── CancelJob ────────────────────────────────────────────────────────────────
-
-void XPrint::cancelJob(XBusClient& bus,
-                        uint32_t job_id,
-                        const std::string& printer_name,
-                        JobCallback cb) noexcept {
-    // Same payload layout as GetJobStatus
-    struct QueryPayload {
-        uint32_t job_id_;
-        char     printer_name_[48];
-    } q{};
-
-    q.job_id_ = job_id;
-    std::strncpy(q.printer_name_, printer_name.c_str(), sizeof(q.printer_name_) - 1);
-
-    std::span<const uint8_t> payload(
-        reinterpret_cast<const uint8_t*>(&q), sizeof(q));
-
-    bus.Call("com.freebsdx.Print",
-             static_cast<uint32_t>(shared::PrintOpcode::CancelJob),
-             payload,
-             [cb = std::move(cb)](const shared::XBusMessage& msg) {
-                 if (!cb) return;
-                 shared::PrintResponse resp{};
-                 std::memcpy(&resp, msg.payload_, sizeof(resp));
-                 std::string message(resp.message_,
-                     strnlen(resp.message_, sizeof(resp.message_)));
-                 cb(resp.success_ != 0, resp.job_id_, message);
-             });
+void Print::document(const std::string& title, Document document, Make make) {
+    auto* bus = XApplication::getBus();
+    if (!bus || !make || g_asking) return;
+    shared::PrintAsk ask{};
+    std::strncpy(ask.title_, title.c_str(), sizeof(ask.title_) - 1);
+    ask.pages_ = document.pages > 0 ? static_cast<uint32_t>(document.pages) : 0;
+    ask.own_pages_ = document.own_pages ? 1 : 0;
+    g_asking = true;
+    bus->Call("com.freebsdx.Print", static_cast<uint32_t>(shared::PrintSpoolerOpcode::Ask),
+              {reinterpret_cast<const uint8_t*>(&ask), sizeof(ask)},
+              [bus, title, make = std::move(make)](const shared::XBusMessage& m) {
+                  g_asking = false;
+                  shared::PrintChoice c{};
+                  std::memcpy(&c, m.payload_, sizeof(c));
+                  c.error_[sizeof(c.error_) - 1] = '\0';
+                  if (c.print_ == 0) {
+                      if (c.error_[0]) failed(c.error_);
+                      return;
+                  }
+                  Job job;
+                  job.paper = c.paper_ <= 3 ? static_cast<Paper>(c.paper_) : Paper::A4;
+                  job.range = {static_cast<int>(c.from_), static_cast<int>(c.to_)};
+                  job.save = c.save_ != 0;
+                  std::string error;
+                  auto pdf = std::make_shared<const std::string>(make(job, error));
+                  if (pdf->empty()) failed(error.empty() ? "the pages couldn't be made" : error);
+                  else if (job.save) save(*bus, title, pdf);
+                  else submit(*bus, c.ticket_, *pdf);
+              });
 }
 
-} // namespace fbx::xkit
+}  // namespace fbx::xkit
