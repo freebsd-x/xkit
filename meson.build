@@ -110,6 +110,7 @@ if gtest_dep.found()
     ['xkit_spinner',       'tests/unit/spinner_test.cc',       'xkit Spinner'],
     ['xkit_lent_buffers',  'tests/unit/lent_buffers_test.cc',  'xkit LentBuffers'],
     ['xkit_theme',         'tests/unit/theme_test.cc',         'xkit Theme'],
+    ['xkit_time_stretch',  'tests/unit/time_stretch_test.cc',  'xkit TimeStretch'],
   ]
     test(t[2],
       executable(t[0], t[1],

@@ -10,6 +10,7 @@
 
 #include <cmath>
 #include <cstring>
+#include <utility>
 #include <fcntl.h>
 #include <sys/mman.h>
 
@@ -74,6 +75,8 @@ struct VideoDecoder::Ff {
     SwrContext* swr = nullptr;
     AVFrame* aud_frame = nullptr;
     double aud_tb = 0;
+    AVCodecContext* sub = nullptr;   // of sub_stream
+    int sub_stream = -1;
     // The sound's own stream, when it's apart (setAudioSource): read straight through.
     struct AudioIn {
         Source read;
@@ -107,6 +110,7 @@ struct VideoDecoder::Ff {
         if (swr) swr_free(&swr);
         if (aud_frame) av_frame_free(&aud_frame);
         if (aud) avcodec_free_context(&aud);
+        if (sub) avcodec_free_context(&sub);
         if (sws) sws_freeContext(sws);
         if (frame) av_frame_free(&frame);
         if (pkt) av_packet_free(&pkt);
@@ -203,12 +207,27 @@ void VideoDecoder::writeAudio() noexcept {
     const int64_t ts = f.aud_frame->best_effort_timestamp;
     if (ts == AV_NOPTS_VALUE) return;
     const double t = static_cast<double>(ts) * f.aud_tb - f.start;   // (the video's zero)
-    const int64_t at = static_cast<int64_t>(audio_base_) + 2 * std::llround((t - pts_start_) * kRate);
+    int count = got;
+    int64_t at = static_cast<int64_t>(audio_base_) + 2 * std::llround((t - pts_start_) / play_rate_ * kRate);
+    if (play_rate_ != 1.0) {
+        // (From the first of it that's wanted; then one piece after the other.)
+        if (stretched_to_ < 0) {
+            if (t + static_cast<double>(got) / kRate <= pts_start_) return;
+            stretch_.reset(play_rate_);
+            stretched_to_ = at;
+        }
+        std::vector<int16_t> fitted;
+        stretch_.feed(pcm.data(), static_cast<size_t>(got), fitted);
+        pcm = std::move(fitted);
+        count = static_cast<int>(pcm.size() / 2);
+        at = stretched_to_;
+        stretched_to_ += static_cast<int64_t>(pcm.size());
+    }
     const uint64_t now = played();
     const size_t ring_n = (ring_bytes_ - sizeof(shared::AudioRingHeader)) / sizeof(int16_t);
     auto* samples = reinterpret_cast<int16_t*>(static_cast<uint8_t*>(ring_.load()) + sizeof(shared::AudioRingHeader));
     const double vol = muted_.load() ? 0.0 : volume_.load();
-    for (int i = 0; i < got * 2; ++i) {
+    for (int i = 0; i < count * 2; ++i) {
         const int64_t idx = at + i;
         if (idx < static_cast<int64_t>(now) + 256) continue;                        // too late (or about to be read)
         if (static_cast<uint64_t>(idx) >= now + ring_n - 1024) break;               // past what the ring holds ahead
@@ -449,6 +468,7 @@ bool VideoDecoder::open(Source read, int64_t total, const std::string& name) noe
     }
     if (!ff->aud && audio_source_) openAudioApart(*ff, std::move(audio_source_));
     ff_ = std::move(ff);
+    if (!ff_->streaming) readTracks();
     double at = 0;
     if (!next(at)) {   // the first frame, shown before it plays
         ff_.reset();
@@ -495,6 +515,79 @@ bool VideoDecoder::frame(uint64_t& version, std::vector<uint8_t>& rgba, uint32_t
 }
 
 // The next frame into ff_->frame (and its time into `at`): false at the end, or broken.
+void VideoDecoder::readTracks() noexcept {
+    const auto named = [](const AVStream* s, const char* key) {
+        const AVDictionaryEntry* e = av_dict_get(s->metadata, key, nullptr, 0);
+        return std::string(e && e->value ? e->value : "");
+    };
+    for (unsigned i = 0; i < ff_->fmt->nb_streams; ++i) {
+        const AVStream* s = ff_->fmt->streams[i];
+        Track t{static_cast<int>(i), named(s, "language"), named(s, "title")};
+        if (t.language == "und") t.language.clear();
+        if (s->codecpar->codec_type == AVMEDIA_TYPE_AUDIO && avcodec_find_decoder(s->codecpar->codec_id)) audio_tracks_.push_back(std::move(t));
+        else if (s->codecpar->codec_type == AVMEDIA_TYPE_SUBTITLE) {
+            const AVCodecDescriptor* d = avcodec_descriptor_get(s->codecpar->codec_id);
+            if (d && (d->props & AV_CODEC_PROP_TEXT_SUB) && avcodec_find_decoder(s->codecpar->codec_id)) subtitle_tracks_.push_back(std::move(t));
+        }
+    }
+    audio_track_ = ff_->aud ? ff_->aud_stream : -1;
+}
+
+// Another of the file's sound tracks, from here on.
+void VideoDecoder::changeAudio(int stream) noexcept {
+    Ff& f = *ff_;
+    if (f.streaming || f.ain || stream == f.aud_stream || stream < 0 || stream >= static_cast<int>(f.fmt->nb_streams)) return;
+    const AVCodecParameters* par = f.fmt->streams[stream]->codecpar;
+    const AVCodec* codec = par->codec_type == AVMEDIA_TYPE_AUDIO ? avcodec_find_decoder(par->codec_id) : nullptr;
+    if (!codec) return;
+    AVCodecContext* old = std::exchange(f.aud, nullptr);
+    SwrContext* old_swr = std::exchange(f.swr, nullptr);
+    AVFrame* old_frame = std::exchange(f.aud_frame, nullptr);
+    if (!openSound(f, f.fmt, stream, codec)) {   // (stays with the one it has)
+        f.aud = old;
+        f.swr = old_swr;
+        f.aud_frame = old_frame;
+        return;
+    }
+    if (old_frame) av_frame_free(&old_frame);
+    if (old_swr) swr_free(&old_swr);
+    if (old) avcodec_free_context(&old);
+    audio_track_ = stream;
+    resync_ = true;
+}
+
+// The packet just read is one of the subtitles being shown.
+void VideoDecoder::readSubtitle() noexcept {
+    Ff& f = *ff_;
+    const AVStream* s = f.fmt->streams[f.pkt->stream_index];
+    if (f.sub_stream != f.pkt->stream_index) {
+        if (f.sub) avcodec_free_context(&f.sub);
+        f.sub_stream = f.pkt->stream_index;
+        const AVCodec* codec = avcodec_find_decoder(s->codecpar->codec_id);
+        f.sub = codec ? avcodec_alloc_context3(codec) : nullptr;
+        if (f.sub) f.sub->pkt_timebase = s->time_base;
+        if (f.sub && (avcodec_parameters_to_context(f.sub, s->codecpar) < 0 || avcodec_open2(f.sub, codec, nullptr) < 0)) avcodec_free_context(&f.sub);
+    }
+    if (!f.sub || f.pkt->pts == AV_NOPTS_VALUE) return;
+    AVSubtitle got{};
+    int any = 0;
+    if (avcodec_decode_subtitle2(f.sub, &got, &any, f.pkt) < 0 || !any) return;
+    const double from = static_cast<double>(f.pkt->pts) * av_q2d(s->time_base) - f.start;
+    double to = from + (f.pkt->duration > 0 ? static_cast<double>(f.pkt->duration) * av_q2d(s->time_base) : 4.0);
+    if (f.pkt->duration <= 0 && got.end_display_time > 0 && got.end_display_time != UINT32_MAX) to = from + got.end_display_time / 1000.0;
+    std::string text;
+    for (unsigned i = 0; i < got.num_rects; ++i) {
+        const char* line = got.rects[i]->ass ? got.rects[i]->ass : got.rects[i]->text;
+        if (!line) continue;
+        if (got.rects[i]->ass)   // "order,layer,style,name,left,right,vertical,effect,TEXT"
+            for (int commas = 0; commas < 8 && *line; ++line) commas += *line == ',';
+        if (!text.empty()) text += '\n';
+        text += line;
+    }
+    avsubtitle_free(&got);
+    if (!text.empty()) on_subtitle(from, to, text);
+}
+
 bool VideoDecoder::next(double& at, bool with_audio) noexcept {
     Ff& f = *ff_;
     av_frame_unref(f.frame);
@@ -514,6 +607,8 @@ bool VideoDecoder::next(double& at, bool with_audio) noexcept {
                     writeAudio();
                     av_frame_unref(f.aud_frame);
                 }
+        } else if (on_subtitle && f.pkt->stream_index == subtitle_track_.load()) {
+            readSubtitle();
         }
         av_packet_unref(f.pkt);
     }
@@ -604,6 +699,7 @@ void VideoDecoder::run() noexcept {
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
             continue;
         }
+        if (const int to = want_audio_.exchange(-1); to >= 0) changeAudio(to);
         if (resync_.exchange(false) && was_playing) {
             silenceAhead();
             was_playing = false;   // (the clock starts again from here)
@@ -612,8 +708,10 @@ void VideoDecoder::run() noexcept {
             wall_start = clock::now();
             pts_start = position_.load();
             was_playing = true;
-            // With sound (and at its own speed): the ring's clock from here, a little ahead.
-            audio_clock_ = ring_.load() && !muted_.load() && rate_.load() == 1.0;
+            // With sound: the ring's clock from here, a little ahead.
+            play_rate_ = rate_.load();
+            stretched_to_ = -1;
+            audio_clock_ = ring_.load() && !muted_.load() && play_rate_ >= kSoundRates[0] && play_rate_ <= kSoundRates[1];
             if (audio_clock_) {
                 pts_start_ = pts_start;
                 audio_base_ = (played() + static_cast<uint64_t>(kAudioLead * kRate) * 2) & ~uint64_t{1};
@@ -658,7 +756,7 @@ void VideoDecoder::run() noexcept {
         const double due = std::max(0.0, at - pts_start) / rate_.load();
         const auto when = wall_start + std::chrono::duration_cast<clock::duration>(std::chrono::duration<double>(due));
         if (audio_clock_) {
-            const uint64_t target = audio_base_ + static_cast<uint64_t>(std::max(0.0, at - pts_start_) * kRate) * 2;
+            const uint64_t target = audio_base_ + static_cast<uint64_t>(std::max(0.0, at - pts_start_) / play_rate_ * kRate) * 2;
             while (!quit_.load() && seek_to_.load() < 0 && playing_.load() && !resync_.load()) {
                 const uint64_t p = played();
                 if (p >= target) break;

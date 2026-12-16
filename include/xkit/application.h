@@ -103,6 +103,12 @@ public:
     // Close the window and end Run() (returning 0), after the current event.
     static void closeWindow() noexcept;
 
+    // The window covers the whole screen, over the taskbar, or goes back to what it was.
+    // The desktop may end it too; `cb` is told how it is whenever that changes.
+    static void setFullscreen(bool on) noexcept;
+    [[nodiscard]] static bool isFullscreen() noexcept;
+    static void setOnFullscreen(std::function<void(bool on)> cb) noexcept;
+
     // Called once per frame, before the widget tree is synced and laid out.
     static void setOnFrame(std::function<void()> cb) noexcept;
     // The next frame's callback in this long, at most (it's 100 ms when nothing moves):

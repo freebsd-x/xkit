@@ -83,6 +83,8 @@ static std::function<void(float, float, const std::string&)> g_drop_cb;
 static bool g_dnd_source_active = false;  // true while we are the drag source
 static std::function<void(const XApplication::GamepadEvent&)> g_gamepad_cb;
 static std::function<bool(const shared::InputMessage&)> g_shortcut_cb;
+static bool g_fullscreen = false;
+static std::function<void(bool)> g_fullscreen_cb;
 static std::function<void()> g_close_request_cb;   // set: we ask before closing (kAsksToClose)
 static std::function<void(bool)> g_shown_cb;
 static bool g_window_hidden = false;   // another tab of the group is in front: nothing drawn
@@ -1382,6 +1384,16 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
                         XApplication::requestFrame();
                         continue;
                     }
+                    if (xm->magic_ == shared::XBUS_MAGIC && !is_shell &&
+                        std::strcmp(xm->service_name_, "com.freebsdx.Shell") == 0 &&
+                        xm->opcode_ == static_cast<uint32_t>(shared::ShellOpcode::FullscreenChanged)) {
+                        shared::FullscreenRequest r{};
+                        std::memcpy(&r, xm->payload_, sizeof(r));
+                        if (r.surface_id_ == my_surface_id && std::exchange(g_fullscreen, r.on_ != 0) != (r.on_ != 0) && g_fullscreen_cb)
+                            g_fullscreen_cb(g_fullscreen);
+                        requestFrame();
+                        continue;
+                    }
                     // LocaleChanged: repoint the Translator live. Strings created
                     // afterwards are localized; existing widgets keep their text
                     // until rebuilt (full live re-translate needs an onLocaleChanged
@@ -1729,6 +1741,15 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
 
     return 0;
 }
+
+void XApplication::setFullscreen(bool on) noexcept {
+    if (!g_xbus) return;
+    const shared::FullscreenRequest r{g_surface_id, on ? 1u : 0u};
+    g_xbus->Call("com.freebsdx.Shell", static_cast<uint32_t>(shared::ShellOpcode::Fullscreen),
+                 {reinterpret_cast<const uint8_t*>(&r), sizeof(r)}, nullptr);
+}
+bool XApplication::isFullscreen() noexcept { return g_fullscreen; }
+void XApplication::setOnFullscreen(std::function<void(bool)> cb) noexcept { g_fullscreen_cb = std::move(cb); }
 
 void XApplication::startDrag(const std::string& mime_type,
                               const std::string& data) noexcept {

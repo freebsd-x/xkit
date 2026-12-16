@@ -14,6 +14,7 @@
 #include <thread>
 #include <unistd.h>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -263,4 +264,88 @@ TEST(VideoDecoder, StreamSoughtBackReadsFromItsFragment) {
     EXPECT_TRUE(d.ended());
     // From 0.1 to 1.6 s at 25 a second: what's played after being sought back.
     EXPECT_NEAR(frames.load(), 37, 2);
+}
+
+// A file with two sound tracks and subtitles in it.
+TEST(VideoDecoder, SaysWhatTracksThereAre) {
+    const int fd = ::open(XKIT_TEST_DATA "/tracks.mkv", O_RDONLY | O_CLOEXEC);
+    ASSERT_GE(fd, 0);
+    xkit::VideoDecoder d;
+    ASSERT_TRUE(d.open(fd, "tracks.mkv"));
+    ::close(fd);
+    ASSERT_EQ(2u, d.audioTracks().size());
+    EXPECT_EQ("eng", d.audioTracks()[0].language);
+    EXPECT_EQ("kor", d.audioTracks()[1].language);
+    EXPECT_EQ("Dub", d.audioTracks()[1].title);
+    EXPECT_EQ(d.audioTracks()[0].stream, d.audioTrack());
+    ASSERT_EQ(1u, d.subtitleTracks().size());
+}
+
+namespace {
+// Plays tracks.mkv to its end with a mixer: how long that took, how often the sound heard
+// went up through zero in a second, and the subtitles that came.
+struct Heard {
+    double seconds = 0, pitch = 0;
+    std::vector<std::string> lines;
+};
+Heard playTracks(double rate, int track) {
+    Heard h;
+    const int fd = ::open(XKIT_TEST_DATA "/tracks.mkv", O_RDONLY | O_CLOEXEC);
+    xkit::VideoDecoder d;
+    if (!d.open(fd, "tracks.mkv")) return h;
+    ::close(fd);
+    const int ring_fd = d.attachAudio();
+    const size_t bytes = d.audioRingBytes();
+    void* map = ::mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, ring_fd, 0);
+    ::close(ring_fd);
+    auto* header = static_cast<shared::AudioRingHeader*>(map);
+    auto* samples = reinterpret_cast<int16_t*>(static_cast<uint8_t*>(map) + sizeof(shared::AudioRingHeader));
+    const size_t ring_n = (bytes - sizeof(shared::AudioRingHeader)) / sizeof(int16_t);
+    std::mutex mu;
+    d.on_subtitle = [&](double from, double, const std::string& text) {
+        std::lock_guard lk(mu);
+        const std::string line = std::to_string(std::lround(from * 10)) + " " + text;
+        if (std::find(h.lines.begin(), h.lines.end(), line) == h.lines.end()) h.lines.push_back(line);
+    };
+    d.setSubtitleTrack(d.subtitleTracks().at(0).stream);
+    d.setMuted(false);
+    d.setRate(rate);
+    if (track > 0) d.setAudioTrack(d.audioTracks().at(static_cast<size_t>(track)).stream);
+    std::vector<int16_t> all;
+    const auto start = std::chrono::steady_clock::now();
+    d.play();
+    uint64_t n = 0;
+    while (!d.ended() && std::chrono::steady_clock::now() - start < std::chrono::seconds(8)) {
+        const double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        const auto to = static_cast<uint64_t>(t * 44100) * 2;
+        for (; n < to; ++n) {
+            if (n % 2 == 0 && samples[n % ring_n]) all.push_back(samples[n % ring_n]);
+            samples[n % ring_n] = 0;
+        }
+        __atomic_store_n(&header->played_samples, n, __ATOMIC_RELEASE);
+        std::this_thread::sleep_for(std::chrono::milliseconds(3));
+    }
+    h.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    int up = 0;
+    for (size_t i = 1; i < all.size(); ++i) up += all[i - 1] < 0 && all[i] > 0;
+    h.pitch = all.empty() ? 0 : up / (static_cast<double>(all.size()) / 44100);
+    d.on_subtitle = nullptr;
+    ::munmap(map, bytes);
+    return h;
+}
+}  // namespace
+
+TEST(VideoDecoder, AnotherSoundTrackAndTheSubtitles) {
+    const Heard h = playTracks(1.0, 1);
+    EXPECT_NEAR(880, h.pitch, 30);
+    ASSERT_EQ(2u, h.lines.size());
+    EXPECT_EQ("2 Hello", h.lines[0]);
+    EXPECT_TRUE(h.lines[1].starts_with("12 ")) << h.lines[1];
+    EXPECT_NE(std::string::npos, h.lines[1].find("안녕"));
+}
+
+TEST(VideoDecoder, FasterSoundsAsHighAsBefore) {
+    const Heard h = playTracks(2.0, 0);
+    EXPECT_LT(h.seconds, 1.7);
+    EXPECT_NEAR(440, h.pitch, 25);
 }

@@ -16,6 +16,8 @@
 #include <thread>
 #include <vector>
 
+#include "xkit/time_stretch.h"
+
 namespace fbx::xkit {
 
 class VideoDecoder {
@@ -53,7 +55,25 @@ public:
     void pause() noexcept;
     void seek(double seconds) noexcept;
     void setLoop(bool loop) noexcept { loop_ = loop; }
-    void setRate(double rate) noexcept { rate_ = rate > 0.0625 && rate < 16 ? rate : 1.0; }
+    // Its sound too, at its own pitch, from kSoundRates[0] to [1].
+    static constexpr double kSoundRates[2] = {0.5, 3.0};
+    void setRate(double rate) noexcept {
+        const double to = rate > 0.0625 && rate < 16 ? rate : 1.0;
+        if (rate_.exchange(to) != to) resync_ = true;
+    }
+
+    // A file's sound tracks and its subtitles (those that are text), to choose from.
+    struct Track {
+        int stream = -1;
+        std::string language, title;   // as the file says; either may be ""
+    };
+    [[nodiscard]] const std::vector<Track>& audioTracks() const noexcept { return audio_tracks_; }
+    [[nodiscard]] const std::vector<Track>& subtitleTracks() const noexcept { return subtitle_tracks_; }
+    [[nodiscard]] int audioTrack() const noexcept { return audio_track_.load(); }
+    void setAudioTrack(int stream) noexcept { want_audio_ = stream; }
+    // -1: none. Each line of it, as it's come to: from and until when, on the decoding thread.
+    void setSubtitleTrack(int stream) noexcept { subtitle_track_ = stream; }
+    std::function<void(double from, double to, const std::string& text)> on_subtitle;
 
     // Sound: a ring for the audio service (com.freebsdx.Audio OpenStream with
     // kAudioStreamClocked: 44100 Hz, 2 channels, 16 bits), made now; the descriptor to send
@@ -105,6 +125,15 @@ private:
     std::atomic<bool> quit_{false}, playing_{false}, ended_{false}, loop_{false};
     std::atomic<double> position_{0}, seek_to_{-1}, rate_{1}, volume_{1};
     std::atomic<bool> muted_{true}, resync_{false};
+    std::vector<Track> audio_tracks_, subtitle_tracks_;
+    std::atomic<int> audio_track_{-1}, want_audio_{-1}, subtitle_track_{-1};
+    void readTracks() noexcept;
+    void changeAudio(int stream) noexcept;
+    void readSubtitle() noexcept;
+    // At another speed than its own: the sound made to fit, and where the next of it goes.
+    TimeStretch stretch_;
+    double play_rate_ = 1;       // since the clock last started
+    int64_t stretched_to_ = -1;
     // The ring (once attached): its header, then its samples.
     std::atomic<void*> ring_{nullptr};
     size_t ring_bytes_ = 0;
