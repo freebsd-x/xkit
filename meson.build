@@ -9,6 +9,7 @@
 xkit_srcs = files(
   'src/engine.cc',
   'src/widget.cc',
+  'src/list_view.cc',
   'src/application.cc',
   'src/xbus_client.cc',
   'src/fetch.cc',
@@ -84,6 +85,7 @@ if gtest_dep.found()
     ['xkit_syntax',        'tests/unit/syntax_test.cc',         'xkit Syntax'],
     ['xkit_cursor_input',  'tests/unit/cursor_input_test.cc',   'xkit CursorInput'],
     ['xkit_drag_source',   'tests/unit/drag_source_test.cc',    'xkit DragSource'],
+    ['xkit_list_view',     'tests/unit/list_view_test.cc',      'xkit ListView'],
     ['xkit_dropdown',      'tests/unit/dropdown_test.cc',      'xkit Dropdown'],
     ['xkit_dialog',        'tests/unit/dialog_test.cc',        'xkit Dialog'],
     ['xkit_menu',          'tests/unit/menu_test.cc',          'xkit Menu'],

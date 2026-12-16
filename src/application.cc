@@ -497,7 +497,7 @@ static bool handleFocusKeys(const shared::InputMessage& in, const RenderNode& ro
     }
     if (in.value_a_ == kEnter || in.value_a_ == kKpEnter || in.value_a_ == kSpace) {
         auto cur = XApplication::getFocusedElement();
-        auto node = cur ? cur->getRenderNode() : nullptr;
+        auto node = cur && !cur->takesEnter() ? cur->getRenderNode() : nullptr;
         // Text fields take Enter/Space themselves; activate buttons, switches…
         if (node && node->cursor() == CursorShape::Pointer && g_ring_node.lock() == node) {
             clickElement(cur);

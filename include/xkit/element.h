@@ -70,6 +70,10 @@ public:
     // a keyboard user can always leave.
     [[nodiscard]] virtual bool wantsTabKey() const noexcept { return false; }
 
+    // Does it take Enter and Space itself (a list opens its current row) instead of
+    // being clicked in its middle?
+    [[nodiscard]] virtual bool takesEnter() const noexcept { return false; }
+
     // It has the keyboard now, however it got it (a click, Tab, or from the start).
     virtual void onFocused() noexcept {}
 

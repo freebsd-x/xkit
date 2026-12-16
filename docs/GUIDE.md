@@ -116,7 +116,9 @@ The widget set:
   `SegmentedControlWidget`, `DatePickerWidget`.
 - Layout: `ScrollViewWidget`, `StackWidget`, `SplitterWidget`, `CardWidget`,
   `ExpanderWidget`, `WrapRowWidget`, `AdaptiveWidget`.
-- Data: `TableWidget`, `ListTileWidget`, `TabBarWidget`.
+- Data: `TableWidget`, `ListTileWidget`, `TabBarWidget`, and for long lists
+  `ListViewWidget` (`xkit/list_view.h`): only the rows in sight are drawn, with
+  picking several, keys and menus.
 - Status: `ProgressBarWidget`, `SpinnerWidget`, `BadgeWidget`,
   `TooltipWidget`.
 - Graphics: `ImageWidget`, `DrawingSurfaceWidget`.

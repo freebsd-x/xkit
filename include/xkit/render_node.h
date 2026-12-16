@@ -110,6 +110,11 @@ enum class ImageFitMode : uint8_t {
     Center,  // natural size, no scaling
 };
 
+// As long as it likes: what a scroll view offers its content. (At 100,000 a list
+// ended at its 2,500th row, and a text at some 5,000 lines.) 50,000 and more is taken
+// to mean this.
+inline constexpr float kUnbounded = 1e7f;
+
 class RenderNode : public std::enable_shared_from_this<RenderNode> {
 public:
     virtual ~RenderNode() noexcept = default;
@@ -281,11 +286,14 @@ public:
     // descendant that doesn't override it). Unset nodes inherit from their parent.
     // Keyboard focus ring (set for the element Tab moved to; cleared by a click).
     void setFocusRing(bool on) noexcept { focus_ring_ = on; }
+    // What it goes around: the node, or the part of it the keys are on.
+    [[nodiscard]] virtual std::pair<Offset, Size> ringArea() const noexcept { return {{0.0f, 0.0f}, size_}; }
     void paintFocusRing(fbx::xrender::DisplayList& dl, Offset go) const noexcept {
         auto a = fbx::xkit::ThemeManager::getInstance().getCurrentTheme().accent;
         constexpr float t = 2.0f, gap = 2.0f;   // a 2 px ring, 2 px outside the control
-        const float x = go.x_ - gap - t, y = go.y_ - gap - t;
-        const float w = size_.width_ + 2 * (gap + t), h = size_.height_ + 2 * (gap + t);
+        const auto [at, size] = ringArea();
+        const float x = go.x_ + at.x_ - gap - t, y = go.y_ + at.y_ - gap - t;
+        const float w = size.width_ + 2 * (gap + t), h = size.height_ + 2 * (gap + t);
         const float edges[4][4] = {{x, y, w, t}, {x, y + h - t, w, t}, {x, y, t, h}, {x + w - t, y, t, h}};
         for (const auto& e : edges) {
             fbx::shared::RectData r{
@@ -500,8 +508,8 @@ protected:
                        : Constraints{cross_min, cross_max, b, b};
                 } else {
                     cc = (axis == 0)
-                       ? Constraints{0.0f, 100000.0f, cross_min, cross_max}
-                       : Constraints{cross_min, cross_max, 0.0f, 100000.0f};
+                       ? Constraints{0.0f, kUnbounded, cross_min, cross_max}
+                       : Constraints{cross_min, cross_max, 0.0f, kUnbounded};
                 }
                 sizes[i] = c->layout(cc);
                 if (main_bounded && c->flex_basis_ < 0.0f && mainOf(sizes[i]) >= 50000.0f) {
@@ -889,7 +897,7 @@ public:
         const bool fixed_w = hasFixedSize_ && fixedWidth_ > 0.0f;
         float child_max_w = fixed_w ? fixedWidth_ : constraints.max_width_;
         Size childSize = children_[0]->layout({fixed_w ? fixedWidth_ : constraints.min_width_,
-                                               child_max_w, fills_ && constraints.max_height_ < 50000.0f ? constraints.max_height_ : 0.0f, 100000.0f});
+                                               child_max_w, fills_ && constraints.max_height_ < 50000.0f ? constraints.max_height_ : 0.0f, kUnbounded});
         Size ourSize = fixedOr(constraints.clamp(childSize));
         // Clamp scroll so we never show empty space below content.
         max_scroll_ = std::max(0.0f, childSize.height_ - ourSize.height_);
@@ -1083,7 +1091,7 @@ public:
         // Content that can grow (setFillFrom) fills a pane wider than it needs.
         const float fill = fill_from_ > 0.0f && constraints.max_width_ < 50000.0f
                          ? std::max(fill_from_, constraints.max_width_) : 0.0f;
-        Size childSize = children_[0]->layout({fill, fill > 0.0f ? fill : 100000.0f,
+        Size childSize = children_[0]->layout({fill, fill > 0.0f ? fill : kUnbounded,
                                                constraints.min_height_, constraints.max_height_});
         Size ourSize{constraints.max_width_, childSize.height_};
         ourSize = constraints.clamp(ourSize);
