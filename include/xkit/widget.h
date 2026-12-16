@@ -515,9 +515,21 @@ public:
     // line is in the text too). Before it's on screen.
     void setFills(bool b) noexcept { fills_ = b; }
     [[nodiscard]] bool fills() const noexcept { return fills_; }
+    // How much of it is still below what shows, in pixels: to bring more when that gets
+    // little. Nothing is (0) until it's on screen.
+    [[nodiscard]] float below() const { return below_hook_ ? below_hook_() : 0.0f; }
+    [[nodiscard]] bool onScreen() const noexcept { return below_hook_ != nullptr; }
+    void scrollToTop() const { if (top_hook_) top_hook_(); }
+    // For its element.
+    void setScrollHooks(std::function<float()> below, std::function<void()> top) noexcept {
+        below_hook_ = std::move(below);
+        top_hook_ = std::move(top);
+    }
 private:
     std::shared_ptr<Widget> child_;
     bool fills_{false};
+    std::function<float()> below_hook_;
+    std::function<void()>  top_hook_;
 };
 
 class TextInputWidget : public Widget {

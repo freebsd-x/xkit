@@ -238,7 +238,7 @@ private:
         col->setPadding(6.0f);
         col->setBackgroundColor(th.surface);
         col->setBorderRadius(8.0f);
-        col->setCrossAxisAlignment(CrossAxisAlignment::Stretch);
+        col->setCrossAxisAlignment(CrossAxisAlignment::Widest);
 
         OverlaySpec spec;
         spec.content   = col;
