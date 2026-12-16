@@ -75,6 +75,7 @@ if gtest_dep.found()
     ['xkit_event',         'tests/unit/event_test.cc',         'xkit Event'],
     ['xkit_cursor',        'tests/unit/cursor_test.cc',        'xkit Cursor'],
     ['xkit_tab_model',     'tests/unit/tab_model_test.cc',     'xkit TabModel'],
+    ['xkit_title_bar',     'tests/unit/title_bar_test.cc',     'xkit TitleBar'],
     ['xkit_overlay',       'tests/unit/overlay_test.cc',       'xkit Overlay'],
     ['xkit_widget_render', 'tests/unit/widget_render_test.cc',  'xkit WidgetRender'],
     ['xkit_multiline',     'tests/unit/multiline_input_test.cc','xkit MultilineInput'],

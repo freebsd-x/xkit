@@ -2,8 +2,10 @@
 #include "xkit/element.h"
 #include "xkit/render_node.h"
 #include "xkit/application.h"
+#include "xrender/display_list.h"
 #include <gtest/gtest.h>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -78,6 +80,47 @@ TEST_F(TextInputTest, HandlesKeyPressWhenFocused) {
 // Enter/Return commits: it fires onSubmit with the final text and must NOT fire
 // onChange or insert a newline (regression guard for URL bars / search fields
 // that act on commit, e.g. the Browser address bar).
+TEST_F(TextInputTest, LongTextStaysInTheField) {
+    auto widget = std::make_shared<TextInputWidget>(std::string(200, 'm'));
+    widget->setFixedSize(200, 30);
+    widget->setPadding(10);
+    auto element = widget->createElement();
+    auto node = element->getRenderNode();
+    // What it's cut to (left, right), or nothing; and where its text starts.
+    const auto drawn = [&](float& from, float& to, float& text) {
+        element->syncState();
+        (void)node->layout({0, 800, 0, 600});
+        fbx::xrender::DisplayList dl;
+        node->paint(dl, {100, 50});
+        from = to = text = -1;
+        for (const auto& c : dl.getCommands()) {
+            const uint8_t* at = dl.getDataBuffer().data() + c.data_offset_;
+            if (c.type_ == shared::CommandType::SetScissor) {
+                shared::ScissorData d; std::memcpy(&d, at, sizeof d);
+                from = d.x_; to = d.x_ + d.width_;
+            } else if (c.type_ == shared::CommandType::DrawText && text == -1) {
+                shared::TextData d; std::memcpy(&d, at, sizeof d);
+                text = d.x_;
+            }
+        }
+    };
+    float from, to, text;
+    drawn(from, to, text);
+    EXPECT_FLOAT_EQ(from, 110);
+    EXPECT_FLOAT_EQ(to, 290);
+    EXPECT_FLOAT_EQ(text, 110);     // not being typed in: its start
+    XApplication::requestFocus(element);
+    drawn(from, to, text);
+    EXPECT_FLOAT_EQ(from, 110);
+    EXPECT_FLOAT_EQ(to, 290);
+    EXPECT_LT(text, 0);             // the caret's at its end, in sight
+    widget->setText("short");
+    drawn(from, to, text);
+    EXPECT_FLOAT_EQ(from, -1);
+    EXPECT_FLOAT_EQ(text, 110);
+    XApplication::requestFocus(nullptr);
+}
+
 TEST_F(TextInputTest, EnterFiresOnSubmitNotOnChange) {
     auto w = std::make_shared<TextInputWidget>("example.com");
     std::string submitted;

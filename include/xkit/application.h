@@ -89,6 +89,14 @@ public:
     // it. Set it before Run(): the compositor is told at the window's creation. (An
     // app that stops responding is closed anyway when the user closes it again.)
     static void setOnCloseRequest(std::function<void()> cb) noexcept;
+    // The window's top `height` pixels are its title bar: the app draws it (tabs, a
+    // toolbar), and the desktop draws only the window's buttons, over its right end.
+    // Dragging it moves the window and a double click maximizes it, except on controls
+    // (what shows a hand or a text cursor). Set it before Run(). From the on_init
+    // callback on, titleButtonsWidth() is how much to leave empty at the right end:
+    // 0 if the desktop draws its own title bar above the window after all.
+    static void setTitleBar(float height) noexcept;
+    [[nodiscard]] static float titleButtonsWidth() noexcept;
     // Close the window and end Run() (returning 0), after the current event.
     static void closeWindow() noexcept;
 

@@ -1794,7 +1794,21 @@ public:
     [[nodiscard]] Size performLayout(const Constraints& c) noexcept override {
         return c.clamp({measure(display_) + measure(preedit_) + 2.0f, fontSize_});
     }
+    // In a one-line field with `room` for it: moved left by what this gives, the text
+    // that doesn't fit is cut at the field's edges, and the caret is in sight.
+    float scrollInto(float room) noexcept {
+        room_ = std::max(1.0f, room);
+        const float most = std::max(0.0f, measure(display_) + measure(preedit_) + 2.0f - room_);
+        if (!focused_) scroll_ = 0.0f;   // its start
+        else if (const float at = caretX(); at < scroll_) scroll_ = at;
+        else if (at + 2.0f > scroll_ + room_) scroll_ = at + 2.0f - room_;
+        scroll_ = std::clamp(scroll_, 0.0f, most);
+        return scroll_;
+    }
     void paintSelf(fbx::xrender::DisplayList& dl, Offset o) noexcept override {
+        std::optional<ClipScope> clip;   // (letters reach a little above and below their line)
+        if (room_ > 0.0f && measure(display_) + measure(preedit_) + 2.0f > room_)
+            clip.emplace(dl, fbx::shared::ScissorData{o.x_ + scroll_, o.y_ - fontSize_, room_, fontSize_ * 3.0f});
         std::size_t cur = std::min(cursor_, display_.size());
         if (sel_e_ > sel_b_ && sel_e_ <= display_.size()) {
             float x0 = measure(display_.substr(0, sel_b_));
@@ -1856,7 +1870,22 @@ private:
     std::size_t cursor_{0}, sel_b_{0}, sel_e_{0};
     bool  focused_{false};
     float fontSize_;
+    float room_{0.0f}, scroll_{0.0f};   // in a one-line field (0: draws all of it)
     Color text_c_{1, 1, 1, 1}, caret_c_{1, 1, 1, 1}, sel_c_{0.3f, 0.5f, 0.9f, 0.5f};
+};
+
+// A one-line field's box: its text stays inside it.
+class RenderTextFieldBox : public RenderFlexRow {
+public:
+    explicit RenderTextFieldBox(std::shared_ptr<RenderTextField> field) noexcept : field_(std::move(field)) {}
+    [[nodiscard]] Size performLayout(const Constraints& c) noexcept override {
+        const Size size = RenderFlexRow::performLayout(c);
+        const Offset at = field_->getOffset();
+        field_->setOffset({at.x_ - field_->scrollInto(size.width_ - 2.0f * padding()), at.y_});
+        return size;
+    }
+private:
+    std::shared_ptr<RenderTextField> field_;
 };
 
 class TextInputElement : public Element {
@@ -1865,8 +1894,8 @@ public:
         widget_ = std::static_pointer_cast<Widget>(widget);
         edit_.text = widget->text();
         edit_.cursor = edit_.anchor = edit_.text.size();   // start at the end
-        renderNode_ = std::make_shared<RenderFlexRow>();
         field_node_ = std::make_shared<RenderTextField>(widget->fontSize() * textScale());
+        renderNode_ = std::make_shared<RenderTextFieldBox>(field_node_);
         renderNode_->addChild(field_node_);
         renderNode_->setCursor(CursorShape::Text);
         // Vertically centre the text within the field's box and give it a small

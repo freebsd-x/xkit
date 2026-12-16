@@ -12,6 +12,7 @@
 #include "xkit/a11y_phrasing.h"
 #include "xkit/engine.h"
 #include "xkit/lent_buffers.h"
+#include "xkit/title_bar.h"
 #include "xkit/widget.h"
 #include "xkit/touch_router.h"
 #include "xserver/crash_handler.h"
@@ -82,6 +83,8 @@ static bool g_dnd_source_active = false;  // true while we are the drag source
 static std::function<void(const XApplication::GamepadEvent&)> g_gamepad_cb;
 static std::function<bool(const shared::InputMessage&)> g_shortcut_cb;
 static std::function<void()> g_close_request_cb;   // set: we ask before closing (kAsksToClose)
+static float g_title_bar = 0.0f;                   // setTitleBar: how tall, 0 if it has none
+static float g_title_buttons = 0.0f;               // what the window's buttons take of it
 static bool g_close_window = false;                // closeWindow(): Run() ends
 static float g_cursor_x = 0.0f, g_cursor_y = 0.0f;  // last known pointer position
 
@@ -725,6 +728,42 @@ namespace detail { void keepTextReplacementsFolder(int dir_fd) noexcept; }   // 
 
 void XApplication::sandboxShell() noexcept { g_sandbox_shell = true; }
 
+// Tell the compositor which of our title bar is controls, when that has changed.
+static void tellTitleBar(xserver::IpcSocket& socket, RenderNode& root, float width) {
+    static std::vector<titlebar::Span> told;
+    static int told_light = -1;
+    if (root.children().empty()) return;
+    RenderNode& content = *root.children()[0];
+    auto spans = titlebar::spans(content, OverlayManager::instance().overlays(), width - g_title_buttons, g_title_bar, shared::kMaxBarSpans);
+    const bool light = titlebar::lightAt(content, {width - g_title_buttons / 2, g_title_bar / 2},
+                                         ThemeManager::getInstance().getCurrentTheme(),
+                                         ThemeManager::getInstance().windowBackground());
+    if (told_light == static_cast<int>(light) && spans == told) return;
+    size_t i = 0;
+    do {
+        const auto at = [&](size_t k) { return k < spans.size() ? spans[k] : titlebar::Span{0, 0}; };
+        shared::RenderMessage m{};
+        m.surface_id_ = g_surface_id;
+        m.status_ = shared::RenderMessageStatus::BarSpans;
+        m.stride_ = static_cast<uint32_t>(i);
+        m.width_ = static_cast<uint32_t>(std::min<size_t>(4, spans.size() - i));
+        m.height_ = light;
+        m.damage_x_ = at(i).from;
+        m.damage_y_ = at(i).to;
+        m.damage_width_ = at(i + 1).from;
+        m.damage_height_ = at(i + 1).to;
+        m.geom_x_ = static_cast<int32_t>(std::floor(at(i + 2).from));
+        m.geom_y_ = static_cast<int32_t>(std::ceil(at(i + 2).to));
+        m.geom_w_ = static_cast<int32_t>(std::floor(at(i + 3).from));
+        m.geom_h_ = static_cast<int32_t>(std::ceil(at(i + 3).to));
+        i += 4;
+        m.buffer_index_ = i >= spans.size();
+        if (!socket.sendMessage({reinterpret_cast<const uint8_t*>(&m), sizeof(m)})) return;   // (again next frame)
+    } while (i < spans.size());
+    told = std::move(spans);
+    told_light = light;
+}
+
 int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_path_arg, bool allow_background, bool is_shell, InitCallback on_init, bool transparent_bg, uint32_t shell_surface_id) noexcept {
     // $XBUS_SOCKET, set by the compositor that started us, wins over what the app was
     // built to ask for (every app names the desktop's usual socket): a headless run's
@@ -787,6 +826,8 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
         .stride_ = is_shell ? 0 : shared::kResizes,
         .geom_x_ = static_cast<int32_t>(shared::kScales),   // we draw at the display's scale
         .geom_y_ = g_close_request_cb && !is_shell ? static_cast<int32_t>(shared::kAsksToClose) : 0,
+        .geom_w_ = g_title_bar > 0.0f && !is_shell ? static_cast<int32_t>(shared::kDrawsBar) : 0,
+        .geom_h_ = g_title_bar > 0.0f && !is_shell ? static_cast<int32_t>(g_title_bar) : 0,
         .buffer_index_ = shared::kReleases   // we wait for BufferReleased
     };
 
@@ -826,6 +867,8 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
                     scaled = static_cast<uint32_t>(res->geom_x_) == shared::kScales;
                     if (scaled && std::isfinite(res->damage_x_) && res->damage_x_ >= 0.5f && res->damage_x_ <= 4.0f)
                         scale = res->damage_x_;
+                    if (g_title_bar > 0.0f && static_cast<uint32_t>(res->geom_w_) == shared::kDrawsBar)
+                        g_title_buttons = static_cast<float>(std::clamp(res->geom_h_, 0, 400));
                     g_window_w = window_w;
                     g_window_h = window_h;
                     // No size: refused (a reserved or taken id, too many surfaces, a shell
@@ -1641,6 +1684,8 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
             }
         }
 
+        if (g_title_buttons > 0.0f) tellTitleBar(*shared_socket, *root_node, static_cast<float>(window_w));
+
         present(root_node);
 
         // Pacing is handled by the poll() at the top of the loop — no fixed
@@ -1691,6 +1736,12 @@ void XApplication::setOnShortcut(
 void XApplication::setOnCloseRequest(std::function<void()> cb) noexcept {
     g_close_request_cb = std::move(cb);
 }
+
+void XApplication::setTitleBar(float height) noexcept {
+    g_title_bar = std::clamp(std::round(height), static_cast<float>(shared::kBarMin), static_cast<float>(shared::kBarMax));
+}
+
+float XApplication::titleButtonsWidth() noexcept { return g_title_buttons; }
 
 void XApplication::closeWindow() noexcept {
     g_close_window = true;
