@@ -73,7 +73,8 @@ std::string fitted(const std::string& s, float size, float room) {
         if (i == s.size() || (static_cast<unsigned char>(s[i]) & 0xC0) != 0x80) at.push_back(i);
     const size_t letters = at.size() - 1;
     auto with = [&](size_t keep) {
-        const size_t tail = std::min<size_t>(keep / 2, 12), head = keep - tail;
+        // Half of it, up to 12; but ".tar.gz" whole, as long as a few letters stay before it.
+        const size_t tail = std::min(std::clamp<size_t>(keep / 2, 8, 12), keep - keep / 4), head = keep - tail;
         return s.substr(0, at[head]) + "…" + s.substr(at[letters - tail]);
     };
     size_t lo = 0, hi = letters;       // lo fits (or is all there is)
