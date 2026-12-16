@@ -89,3 +89,17 @@ TEST_F(CursorTest, ResolveOverRealButtonIsPointer) {
 }
 
 } // namespace fbx::xkit::testing
+
+// A button restyled while it's on screen (the chosen one of a row) shows it.
+TEST(ButtonStyle, AChangeWhileMountedCounts) {
+    auto dot = std::make_shared<fbx::xkit::ContainerWidget>(nullptr);
+    dot->setFixedSize(20, 20);
+    auto btn = std::make_shared<fbx::xkit::ButtonWidget>(dot, [] {});
+    btn->setPadding(2.0f);
+    auto el = btn->createElement();
+    el->mount(nullptr);
+    const float before = el->getRenderNode()->layout({0, 500, 0, 500}).width_;
+    btn->setPadding(40.0f);
+    el->syncState();
+    EXPECT_GT(el->getRenderNode()->layout({0, 500, 0, 500}).width_, before);
+}

@@ -21,6 +21,9 @@ public:
     // For tests (FBX_UI_DUMP, see application.cc): print each call; hold them all back.
     static void traceCalls(bool on) noexcept;
     static void holdCalls() noexcept;   // (async-signal-safe)
+    static void inPress(bool on) noexcept;   // calls made meanwhile are printed as a press's
+    // For what isn't a call (the shell starting a program): print it; true = held.
+    static bool noteRequest(const std::string& what) noexcept;
 
     using ResponseCallback = std::function<void(const shared::XBusMessage&)>;
     using BroadcastCallback = std::function<void(const shared::XBusMessage&)>;

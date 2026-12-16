@@ -8,8 +8,17 @@
 namespace fbx::xkit {
 
 static std::atomic<bool> g_trace{false}, g_hold{false};
+static thread_local bool t_press = false;
 void XBusClient::traceCalls(bool on) noexcept { g_trace.store(on); }
 void XBusClient::holdCalls() noexcept { g_hold.store(true); }
+void XBusClient::inPress(bool on) noexcept { t_press = on; }
+
+bool XBusClient::noteRequest(const std::string& what) noexcept {
+    if (!g_trace.load(std::memory_order_relaxed)) return false;
+    const bool held = g_hold.load();
+    std::fprintf(stderr, "[ui-call] %s%s%s\n", what.c_str(), t_press ? " pressed" : "", held ? " held" : "");
+    return held;
+}
 
 XBusClient::XBusClient(std::shared_ptr<xserver::IpcSocket> socket) noexcept
     : socket_(std::move(socket)) {}
@@ -17,9 +26,10 @@ XBusClient::XBusClient(std::shared_ptr<xserver::IpcSocket> socket) noexcept
 void XBusClient::Call(const std::string& service, uint32_t opcode, std::span<const uint8_t> payload, ResponseCallback callback, std::optional<xserver::UniqueFd> fd_opt) noexcept {
     if (!socket_) return;
     if (g_trace.load(std::memory_order_relaxed)) {
-        const bool held = g_hold.load();
-        std::fprintf(stderr, "[ui-call] %s 0x%02x%s\n", service.c_str(), opcode, held ? " held" : "");
-        if (held) return;
+        char what[96];
+        std::snprintf(what, sizeof(what), "%s 0x%02x", service.c_str(), opcode);
+        // (Where the shell takes clicks and keys is never held: the next press needs it.)
+        if (noteRequest(what) && service != "com.freebsdx.Shell") return;
     }
 
     shared::XBusMessage msg{};

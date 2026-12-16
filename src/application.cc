@@ -1476,6 +1476,10 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
                             // root), independent of keyboard focus — except while an
                             // element holds a pointer capture (a drag), when they go
                             // straight to it so the drag continues off-bounds.
+                            struct Press {
+                                ~Press() { XBusClient::inPress(false); }
+                            } press_done;
+                            XBusClient::inPress(input_msg.type_ == shared::InputEventType::MouseButton);
                             if (auto capture = getPointerCapture()) {
                                 (void)capture->handleEvent(input_msg);
                                 // Auto-release on button-up (after the element sees it).

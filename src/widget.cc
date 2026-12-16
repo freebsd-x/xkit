@@ -367,6 +367,9 @@ public:
     }
     void syncState() noexcept override {
         renderNode_->setVisibility(widget_->isVisible());
+        // As containers of many do: a button or box given another colour, padding or size
+        // while it's on screen kept those it was mounted with.
+        apply_widget_props(renderNode_, widget_);
         if (child_element_) child_element_->syncState();
     }
     [[nodiscard]] bool handleEvent(const shared::InputMessage& event) noexcept override {
