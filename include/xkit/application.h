@@ -109,6 +109,11 @@ public:
     [[nodiscard]] static bool isFullscreen() noexcept;
     static void setOnFullscreen(std::function<void(bool on)> cb) noexcept;
 
+    // The desktop asks this running app to show something: a notification of its own was
+    // clicked, or a search result ("note:12"). Its window is in front by then. Empty: no
+    // more than that. An app that isn't running is started with "--open <what>" instead.
+    static void setOnOpen(std::function<void(const std::string& what)> cb) noexcept;
+
     // Called once per frame, before the widget tree is synced and laid out.
     static void setOnFrame(std::function<void()> cb) noexcept;
     // The next frame's callback in this long, at most (it's 100 ms when nothing moves):
@@ -149,6 +154,10 @@ public:
     // focusWidget returns false if the widget isn't on screen.
     static void moveFocus(bool forward) noexcept;
     static bool focusWidget(const std::shared_ptr<Widget>& widget) noexcept;
+    // Scroll the view the widget is in (one below the fold too) so that it's at the top.
+    static bool scrollTo(const std::shared_ptr<Widget>& widget) noexcept;
+    // …or only as far as it takes to see it.
+    static bool reveal(const std::shared_ptr<Widget>& widget) noexcept;
 
     // ── Gamepad ────────────────────────────────────────────────────────────
     // Register a callback invoked for every GamepadButton or GamepadAxis

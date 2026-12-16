@@ -85,6 +85,8 @@ static std::function<void(const XApplication::GamepadEvent&)> g_gamepad_cb;
 static std::function<bool(const shared::InputMessage&)> g_shortcut_cb;
 static bool g_fullscreen = false;
 static std::function<void(bool)> g_fullscreen_cb;
+static std::function<void(const std::string&)> g_open_cb;
+static std::string g_to_open;   // asked for before there was one to call
 static std::function<void()> g_close_request_cb;   // set: we ask before closing (kAsksToClose)
 static std::function<void(bool)> g_shown_cb;
 static bool g_window_hidden = false;   // another tab of the group is in front: nothing drawn
@@ -269,9 +271,10 @@ void XApplication::moveFocus(bool forward) noexcept {
     if (auto root = g_root_node.lock()) moveFocusFrom(*root, forward);
 }
 
-bool XApplication::focusWidget(const std::shared_ptr<Widget>& widget) noexcept {
+// The element on screen that a widget made.
+static std::shared_ptr<Element> elementOf(const std::shared_ptr<Widget>& widget) {
     auto root = g_root_node.lock();
-    if (!root || !widget) return false;
+    if (!root || !widget) return nullptr;
     std::shared_ptr<Element> found;
     std::function<void(const RenderNode&)> walk = [&](const RenderNode& n) {
         if (found) return;
@@ -279,9 +282,37 @@ bool XApplication::focusWidget(const std::shared_ptr<Widget>& widget) noexcept {
         for (const auto& c : n.children()) walk(*c);
     };
     walk(*root);
+    return found;
+}
+
+bool XApplication::focusWidget(const std::shared_ptr<Widget>& widget) noexcept {
+    const auto found = elementOf(widget);
     if (!found) return false;
     focusElement(found);
     return true;
+}
+
+bool XApplication::reveal(const std::shared_ptr<Widget>& widget) noexcept {
+    const auto found = elementOf(widget);
+    const auto node = found ? found->getRenderNode() : nullptr;
+    if (!node || !revealInScrollViews(*node)) return false;
+    requestFrame();
+    return true;
+}
+
+bool XApplication::scrollTo(const std::shared_ptr<Widget>& widget) noexcept {
+    const auto found = elementOf(widget);
+    const auto node = found ? found->getRenderNode() : nullptr;
+    if (!node) return false;
+    for (auto p = node->parent(); p; p = p->parent()) {
+        auto* view = dynamic_cast<RenderScrollView*>(p.get());
+        if (!view) continue;
+        view->setScrollY(view->getScrollY() + node->getAbsoluteOffset().y_ - view->getAbsoluteOffset().y_);
+        view->applyScroll();
+        requestFrame();
+        return true;
+    }
+    return false;
 }
 
 void XApplication::requestFocus(std::shared_ptr<Element> element) noexcept {
@@ -1394,6 +1425,17 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
                         requestFrame();
                         continue;
                     }
+                    if (xm->magic_ == shared::XBUS_MAGIC && !is_shell &&
+                        std::strcmp(xm->service_name_, "com.freebsdx.Shell") == 0 &&
+                        xm->opcode_ == static_cast<uint32_t>(shared::ShellOpcode::OpenHere)) {
+                        shared::OpenHere o{};
+                        std::memcpy(&o, xm->payload_, sizeof(o));
+                        const std::string what(o.what_, ::strnlen(o.what_, sizeof(o.what_)));
+                        if (g_open_cb) g_open_cb(what);
+                        else g_to_open = what;
+                        requestFrame();
+                        continue;
+                    }
                     // LocaleChanged: repoint the Translator live. Strings created
                     // afterwards are localized; existing widgets keep their text
                     // until rebuilt (full live re-translate needs an onLocaleChanged
@@ -1749,6 +1791,10 @@ void XApplication::setFullscreen(bool on) noexcept {
                  {reinterpret_cast<const uint8_t*>(&r), sizeof(r)}, nullptr);
 }
 bool XApplication::isFullscreen() noexcept { return g_fullscreen; }
+void XApplication::setOnOpen(std::function<void(const std::string&)> cb) noexcept {
+    g_open_cb = std::move(cb);
+    if (g_open_cb && !g_to_open.empty()) post([what = std::exchange(g_to_open, {})] { if (g_open_cb) g_open_cb(what); });
+}
 void XApplication::setOnFullscreen(std::function<void(bool)> cb) noexcept { g_fullscreen_cb = std::move(cb); }
 
 void XApplication::startDrag(const std::string& mime_type,
