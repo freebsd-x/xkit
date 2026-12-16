@@ -1,4 +1,7 @@
 #include "xkit/video_surface.h"
+#include "xkit/application.h"
+#include <cerrno>
+#include <poll.h>
 #include "xkit/media_file.h"
 #include "xkit/element.h"
 #include "xkit/render_node.h"
@@ -284,6 +287,45 @@ bool XVideoSurface::attach(std::unique_ptr<FfCtx> ff, const std::string& path) n
     position_.store(0.0);
 
     if (on_opened_) on_opened_(duration_);
+    return true;
+}
+
+bool XVideoSurface::openFrames(xserver::UniqueFd pipe, uint32_t w, uint32_t h, std::function<void()> ended) noexcept {
+    close();
+    if (!pipe || w == 0 || h == 0 || w > 8192 || h > 8192) return false;
+    running_.store(true);
+    playing_.store(true);
+    try {
+        decode_thread_ = std::thread([this, pipe = std::move(pipe), w, h, ended = std::move(ended)]() {
+            std::vector<uint8_t> frame(static_cast<size_t>(w) * h * 4);
+            size_t have = 0;
+            while (running_.load()) {
+                struct pollfd p{pipe.get(), POLLIN, 0};
+                if (::poll(&p, 1, 100) <= 0) continue;      // (look at running_ now and then)
+                const ssize_t n = ::read(pipe.get(), frame.data() + have, frame.size() - have);
+                if (n < 0 && errno == EINTR) continue;
+                if (n <= 0) break;
+                have += static_cast<size_t>(n);
+                if (have < frame.size()) continue;
+                have = 0;
+                {
+                    std::lock_guard<std::mutex> lock(frame_buf_->mtx);
+                    frame_buf_->width = w;
+                    frame_buf_->height = h;
+                    frame_buf_->pixels.resize(frame.size());
+                    frame_buf_->pixels.swap(frame);
+                    frame_buf_->dirty.store(true);
+                }
+                XApplication::requestFrame();
+            }
+            playing_.store(false);
+            if (running_.load() && ended) ended();
+        });
+    } catch (...) {
+        running_.store(false);
+        playing_.store(false);
+        return false;
+    }
     return true;
 }
 

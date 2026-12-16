@@ -56,6 +56,11 @@ public:
     bool open(int fd, const std::string& name) noexcept;
     void close() noexcept;
 
+    // Live pictures instead of a file: whole RGBA frames of w × h, one after the other,
+    // read from a pipe until it ends (a camera's preview). `ended` is told then, on the
+    // reading thread, unless close() ended it.
+    bool openFrames(xserver::UniqueFd pipe, uint32_t w, uint32_t h, std::function<void()> ended = {}) noexcept;
+
     // Playback control
     void play()            noexcept;
     void pause()           noexcept;

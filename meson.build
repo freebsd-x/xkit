@@ -80,6 +80,7 @@ if gtest_dep.found()
     ['xkit_multiline',     'tests/unit/multiline_input_test.cc','xkit MultilineInput'],
     ['xkit_text_edit',     'tests/unit/text_edit_test.cc',      'xkit TextEdit'],
     ['xkit_cursor_input',  'tests/unit/cursor_input_test.cc',   'xkit CursorInput'],
+    ['xkit_drag_source',   'tests/unit/drag_source_test.cc',    'xkit DragSource'],
     ['xkit_dropdown',      'tests/unit/dropdown_test.cc',      'xkit Dropdown'],
     ['xkit_dialog',        'tests/unit/dialog_test.cc',        'xkit Dialog'],
     ['xkit_menu',          'tests/unit/menu_test.cc',          'xkit Menu'],

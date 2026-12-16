@@ -3716,6 +3716,7 @@ class DragSourceElement : public SingleChildElement {
     bool  watching_{false};      // user pressed; watching for drag threshold
     float press_x_{0};
     float press_y_{0};
+    shared::InputMessage press_{};   // the press, held back until it's known to be a click
     static constexpr float kDragThreshold = 8.0f;
 public:
     explicit DragSourceElement(std::shared_ptr<DragSourceWidget> w)
@@ -3736,17 +3737,25 @@ public:
                 float my = static_cast<float>(event.value_b_);
                 bool in_bounds = mx >= pos.x_ && mx <= pos.x_ + size.width_ &&
                                  my >= pos.y_ && my <= pos.y_ + size.height_;
-                if (in_bounds) {
+                const auto button = XApplication::pointerButton(event);
+                if (in_bounds && button != XApplication::PointerButton::Right &&
+                    button != XApplication::PointerButton::Middle) {
                     press_x_  = mx;
                     press_y_  = my;
+                    press_    = event;
                     watching_ = true;
                     // Consume the press so the child doesn't act until we know
                     // whether this becomes a drag.
                     return true;
                 }
                 watching_ = false;
-            } else {  // release — stop watching so a later hover can't start a drag
+            } else if (watching_) {  // let go without a drag: a click, which the child gets now
                 watching_ = false;
+                // (What the click does may replace the child, and this.)
+                const auto child = child_element_;
+                const shared::InputMessage press = press_;
+                const bool took = child && child->handleEvent(press);
+                return (child && child->handleEvent(event)) || took;
             }
         }
 

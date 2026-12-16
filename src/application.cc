@@ -99,7 +99,13 @@ XApplication::pointerButton(const shared::InputMessage& event) noexcept {
     }
 }
 
-static void handleDnDMessage(const shared::XBusMessage& msg) noexcept {
+static xserver::UniqueFd* g_dropped_fd = nullptr;   // valid only while a drop is told of
+
+xserver::UniqueFd XApplication::takeDroppedFile() noexcept {
+    return g_dropped_fd ? std::move(*g_dropped_fd) : xserver::UniqueFd{};
+}
+
+static void handleDnDMessage(const shared::XBusMessage& msg, xserver::UniqueFd fd) noexcept {
     shared::DnDEvent ev{};
     std::memcpy(&ev, msg.payload_, sizeof(ev));
     switch (static_cast<shared::DnDOpcode>(msg.opcode_)) {
@@ -107,7 +113,9 @@ static void handleDnDMessage(const shared::XBusMessage& msg) noexcept {
         if (g_drop_cb &&
             (g_drop_mime.empty() ||
              std::strcmp(ev.mime_type_, g_drop_mime.c_str()) == 0)) {
-            g_drop_cb(ev.x_, ev.y_, std::string(ev.data_));
+            g_dropped_fd = &fd;
+            g_drop_cb(ev.x_, ev.y_, std::string(ev.data_, strnlen(ev.data_, sizeof(ev.data_))));
+            g_dropped_fd = nullptr;
         }
         break;
     case shared::DnDOpcode::DragEnd:
@@ -1229,7 +1237,7 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
                         reinterpret_cast<const shared::XBusMessage*>(data.data());
                     if (xm->magic_ == shared::XBUS_MAGIC &&
                         std::strcmp(xm->service_name_, "com.freebsdx.DnD") == 0) {
-                        handleDnDMessage(*xm);
+                        handleDnDMessage(*xm, std::move(msg_res.value().second));
                         continue;
                     }
                     // The accessibility preferences: text size and reduce motion,
@@ -1567,6 +1575,11 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
 void XApplication::startDrag(const std::string& mime_type,
                               const std::string& data) noexcept {
     if (!g_xbus || g_dnd_source_active) return;
+    // Cut short, it would name something else.
+    if (data.size() >= sizeof(shared::DnDStartRequest::data_)) {
+        LOG_WARN("DnD: {} bytes are too many to drag", data.size());
+        return;
+    }
     shared::XBusMessage msg{};
     msg.magic_ = shared::XBUS_MAGIC;
     std::strncpy(msg.service_name_, "com.freebsdx.DnD",

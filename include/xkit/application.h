@@ -73,6 +73,12 @@ public:
                           std::function<void(float x, float y,
                                             const std::string& data)> cb) noexcept;
 
+    // In that callback, for "text/uri-list" dragged out of Files: the file itself, open to
+    // read (and to write, where the user may). A sandboxed app can't open the path, so
+    // without this it has to ask through XFileDialog. Empty from other apps, for a folder,
+    // and the second time.
+    [[nodiscard]] static xserver::UniqueFd takeDroppedFile() noexcept;
+
     // Register a global keyboard-shortcut handler, checked on every KeyPress
     // BEFORE the event is routed to the focused element. Return true to consume
     // the event (e.g. Ctrl+S for save) so a focused text field never sees it.
