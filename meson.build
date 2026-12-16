@@ -79,6 +79,7 @@ if gtest_dep.found()
     ['xkit_widget_render', 'tests/unit/widget_render_test.cc',  'xkit WidgetRender'],
     ['xkit_multiline',     'tests/unit/multiline_input_test.cc','xkit MultilineInput'],
     ['xkit_text_edit',     'tests/unit/text_edit_test.cc',      'xkit TextEdit'],
+    ['xkit_syntax',        'tests/unit/syntax_test.cc',         'xkit Syntax'],
     ['xkit_cursor_input',  'tests/unit/cursor_input_test.cc',   'xkit CursorInput'],
     ['xkit_drag_source',   'tests/unit/drag_source_test.cc',    'xkit DragSource'],
     ['xkit_dropdown',      'tests/unit/dropdown_test.cc',      'xkit Dropdown'],

@@ -31,6 +31,29 @@ TEST_F(ScrollViewTest, ConstraintsAreInfiniteForChild) {
     EXPECT_EQ(child_node->getSize().height_, 1000.0f);
 }
 
+TEST_F(ScrollViewTest, WhatsInsideCanFillIt) {
+    auto scroll_node = std::make_shared<RenderScrollView>();
+    auto child_node = std::make_shared<RenderBox>(100.0f, 50.0f);
+    scroll_node->addChild(child_node);
+    (void)scroll_node->layout({0, 500, 300, 300});
+    EXPECT_EQ(child_node->getSize().height_, 50.0f);
+    scroll_node->setFills(true);
+    (void)scroll_node->layout({0, 500, 300, 300});
+    EXPECT_EQ(child_node->getSize().height_, 300.0f);
+    EXPECT_EQ(scroll_node->maxScroll(), 0.0f);
+}
+
+TEST_F(ScrollViewTest, RowsThatWrapInTheMiddleOrFromTheLeft) {
+    auto row = std::make_shared<RenderWrapRow>();
+    auto box = std::make_shared<RenderBox>(100.0f, 50.0f);
+    row->addChild(box);
+    (void)row->layout({0, 500, 0, 500});
+    EXPECT_EQ(box->getOffset().x_, 200.0f);
+    row->setCentred(false);
+    (void)row->layout({0, 500, 0, 500});
+    EXPECT_EQ(box->getOffset().x_, 0.0f);
+}
+
 TEST_F(ScrollViewTest, ScrollingTranslatesChildOffset) {
     auto scroll_node = std::make_shared<RenderScrollView>();
     auto child_node = std::make_shared<RenderBox>(100.0f, 1000.0f);

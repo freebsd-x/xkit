@@ -15,6 +15,9 @@
 #include <unistd.h>
 #include <climits>
 #include <unordered_map>
+#include <array>
+#include <optional>
+#include <utility>
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
@@ -392,7 +395,11 @@ protected:
 std::shared_ptr<Element> ContainerWidget::createElement() noexcept { return std::make_shared<SingleChildElement>(shared_from_this(), std::make_shared<RenderBox>(0, 0)); }
 std::shared_ptr<Element> FlexColumn::createElement() noexcept { return std::make_shared<MultiChildElement>(shared_from_this(), std::make_shared<RenderFlexColumn>()); }
 std::shared_ptr<Element> FlexRow::createElement() noexcept { return std::make_shared<MultiChildElement>(shared_from_this(), std::make_shared<RenderFlexRow>()); }
-std::shared_ptr<Element> WrapRowWidget::createElement() noexcept { return std::make_shared<MultiChildElement>(shared_from_this(), std::make_shared<RenderWrapRow>()); }
+std::shared_ptr<Element> WrapRowWidget::createElement() noexcept {
+    auto node = std::make_shared<RenderWrapRow>();
+    node->setCentred(centred_);
+    return std::make_shared<MultiChildElement>(shared_from_this(), node);
+}
 
 // TabBarWidget composes a FlexRow of tab headers and delegates to it, so the
 // strip inherits FlexRow's layout + the buttons' rendering/hit-testing. The
@@ -1471,10 +1478,16 @@ std::shared_ptr<Element> ButtonWidget::createElement() noexcept { return std::ma
 class ScrollViewElement : public SingleChildElement {
 public:
     explicit ScrollViewElement(std::shared_ptr<ScrollViewWidget> widget)
-        : SingleChildElement(widget, std::make_shared<RenderScrollView>()) {}
+        : SingleChildElement(widget, std::make_shared<RenderScrollView>()) {
+        if (const auto w = std::dynamic_pointer_cast<ScrollViewWidget>(widget_)) std::static_pointer_cast<RenderScrollView>(renderNode_)->setFills(w->fills());
+    }
 
     [[nodiscard]] bool handleEvent(const shared::InputMessage& event) noexcept override {
         if (barEvent(event)) return true;
+        // Shift+wheel is sideways: for what inside scrolls that way (a table, an
+        // unwrapped text), if anything does.
+        if (event.type_ == shared::InputEventType::MouseWheel && (event.modifiers_ & 1) &&
+            child_element_ && child_element_->handleEvent(event)) return true;
         if (event.type_ == shared::InputEventType::MouseWheel) {
             // An impulse; it runs down by the time gone by (momentum), each frame and,
             // while something keeps the UI thread, in XApplication::breathe.
@@ -1775,6 +1788,9 @@ public:
     void setColors(Color text, Color caret, Color sel) noexcept {
         text_c_ = text; caret_c_ = caret; sel_c_ = sel;
     }
+    // Pieces of the display string in colours of their own, in order.
+    struct Coloured { std::size_t begin, end; Color color; };
+    void setColoured(std::vector<Coloured> c) noexcept { coloured_ = std::move(c); }
     [[nodiscard]] Size performLayout(const Constraints& c) noexcept override {
         return c.clamp({measure(display_) + measure(preedit_) + 2.0f, fontSize_});
     }
@@ -1786,13 +1802,12 @@ public:
             rect(dl, o.x_ + x0, o.y_, x1 - x0, fontSize_, sel_c_);
         }
         std::string before = display_.substr(0, cur);
-        std::string after  = display_.substr(cur);
         float x = o.x_;
-        glyphs(dl, x, o.y_, before, text_c_);
+        run(dl, x, o.y_, 0, cur);
         x += measure(before);
         if (!preedit_.empty()) { glyphs(dl, x, o.y_, preedit_, caret_c_); x += measure(preedit_); }
         if (focused_) rect(dl, x, o.y_, 1.5f, fontSize_, caret_c_);
-        glyphs(dl, x, o.y_, after, text_c_);
+        run(dl, x, o.y_, cur, display_.size());
     }
     // The caret, from the field's own corner.
     [[nodiscard]] float caretX() const noexcept { return measure(display_.substr(0, std::min(cursor_, display_.size()))) + measure(preedit_); }
@@ -1800,6 +1815,23 @@ public:
 private:
     [[nodiscard]] float measure(const std::string& s) const noexcept {
         return s.empty() ? 0.0f : fbx::xrender::FontManager::measureText(s, fontSize_);
+    }
+    // Bytes [b, e) of the display string at x, each piece in its colour.
+    void run(fbx::xrender::DisplayList& dl, float x, float y, std::size_t b, std::size_t e) {
+        std::size_t at = b;
+        auto piece = [&](std::size_t to, Color c) {
+            if (to <= at) return;
+            // (Placed by the width of all before it, as the caret is.)
+            glyphs(dl, x + measure(display_.substr(b, at - b)), y, display_.substr(at, to - at), c);
+            at = to;
+        };
+        for (const auto& c : coloured_) {
+            if (c.end <= at) continue;
+            if (c.begin >= e) break;
+            piece(std::max(at, c.begin), text_c_);
+            piece(std::min(e, c.end), c.color);
+        }
+        piece(e, text_c_);
     }
     static void rect(fbx::xrender::DisplayList& dl, float x, float y, float w, float h, Color c) {
         fbx::shared::RectData r{};
@@ -1820,6 +1852,7 @@ private:
         dl.addCommand(fbx::shared::CommandType::DrawText, p);
     }
     std::string display_, preedit_;
+    std::vector<Coloured> coloured_;
     std::size_t cursor_{0}, sel_b_{0}, sel_e_{0};
     bool  focused_{false};
     float fontSize_;
@@ -2191,12 +2224,34 @@ public:
         std::string preedit;
         bool focused = false;
         Color text_c{1, 1, 1, 1}, caret_c{1, 1, 1, 1}, sel_c{0.3f, 0.5f, 0.9f, 0.4f};
+        // An editor's extras. With numbers or colours, which logical line each visual
+        // one is of, and where each of those starts.
+        bool numbers = false, wrap = true;
+        float gutter = 0.0f;                  // the numbers' room, left of the text
+        std::vector<uint32_t> line_of;
+        std::vector<std::size_t> line_start;
+        MultilineTextInputWidget::Highlighter highlighter;
+        std::vector<uint32_t> line_state;     // what each line starts in, as far as known
+        std::array<Color, 7> style_c{};       // by TextStyle
     };
     explicit RenderEditorLines(float fs) noexcept : fs_(fs) {}
     void setFontSize(float fs) noexcept { fs_ = fs; }
     [[nodiscard]] State& state() noexcept { return st_; }
+    [[nodiscard]] const State& state() const noexcept { return st_; }
     [[nodiscard]] float lineHeight() const noexcept { return fs_ + kGap; }
     [[nodiscard]] std::size_t lineCount() const noexcept { return std::max<std::size_t>(1, st_.segments.size()); }
+    // Where the text starts, from the node's left: past the numbers, less what it's
+    // scrolled sideways by.
+    [[nodiscard]] float textX() const noexcept { return kPad + st_.gutter - scroll_x_; }
+    [[nodiscard]] float viewWidth() const noexcept { return std::max(0.0f, size_.width_ - 2.0f * kPad - st_.gutter); }
+    [[nodiscard]] float scrollX() const noexcept { return scroll_x_; }
+    void setScrollX(float x) noexcept { scroll_x_ = st_.wrap ? 0.0f : std::max(0.0f, x); }
+    // The widest line on screen: how far sideways there is anything to see.
+    [[nodiscard]] float widestShown() const {
+        float w = 0.0f;
+        for (const TextLine& l : visibleLines()) w = std::max(w, fbx::xrender::FontManager::measureText(l.text, fs_));
+        return w;
+    }
     // Where visual line i's top is, from the node's top-left.
     [[nodiscard]] float lineTop(std::size_t i) const noexcept { return kPad + static_cast<float>(i) * lineHeight(); }
     // The visual line at y (from the node's top), clamped to the lines there are.
@@ -2213,7 +2268,7 @@ public:
             w = 0.0f;
             for (const auto& sg : st_.segments)
                 w = std::max(w, fbx::xrender::FontManager::measureText(st_.text.substr(sg.start, sg.end - sg.start), fs_));
-            w += 2.0f * kPad + 2.0f;
+            w += 2.0f * kPad + 2.0f + st_.gutter;
         }
         const float h = 2.0f * kPad + static_cast<float>(n) * fs_ + static_cast<float>(n - 1) * kGap;
         return c.clamp({w, h});
@@ -2226,6 +2281,11 @@ public:
         const float bottom = win_h > 0 ? static_cast<float>(win_h) : 1e9f;
         const std::size_t n = lineCount();
         const std::size_t first = lineAt(-o.y_);
+        if (st_.numbers && !st_.placeholder) paintNumbers(dl, o, first, bottom);
+        // Scrolled sideways, the text stays clear of the numbers and the other edge.
+        std::optional<ClipScope> clip;
+        if (!st_.wrap) clip.emplace(dl, fbx::shared::ScissorData{o.x_ + st_.gutter, std::max(0.0f, o.y_), std::max(0.0f, size_.width_ - st_.gutter),
+                                                                 std::max(0.0f, std::min(bottom, o.y_ + size_.height_) - std::max(0.0f, o.y_))});
         for (std::size_t i = first; i < n; ++i) {
             const float y = o.y_ + lineTop(i);
             if (y > bottom) break;
@@ -2239,7 +2299,8 @@ public:
             const std::size_t lo = std::max(st_.sel_b, sg.start), hi = std::min(st_.sel_e, sg.end);
             tf.setSelection(!st_.placeholder && hi > lo ? lo - sg.start : 0, !st_.placeholder && hi > lo ? hi - sg.start : 0);
             tf.setColors(st_.text_c, st_.caret_c, st_.sel_c);
-            tf.paintSelf(dl, {o.x_ + kPad, y});
+            if (st_.highlighter && !st_.placeholder) tf.setColoured(coloursOf(i));
+            tf.paintSelf(dl, {o.x_ + textX(), y});
         }
     }
 
@@ -2258,7 +2319,7 @@ public:
             std::string t = st_.text.substr(sg.start, sg.end - sg.start);
             if (st_.focused && caretOn(i) && !st_.preedit.empty())
                 t.insert(std::min(st_.cursor - sg.start, t.size()), st_.preedit);
-            out.push_back({{kPad, y}, std::move(t)});
+            out.push_back({{textX(), y}, std::move(t)});
         }
         return out;
     }
@@ -2274,7 +2335,70 @@ public:
     }
 
 private:
+    static void text(fbx::xrender::DisplayList& dl, float x, float y, float fs, const std::string& s, Color c) {
+        RenderTextField tf(fs);
+        tf.setDisplay(s);
+        tf.setColors(c, c, c);
+        tf.paintSelf(dl, {x, y});
+    }
+    void paintNumbers(fbx::xrender::DisplayList& dl, Offset o, std::size_t first, float bottom) {
+        const std::size_t n = std::min(st_.segments.size(), st_.line_of.size());
+        const uint32_t caret_line = lineHolding(st_.cursor);
+        const float right = o.x_ + kPad + st_.gutter - kNumberGap;
+        for (std::size_t i = first; i < n; ++i) {
+            const float y = o.y_ + lineTop(i);
+            if (y > bottom) break;
+            const bool here = st_.line_of[i] == caret_line;
+            if (here) {
+                fbx::shared::RectData r{};
+                r.x_ = o.x_; r.y_ = y - kGap * 0.5f; r.width_ = size_.width_; r.height_ = lineHeight();
+                r.r_ = st_.text_c.r; r.g_ = st_.text_c.g; r.b_ = st_.text_c.b; r.a_ = 0.06f;
+                dl.addCommand(fbx::shared::CommandType::DrawRect, {reinterpret_cast<const uint8_t*>(&r), sizeof(r)});
+            }
+            if (i > 0 && st_.line_of[i - 1] == st_.line_of[i]) continue;   // the rest of a wrapped line
+            const std::string s = std::to_string(st_.line_of[i] + 1);
+            Color c = st_.text_c;
+            if (!here) c.a *= 0.55f;
+            text(dl, right - fbx::xrender::FontManager::measureText(s, fs_), y, fs_, s, c);
+        }
+    }
+    // The logical line byte i is on.
+    [[nodiscard]] uint32_t lineHolding(std::size_t i) const noexcept {
+        const auto it = std::upper_bound(st_.line_start.begin(), st_.line_start.end(), i);
+        return it == st_.line_start.begin() ? 0 : static_cast<uint32_t>(it - st_.line_start.begin() - 1);
+    }
+    [[nodiscard]] std::string_view logicalLine(std::size_t l) const noexcept {
+        const std::size_t b = st_.line_start[l];
+        const std::size_t e = l + 1 < st_.line_start.size() ? st_.line_start[l + 1] - 1 : st_.text.size();
+        return std::string_view(st_.text).substr(b, e - b);
+    }
+    // Visual line i's pieces in their colours. What the lines above it leave open (a
+    // comment) is worked out once and kept (line_state) until an edit above.
+    [[nodiscard]] std::vector<RenderTextField::Coloured> coloursOf(std::size_t i) {
+        std::vector<RenderTextField::Coloured> out;
+        if (i >= st_.line_of.size()) return out;
+        const std::size_t l = st_.line_of[i];
+        if (st_.line_state.empty()) st_.line_state.push_back(0);
+        while (st_.line_state.size() <= l) {
+            spans_.clear();
+            st_.line_state.push_back(st_.highlighter(st_.line_state.back(), logicalLine(st_.line_state.size() - 1), spans_));
+        }
+        spans_.clear();
+        (void)st_.highlighter(st_.line_state[l], logicalLine(l), spans_);
+        const std::size_t b = st_.segments[i].start - st_.line_start[l], e = st_.segments[i].end - st_.line_start[l];
+        for (const TextSpan& s : spans_)
+            if (s.style != TextStyle::Plain && s.end > b && s.begin < e)
+                out.push_back({std::max<std::size_t>(s.begin, b) - b, std::min<std::size_t>(s.end, e) - b,
+                               st_.style_c[static_cast<std::size_t>(s.style)]});
+        return out;
+    }
+
+public:
+    static constexpr float kNumberGap = 12.0f;   // between the numbers and the text
+private:
     float fs_;
+    float scroll_x_{0.0f};
+    std::vector<TextSpan> spans_;
     State st_;
 };
 
@@ -2288,6 +2412,7 @@ public:
         renderNode_ = std::make_shared<RenderEditorLines>(fs_);
         renderNode_->setCursor(CursorShape::Text);
         apply_widget_props(renderNode_, widget_);
+        adoptOptions(*widget);
         refresh(/*force=*/true);
     }
     void syncState() noexcept override {
@@ -2300,6 +2425,7 @@ public:
             ++text_version_;
         }
         adoptFontSize(*w);
+        adoptOptions(*w);
         refresh();   // change-detected: keeps the caret in step with focus
     }
     void mount(std::shared_ptr<Element> parent) noexcept override {
@@ -2323,6 +2449,7 @@ public:
         w->setFocusHook([weak]() { if (auto e = weak.lock()) XApplication::requestFocus(e); });
         installEditHooks(*w);
         adoptFontSize(*w);
+        adoptOptions(*w);
         apply_widget_props(renderNode_, widget_);
         refresh(/*force=*/true);
     }
@@ -2379,9 +2506,16 @@ public:
                 if (drag_mode_ == DragMode::Char) edit_.setCursor(idx, /*extend=*/true);
                 else                              extendByUnit(idx);
                 refresh();
+                revealSideways();
                 return true;
             }
             return Element::handleEvent(event);
+        } else if (event.type_ == shared::InputEventType::MouseWheel && (event.modifiers_ & 1) && !linesNode().state().wrap) {
+            auto& node = linesNode();                  // Shift+wheel: sideways
+            const float most = std::max(node.scrollX(), node.widestShown() + kSideMargin - node.viewWidth());
+            node.setScrollX(std::min(node.scrollX() - static_cast<float>(event.value_b_) * 40.0f, std::max(0.0f, most)));
+            XApplication::requestFrame();
+            return true;
         } else if (event.type_ == shared::InputEventType::ImePreedit) {
             if (!ime_text_.take(event)) return true;   // (more of it follows)
             preedit_ = ime_text_.text();
@@ -2391,7 +2525,7 @@ public:
             const auto& node = linesNode();
             const Offset o = renderNode_->getAbsoluteOffset();
             imeAnswer(event.value_a_, edit_,
-                      {o.x_ + RenderEditorLines::kPad + (segments_.empty() ? 0.0f : caretX()), o.y_ + node.lineTop(caretSegmentIndex(edit_.cursor))},
+                      {o.x_ + node.textX() + (segments_.empty() ? 0.0f : caretX()), o.y_ + node.lineTop(caretSegmentIndex(edit_.cursor))},
                       node.lineHeight());
             return true;
         } else if (event.type_ == shared::InputEventType::ImeCommit) {
@@ -2510,11 +2644,44 @@ private:
         return t.substr(ls, e - ls);
     }
 
+    MultilineTextInputWidget::Session swapSession(MultilineTextInputWidget::Session next) {
+        auto w = std::static_pointer_cast<MultilineTextInputWidget>(widget_);
+        if (!preedit_.empty()) {   // half a syllable belongs to the text it was typed into
+            const std::string typed = std::exchange(preedit_, {});
+            undoCheckpoint(history_, edit_, EditKind::Boundary, last_kind_);
+            edit_.insert(typed);
+            commitEdit();
+            if (g_ime_field == this) imeActivate(this, 0, false);   // the input method drops its copy
+        }
+        auto& node = linesNode();
+        RenderScrollView* sv = scrollView();
+        MultilineTextInputWidget::Session old{std::move(edit_), std::move(history_), node.scrollX(), sv ? sv->getScrollY() : 0.0f};
+        edit_ = std::move(next.edit);
+        edit_.clamp();
+        history_ = std::move(next.history);
+        goal_valid_ = false;
+        last_kind_ = EditKind::Boundary;
+        reveal_ = false;
+        ++text_version_;
+        w->setText(edit_.text);
+        refresh(/*force=*/true);
+        node.setScrollX(next.scroll_x);
+        if (sv) sv->setScrollY(next.scroll_y);                      // (its layout clamps it)
+        reportCaret();
+        XApplication::requestFrame();
+        return old;
+    }
+
     void installEditHooks(MultilineTextInputWidget& w) {
         std::weak_ptr<Element> weak = shared_from_this();
         auto self = [weak]() {
             return std::static_pointer_cast<MultilineTextInputElement>(weak.lock());
         };
+        if (auto s = w.takeWaiting()) (void)swapSession(std::move(*s));
+        w.setSwapHook([self](MultilineTextInputWidget::Session next) {
+            auto e = self();
+            return e ? e->swapSession(std::move(next)) : MultilineTextInputWidget::Session{};
+        });
         w.setEditHooks(
             [self](std::size_t anchor, std::size_t cursor) {
                 if (auto e = self()) {
@@ -2546,6 +2713,22 @@ private:
         refresh(/*force=*/true);
     }
 
+    // Line numbers, wrapping and colours, as the app has them now.
+    void adoptOptions(const MultilineTextInputWidget& w) noexcept {
+        auto& st = linesNode().state();
+        const bool colours = w.highlighterVersion() != highlighter_version_;
+        if (!colours && st.numbers == w.lineNumbers() && st.wrap == w.wrap()) return;
+        st.numbers = w.lineNumbers();
+        st.wrap = w.wrap();
+        if (st.wrap) linesNode().setScrollX(0.0f);
+        if (colours) {
+            highlighter_version_ = w.highlighterVersion();
+            st.highlighter = w.highlighter();
+            st.line_state.clear();
+        }
+        refresh(/*force=*/true);
+    }
+
     // Tell the widget (and its onCaret) where the caret went, when it moved.
     void reportCaret() noexcept {
         auto w = std::static_pointer_cast<MultilineTextInputWidget>(widget_);
@@ -2559,11 +2742,24 @@ private:
 
     // Scroll the nearest scroll view around the field so the caret's line shows, a
     // line clear of its edges when it can. Its layout clamps what is set here.
+    [[nodiscard]] RenderScrollView* scrollView() const noexcept {
+        for (auto n = renderNode_->parent(); n; n = n->parent())
+            if (auto* sv = dynamic_cast<RenderScrollView*>(n.get())) return sv;
+        return nullptr;
+    }
+    // Unwrapped, the caret's place in its line is kept in view too.
+    void revealSideways() noexcept {
+        auto& node = linesNode();
+        if (node.state().wrap || segments_.empty() || !(node.viewWidth() > 2.0f * kSideMargin)) return;
+        const float x = caretX(), from = node.scrollX();
+        if (x < from + kSideMargin) node.setScrollX(x - kSideMargin);
+        else if (x > from + node.viewWidth() - kSideMargin) node.setScrollX(x - node.viewWidth() + kSideMargin);
+        if (node.scrollX() != from) XApplication::requestFrame();
+    }
     void revealCaret() noexcept {
         reveal_ = false;
-        RenderScrollView* sv = nullptr;
-        for (auto n = renderNode_->parent(); n; n = n->parent())
-            if ((sv = dynamic_cast<RenderScrollView*>(n.get()))) break;
+        revealSideways();
+        RenderScrollView* sv = scrollView();
         if (!sv || segments_.empty()) return;
         const float view_h = sv->getSize().height_;
         if (!(view_h > 0.0f)) return;
@@ -2602,7 +2798,9 @@ private:
         const auto& node = linesNode();
         const WrapSegment& g = segments_[std::min(node.lineAt(cy - drag_origin_.y_), segments_.size() - 1)];
         std::string lineText = edit_.text.substr(g.start, g.end - g.start);
-        return g.start + indexFromX(lineText, cx - drag_origin_.x_ - RenderEditorLines::kPad, fs_);
+        const float x = cx - drag_origin_.x_;
+        if (node.state().gutter > 0.0f && x < node.state().gutter) return g.start;   // on the numbers
+        return g.start + indexFromX(lineText, x - node.textX(), fs_);
     }
     void mapCaret(float cx, float cy, bool extend) noexcept {
         edit_.setCursor(indexFromClick(cx, cy), extend);
@@ -2660,23 +2858,65 @@ private:
             wrapped_version_ = static_cast<uint64_t>(-1);
             return;
         }
+        const bool indexed = st.numbers || st.highlighter;
+        if (force || st.placeholder || wrapped_version_ != text_version_) {
+            st.gutter = 0.0f;
+            if (st.numbers) {
+                const auto lines = 1 + std::count(edit_.text.begin(), edit_.text.end(), '\n');
+                const std::size_t digits = std::max<std::size_t>(2, std::to_string(lines).size());
+                st.gutter = fbx::xrender::FontManager::measureText(std::string(digits, '0'), fs_) + RenderEditorLines::kNumberGap;
+            }
+        }
         // Soft-wrap to the field's laid-out content width (from the previous frame;
         // one-frame lag on resize is fine). <=0 (not yet laid out) disables wrapping.
-        const float avail = renderNode_->getSize().width_ - 2.0f * RenderEditorLines::kPad;
+        const float avail = renderNode_->getSize().width_ - 2.0f * RenderEditorLines::kPad - st.gutter;
         if (force || st.placeholder || wrapped_version_ != text_version_ || wrapped_avail_ != avail) {
-            rewrap(avail);
+            rewrap(avail, st.wrap);
+            if (st.highlighter) {
+                // What the lines start in still holds down to the first one changed.
+                std::size_t known = 0;
+                if (!st.placeholder && !st.line_state.empty()) {
+                    const auto at = static_cast<std::size_t>(
+                        std::mismatch(st.text.begin(), st.text.end(), edit_.text.begin(), edit_.text.end()).first - st.text.begin());
+                    known = static_cast<std::size_t>(std::upper_bound(st.line_start.begin(), st.line_start.end(), at) - st.line_start.begin());
+                }
+                if (st.line_state.size() > known) st.line_state.resize(known);
+                setStyleColours(st);
+            }
             st.text = edit_.text;
             st.segments = segments_;
             st.placeholder = false;
             wrapped_version_ = text_version_;
+            st.line_of.clear();
+            st.line_start.clear();
+            if (indexed) {
+                st.line_of.reserve(segments_.size());
+                for (std::size_t i = 0; i < segments_.size(); ++i) {
+                    if (i == 0 || segments_[i - 1].newline) st.line_start.push_back(segments_[i].start);
+                    st.line_of.push_back(static_cast<uint32_t>(st.line_start.size() - 1));
+                }
+            }
         }
+    }
+
+    // The colours of highlighted text, made to read on what is behind it.
+    void setStyleColours(RenderEditorLines::State& st) const noexcept {
+        const bool dark = ThemeManager::getInstance().isDarkMode();
+        const Color behind = widget_->hasBackground() ? widget_->backgroundColor() : ThemeManager::getInstance().getCurrentTheme().surface;
+        const std::array<Color, 7> c = dark
+            ? std::array<Color, 7>{text_color_, Color{0.78f, 0.58f, 0.95f, 1}, Color{0.45f, 0.74f, 0.96f, 1}, Color{0.62f, 0.81f, 0.50f, 1},
+                                   Color{0.91f, 0.66f, 0.42f, 1}, Color{0.58f, 0.62f, 0.68f, 1}, Color{0.92f, 0.56f, 0.56f, 1}}
+            : std::array<Color, 7>{text_color_, Color{0.50f, 0.14f, 0.62f, 1}, Color{0.05f, 0.36f, 0.66f, 1}, Color{0.13f, 0.42f, 0.12f, 1},
+                                   Color{0.62f, 0.30f, 0.02f, 1}, Color{0.38f, 0.42f, 0.47f, 1}, Color{0.68f, 0.16f, 0.18f, 1}};
+        for (std::size_t i = 0; i < c.size(); ++i) st.style_c[i] = i == 0 ? c[i] : ensureContrast(c[i], behind);
     }
 
     // Wrap the text into visual lines, each logical line looked up in what was wrapped
     // before at this width and size: an edit wraps only the line it changed.
-    void rewrap(float avail) noexcept {
-        if (avail != wrapped_avail_ || fs_ != wrapped_fs_) {
+    void rewrap(float avail, bool wrap) noexcept {
+        if (avail != wrapped_avail_ || fs_ != wrapped_fs_ || wrap != wrapped_wrap_) {
             wrap_cache_.clear();
+            wrapped_wrap_ = wrap;
             wrapped_avail_ = avail;
             wrapped_fs_ = fs_;
         }
@@ -2693,7 +2933,7 @@ private:
             auto it = wrap_cache_.find(line);
             if (it == wrap_cache_.end()) {
                 std::vector<std::pair<uint32_t, uint32_t>> parts;
-                for (const WrapSegment& w : wrapText(line, avail, measure))
+                for (const WrapSegment& w : wrapText(line, wrap || line.size() > kLongLine ? avail : 0.0f, measure))
                     parts.emplace_back(static_cast<uint32_t>(w.start), static_cast<uint32_t>(w.end));
                 it = wrap_cache_.emplace(std::move(line), std::move(parts)).first;
             }
@@ -2766,6 +3006,10 @@ private:
     // Logical lines wrapped before, at this width and font size.
     std::unordered_map<std::string, std::vector<std::pair<uint32_t, uint32_t>>> wrap_cache_;
     float wrapped_avail_{-1.0f}, wrapped_fs_{0.0f};
+    bool wrapped_wrap_{true};
+    static constexpr std::size_t kLongLine = 10000;   // wrapped even with wrapping off: drawing it whole is slow
+    static constexpr float kSideMargin = 24.0f;       // kept clear beside the caret when scrolled sideways
+    uint32_t highlighter_version_{0};
     // Where the text was on screen when the press began (a drag maps against it).
     Offset drag_origin_{0, 0};
     // The caret moved by a key or the app: scroll it into view.

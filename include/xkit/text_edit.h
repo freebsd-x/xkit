@@ -13,10 +13,16 @@
 #include <string>
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <vector>
 #include <functional>
 
 namespace fbx::xkit {
+
+// Coloured text (MultilineTextInputWidget::setHighlighter): what a piece of a line
+// is. The field picks the colours, to read on its background in either theme.
+enum class TextStyle : uint8_t { Plain, Keyword, Type, String, Number, Comment, Meta };
+struct TextSpan { uint32_t begin, end; TextStyle style; };   // bytes of the line
 
 // One visual line produced by soft-wrapping. Rendered text is text[start, end).
 // `newline` marks a segment terminated by a real '\n' at position `end` (that byte

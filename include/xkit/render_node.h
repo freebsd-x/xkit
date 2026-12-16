@@ -878,6 +878,8 @@ private:
 
 class RenderScrollView : public RenderNode {
 public:
+    // What's inside is at least as tall as the view (an editor: all of it is the text's).
+    void setFills(bool b) noexcept { fills_ = b; }
     [[nodiscard]] Size performLayout(const Constraints& constraints) noexcept override {
         if (children_.empty()) return {0, 0};
         // Honor an explicit setFixedSize: lay the content out at that width (so
@@ -887,7 +889,7 @@ public:
         const bool fixed_w = hasFixedSize_ && fixedWidth_ > 0.0f;
         float child_max_w = fixed_w ? fixedWidth_ : constraints.max_width_;
         Size childSize = children_[0]->layout({fixed_w ? fixedWidth_ : constraints.min_width_,
-                                               child_max_w, 0.0f, 100000.0f});
+                                               child_max_w, fills_ && constraints.max_height_ < 50000.0f ? constraints.max_height_ : 0.0f, 100000.0f});
         Size ourSize = fixedOr(constraints.clamp(childSize));
         // Clamp scroll so we never show empty space below content.
         max_scroll_ = std::max(0.0f, childSize.height_ - ourSize.height_);
@@ -982,6 +984,7 @@ public:
 private:
     float scroll_y_{0.0f};
     float max_scroll_{0.0f};
+    bool fills_{false};
     bool bar_active_{false};
     Flinger flinger_;
 };
@@ -1198,6 +1201,7 @@ private:
 
 class RenderWrapRow : public RenderNode {
 public:
+    void setCentred(bool b) noexcept { centred_ = b; }
     [[nodiscard]] Size performLayout(const Constraints& constraints) noexcept override {
         const float avail = constraints.max_width_;
         // Phase 1 — measure every child and break them into rows, tracking the
@@ -1232,7 +1236,7 @@ public:
             size_t begin = rowStarts[r];
             size_t end   = (r + 1 < rowStarts.size()) ? rowStarts[r + 1] : children_.size();
             float slack  = std::max(0.0f, (avail - padding_ * 2) - rowWidths[r]);
-            float x = padding_ + slack * 0.5f;
+            float x = padding_ + (centred_ ? slack * 0.5f : 0.0f);
             for (size_t i = begin; i < end; ++i) {
                 children_[i]->setOffset({x, currentY});
                 x += sizes[i].width_ + padding_;
@@ -1241,6 +1245,9 @@ public:
         }
         return constraints.clamp({avail, currentY + padding_});
     }
+private:
+    bool centred_{true};
+public:
     void paintSelf(fbx::xrender::DisplayList& displayList, Offset globalOffset) noexcept override {
         if (hasBackground_) {
             fbx::shared::RectData rect = {

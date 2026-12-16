@@ -3,11 +3,15 @@
 #include "xkit/element.h"
 #include "xkit/theme.h"
 #include "xkit/table.h"
+#include "xkit/text_edit.h"
 #include "xkit/calendar.h"
 #include <memory>
 #include <functional>
 #include <vector>
 #include <string>
+#include <string_view>
+#include <optional>
+#include <utility>
 #include <algorithm>
 
 namespace fbx::xkit {
@@ -507,8 +511,13 @@ public:
         : child_(std::move(child)) {}
     [[nodiscard]] std::shared_ptr<Element> createElement() noexcept override;
     [[nodiscard]] std::shared_ptr<Widget> child() const noexcept { return child_; }
+    // What's inside is at least as tall as the view (an editor: a click below the last
+    // line is in the text too). Before it's on screen.
+    void setFills(bool b) noexcept { fills_ = b; }
+    [[nodiscard]] bool fills() const noexcept { return fills_; }
 private:
     std::shared_ptr<Widget> child_;
+    bool fills_{false};
 };
 
 class TextInputWidget : public Widget {
@@ -635,6 +644,47 @@ public:
     void setAutoIndent(bool b) noexcept { auto_indent_ = b; }
     [[nodiscard]] bool autoIndent() const noexcept { return auto_indent_; }
 
+    // For an editor, all off unless asked for:
+    // Numbers of the lines, left of the text, the caret's line marked.
+    void setLineNumbers(bool b) noexcept { line_numbers_ = b; }
+    [[nodiscard]] bool lineNumbers() const noexcept { return line_numbers_; }
+    // Off, a line stays one line and the field scrolls sideways (Shift+wheel, or after
+    // the caret). A line over 10,000 bytes is wrapped all the same.
+    void setWrap(bool b) noexcept { wrap_ = b; }
+    [[nodiscard]] bool wrap() const noexcept { return wrap_; }
+    // Colours. Called for lines as they are needed, in order: what it returned for
+    // the line before (0 for the first), the line without its newline, and where its
+    // pieces go (in order, not overlapping). It returns what the next line starts in (inside a comment,
+    // say). Must depend on nothing else. Null: none.
+    using Highlighter = std::function<uint32_t(uint32_t state, std::string_view line, std::vector<TextSpan>& out)>;
+    void setHighlighter(Highlighter h) { highlighter_ = std::move(h); ++highlighter_version_; }
+    [[nodiscard]] const Highlighter& highlighter() const noexcept { return highlighter_; }
+    [[nodiscard]] uint32_t highlighterVersion() const noexcept { return highlighter_version_; }
+
+    // All of one text being edited, to change between several in one field (tabs):
+    // the text, the caret, what can be undone and where it's scrolled.
+    struct Session {
+        TextEditState edit;
+        UndoHistory   history;
+        float scroll_x = 0.0f, scroll_y = 0.0f;
+    };
+    // Show `next`; gives back what was there. Not an edit: onChanged isn't called
+    // (except for a syllable still being composed, which goes into the old text first).
+    [[nodiscard]] Session swapSession(Session next) {
+        if (swap_hook_) return swap_hook_(std::move(next));
+        Session old;
+        if (waiting_) old = std::move(*waiting_);
+        old.edit.text = text_;
+        old.edit.clamp();
+        waiting_ = std::move(next);
+        text_ = waiting_->edit.text;
+        caret_ = {waiting_->edit.cursor, waiting_->edit.anchor};
+        return old;
+    }
+    // For the field's element, like the hooks below.
+    void setSwapHook(std::function<Session(Session)> f) { swap_hook_ = std::move(f); }
+    [[nodiscard]] std::optional<Session> takeWaiting() noexcept { return std::exchange(waiting_, std::nullopt); }
+
     // For the field's element: what select() and replaceRange() reach, and where
     // it reports the caret.
     void setEditHooks(std::function<void(std::size_t, std::size_t)> select,
@@ -652,6 +702,12 @@ private:
     OnCaretCallback   onCaret_;
     bool autofocus_{false};
     bool auto_indent_{false};
+    bool line_numbers_{false};
+    bool wrap_{true};
+    Highlighter highlighter_;
+    uint32_t highlighter_version_{0};
+    std::function<Session(Session)> swap_hook_;
+    std::optional<Session> waiting_;   // shown before the field was on screen
     float font_size_{16.0f};
     std::string tab_text_;
     Caret caret_{};
@@ -693,8 +749,11 @@ public:
         : children_(std::move(children)) {}
     [[nodiscard]] std::shared_ptr<Element> createElement() noexcept override;
     [[nodiscard]] const std::vector<std::shared_ptr<Widget>>& children() const noexcept { return children_; }
+    // Each row in the middle (as it comes), or from the left. Before it's on screen.
+    void setCentred(bool b) noexcept { centred_ = b; }
 private:
     std::vector<std::shared_ptr<Widget>> children_;
+    bool centred_{true};
 };
 
 class StackWidget : public Widget {

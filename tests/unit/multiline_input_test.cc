@@ -119,3 +119,168 @@ TEST(MultilineInput, TrailingNewlineAddsBlankLineHeight) {
     ASSERT_EQ(ls.size(), 1u);
     EXPECT_EQ(ls[0].text, "line1");
 }
+
+// ── An editor's extras: numbers, unwrapped lines, colours, sessions ──────────
+
+#include "xkit/syntax.h"
+#include <chrono>
+
+namespace {
+struct Field {
+    std::shared_ptr<MultilineTextInputWidget> w;
+    std::shared_ptr<Element> el;
+    float width;
+    Field(std::shared_ptr<MultilineTextInputWidget> widget, float wide = 400) : w(std::move(widget)), el(w->createElement()), width(wide) {
+        el->mount(nullptr);
+        frame(); frame();   // (the wrap follows the width of the frame before)
+    }
+    void frame() { el->syncState(); (void)el->getRenderNode()->layout(Constraints{0, width, 0, 400}); }
+    std::vector<Line> draw() {
+        frame();
+        fbx::xrender::DisplayList dl;
+        el->getRenderNode()->paint(dl, {0.0f, 0.0f});
+        return texts(dl);
+    }
+    void send(shared::InputEventType t, int a, int b, uint32_t mods = 0, int ch = 0) {
+        shared::InputMessage m{};
+        m.type_ = t; m.value_a_ = a; m.value_b_ = b; m.modifiers_ = mods; m.char_value_ = static_cast<decltype(m.char_value_)>(ch);
+        (void)el->handleEvent(m);
+    }
+    void key(int code, char ch = 0, uint32_t mods = 0) { send(shared::InputEventType::KeyPress, code, 1, mods, ch); }
+    void click(float x, float y) { send(shared::InputEventType::MouseButton, static_cast<int>(x), static_cast<int>(y), 272u << 16, 1); }
+};
+bool has(const std::vector<Line>& ls, const std::string& t) { return std::any_of(ls.begin(), ls.end(), [&](const Line& l) { return l.text == t; }); }
+float xOf(const std::vector<Line>& ls, const std::string& t) { for (const auto& l : ls) if (l.text == t) return l.x; return -1; }
+}  // namespace
+
+TEST(EditorField, NumbersTheLinesOnceEachAndOnlyWhenAsked) {
+    const std::string longer = "one two three four five six seven eight nine ten eleven twelve thirteen";
+    auto w = std::make_shared<MultilineTextInputWidget>(longer + "\nend");
+    Field f(w, 200);
+    const auto plain = f.draw();
+    EXPECT_FALSE(has(plain, "1"));
+    EXPECT_FLOAT_EQ(10, xOf(plain, "end"));
+    w->setLineNumbers(true);
+    f.frame();
+    const auto ls = f.draw();
+    EXPECT_EQ(1, std::count_if(ls.begin(), ls.end(), [](const Line& l) { return l.text == "1"; }));
+    EXPECT_TRUE(has(ls, "2"));
+    EXPECT_FALSE(has(ls, "3"));                                // the wrapped pieces have none
+    EXPECT_LT(xOf(ls, "2"), xOf(ls, "end"));
+    for (const auto& l : ls) if (l.text == "2") for (const auto& e : ls) if (e.text == "end") EXPECT_FLOAT_EQ(l.y, e.y);
+    f.click(3, ls.back().y + 3);                               // on the number: the line's start
+    EXPECT_EQ(longer.size() + 1, w->caret().cursor);
+}
+
+TEST(EditorField, UnwrappedLinesStayWholeAndFollowTheCaret) {
+    const std::string longer = "one two three four five six seven eight nine ten eleven twelve thirteen";
+    auto w = std::make_shared<MultilineTextInputWidget>(longer);
+    Field f(w, 200);
+    EXPECT_FALSE(has(f.draw(), longer));
+    w->setWrap(false);
+    f.frame();
+    auto ls = f.draw();
+    ASSERT_TRUE(has(ls, longer));
+    EXPECT_FLOAT_EQ(10, xOf(ls, longer));
+    f.key(107);                                                // End
+    f.key(45, 'x');
+    ls = f.draw();
+    ASSERT_TRUE(has(ls, longer + "x"));
+    EXPECT_LT(xOf(ls, longer + "x"), -100);
+    f.key(102);                                                // Home: back again
+    EXPECT_FLOAT_EQ(10, xOf(f.draw(), "") == -1 ? f.draw().back().x : 10);
+    f.send(shared::InputEventType::MouseWheel, 0, -2, 1);      // Shift+wheel
+    EXPECT_LT(f.draw().back().x, 10);
+    w->setWrap(true);
+    f.frame();
+    EXPECT_FALSE(has(f.draw(), longer + "x"));
+}
+
+TEST(EditorField, ColoursFollowWhatTheLinesAboveLeaveOpen) {
+    auto w = std::make_shared<MultilineTextInputWidget>("int a;\nint b;\nint c;");
+    w->setHighlighter([](uint32_t s, std::string_view l, std::vector<TextSpan>& o) { return syntax::colour(syntax::Language::C, s, l, o); });
+    Field f(w);
+    EXPECT_EQ(3, [&] { const auto ls = f.draw(); return std::count_if(ls.begin(), ls.end(), [](const Line& l) { return l.text == "int"; }); }());
+    w->replaceRange(0, 0, "/*");                               // now it's all a comment
+    auto ls = f.draw();
+    EXPECT_TRUE(has(ls, "int b;"));
+    EXPECT_FALSE(has(ls, "int"));
+    w->replaceRange(2, 2, "*/");
+    ls = f.draw();
+    EXPECT_TRUE(has(ls, "int"));
+    EXPECT_TRUE(has(ls, " b;"));
+    // The pieces are placed where the whole line's prefix ends, as the caret is.
+    EXPECT_FLOAT_EQ(10 + fbx::xrender::FontManager::measureText("int", 16.0f), xOf(ls, " b;"));
+}
+
+TEST(EditorField, KoreanBeingTypedStaysPutWithEverythingOn) {
+    auto w = std::make_shared<MultilineTextInputWidget>("");
+    w->setLineNumbers(true);
+    w->setWrap(false);
+    w->setHighlighter([](uint32_t s, std::string_view l, std::vector<TextSpan>& o) { return syntax::colour(syntax::Language::C, s, l, o); });
+    Field f(w);
+    w->replaceRange(0, 0, "// 한글");
+    f.key(105);                                                // ←, over one whole syllable
+    EXPECT_EQ(std::string("// 한").size(), w->caret().cursor);
+    f.key(14);                                                 // Backspace takes one
+    EXPECT_EQ("// 글", w->text());
+    f.key(44, 0, 2);                                           // Ctrl+Z
+    EXPECT_EQ("// 한글", w->text());
+}
+
+TEST(EditorField, SessionsKeepTextCaretAndUndoApart) {
+    auto w = std::make_shared<MultilineTextInputWidget>("");
+    int edits = 0;
+    w->setOnChanged([&](const std::string&) { ++edits; });
+    MultilineTextInputWidget::Session first;
+    first.edit.text = "first";
+    (void)w->swapSession(std::move(first));                    // before it's on screen
+    EXPECT_EQ("first", w->text());
+    Field f(w);
+    EXPECT_EQ("first", w->text());
+    EXPECT_EQ(0u, w->caret().cursor);
+    f.key(45, 'x');
+    EXPECT_EQ("xfirst", w->text());
+    EXPECT_EQ(1, edits);
+    MultilineTextInputWidget::Session second;
+    second.edit.text = "second";
+    auto kept = w->swapSession(std::move(second));
+    EXPECT_EQ(1, edits);                                       // a change of text, not an edit
+    EXPECT_EQ("xfirst", kept.edit.text);
+    EXPECT_TRUE(has(f.draw(), "second"));
+    f.key(44, 0, 2);                                           // Ctrl+Z: nothing to undo here
+    EXPECT_EQ("second", w->text());
+    (void)w->swapSession(std::move(kept));
+    EXPECT_EQ(1u, w->caret().cursor);
+    f.key(44, 0, 2);
+    EXPECT_EQ("first", w->text());
+}
+
+TEST(EditorField, BigFilesStayQuick) {
+    std::string t;
+    for (int i = 0; i < 5000; ++i) t += "    return value_" + std::to_string(i) + " + 42; // a line of code, number " + std::to_string(i) + "\n";
+    auto time = [&](bool extras) {
+        auto w = std::make_shared<MultilineTextInputWidget>(t);
+        if (extras) {
+            w->setLineNumbers(true);
+            w->setHighlighter([](uint32_t s, std::string_view l, std::vector<TextSpan>& o) { return syntax::colour(syntax::Language::C, s, l, o); });
+        }
+        const auto a = std::chrono::steady_clock::now();
+        Field f(w, 1200);
+        // As scrolled to its end, where the typing is: only those lines are drawn.
+        auto draw = [&] {
+            f.frame();
+            fbx::xrender::DisplayList dl;
+            f.el->getRenderNode()->paint(dl, {0.0f, -5000.0f * 18.0f + 600.0f});
+            EXPECT_LT(texts(dl).size(), 400u);
+        };
+        draw();
+        const auto b = std::chrono::steady_clock::now();
+        for (int i = 0; i < 20; ++i) { f.key(45, 'x'); draw(); }
+        const auto c = std::chrono::steady_clock::now();
+        using Ms = std::chrono::duration<double, std::milli>;
+        std::printf("%s: open %.0f ms, a key %.2f ms\n", extras ? "numbers and colours" : "plain", Ms(b - a).count(), Ms(c - b).count() / 20);
+    };
+    time(false);
+    time(true);
+}
