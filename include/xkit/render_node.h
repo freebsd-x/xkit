@@ -769,6 +769,7 @@ public:
     // ── Setters ────────────────────────────────────────────────────────────
     void setText(const std::string& text)  noexcept { text_    = text; }
     [[nodiscard]] const std::string& text() const noexcept { return text_; }
+    void setFontSize(float size)           noexcept { fontSize_ = size; }
     void setColor(Color c)                           { customColor_ = c; hasCustomColor_ = true; }
     void clearColor() noexcept                       { hasCustomColor_ = false; }
     // The colour this text paints in over `backdrop`: its own, if it set one;

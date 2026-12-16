@@ -1339,6 +1339,7 @@ public:
     // setFontFamily / setFontWeight / setFontStyle never reached the renderer
     // (every label drew in the default regular face).
     static void applyFont(RenderText& node, const TextWidget& w) noexcept {
+        node.setFontSize(w.font_size());   // (setFontSize() after mounting, too)
         node.setFontFamily(w.fontFamily());
         // Snap to the weights loaded before the sandbox (and that the engine
         // draws with), so text is measured with the face it's drawn in.
@@ -1428,11 +1429,16 @@ public:
     [[nodiscard]] SemanticNode getSemanticTree() const noexcept override {
         auto abs = renderNode_->getAbsoluteOffset();
         auto sz  = renderNode_->getSize();
-        // Try to extract label from child (usually a TextElement).
+        // Its name: given, or its label's, or all the text in it (a row of a list).
         std::string lbl = renderNode_->accessibilityLabel();
-        if (lbl.empty() && child_element_) {
-            auto child_tree = child_element_->getSemanticTree();
-            lbl = child_tree.label;
+        if (lbl.empty() && child_element_) lbl = child_element_->getSemanticTree().label;
+        if (lbl.empty()) {
+            const std::function<void(const RenderNode&)> gather = [&](const RenderNode& n) {
+                if (!n.isVisible()) return;
+                if (const std::string t = n.visibleText(); !t.empty()) lbl += (lbl.empty() ? "" : ", ") + t;
+                for (const auto& c : n.children()) gather(*c);
+            };
+            gather(*renderNode_);
         }
         return SemanticNode{
             .id = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(this) & 0xFFFFFFFF),
@@ -3591,6 +3597,14 @@ public:
         parent_ = parent;
         renderNode_->setOwnerElement(shared_from_this());
         auto w = std::static_pointer_cast<ListTileWidget>(widget_);
+        // A switch or slider in a row is what the row's title says, to a screen reader.
+        if (const auto title = std::dynamic_pointer_cast<TextWidget>(w->title()))
+            for (auto* sw : {&w->leading(), &w->subtitle(), &w->trailing()}) {
+                Widget* c = sw->get();
+                if (c && c->accessibilityLabel().empty() &&
+                    (dynamic_cast<SwitchWidget*>(c) || dynamic_cast<SliderWidget*>(c) || dynamic_cast<CheckboxWidget*>(c)))
+                    c->setAccessibilityLabel(title->text());
+            }
         // Order: leading, title, subtitle, trailing
         for (auto* sw : {&w->leading(), &w->title(), &w->subtitle(), &w->trailing()}) {
             if (*sw) {

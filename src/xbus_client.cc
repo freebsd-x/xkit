@@ -1,15 +1,26 @@
 #include "xkit/xbus_client.h"
 #include "xserver/ipc_socket.h"
+#include <atomic>
+#include <cstdio>
 #include <cstring>
 #include <iostream>
 
 namespace fbx::xkit {
+
+static std::atomic<bool> g_trace{false}, g_hold{false};
+void XBusClient::traceCalls(bool on) noexcept { g_trace.store(on); }
+void XBusClient::holdCalls() noexcept { g_hold.store(true); }
 
 XBusClient::XBusClient(std::shared_ptr<xserver::IpcSocket> socket) noexcept
     : socket_(std::move(socket)) {}
 
 void XBusClient::Call(const std::string& service, uint32_t opcode, std::span<const uint8_t> payload, ResponseCallback callback, std::optional<xserver::UniqueFd> fd_opt) noexcept {
     if (!socket_) return;
+    if (g_trace.load(std::memory_order_relaxed)) {
+        const bool held = g_hold.load();
+        std::fprintf(stderr, "[ui-call] %s 0x%02x%s\n", service.c_str(), opcode, held ? " held" : "");
+        if (held) return;
+    }
 
     shared::XBusMessage msg{};
     msg.transaction_id_ = next_transaction_id_++;

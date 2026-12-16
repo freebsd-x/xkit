@@ -18,6 +18,10 @@ namespace fbx::xkit {
 
 class XBusClient {
 public:
+    // For tests (FBX_UI_DUMP, see application.cc): print each call; hold them all back.
+    static void traceCalls(bool on) noexcept;
+    static void holdCalls() noexcept;   // (async-signal-safe)
+
     using ResponseCallback = std::function<void(const shared::XBusMessage&)>;
     using BroadcastCallback = std::function<void(const shared::XBusMessage&)>;
 

@@ -1,5 +1,6 @@
 #include "xrender/font_manager.h"
 #include "xkit/application.h"
+#include "xkit/overlay.h"
 #include "xkit/fetch.h"
 #include <sys/socket.h>
 #include <cmath>
@@ -468,11 +469,22 @@ static bool handleScrollKeys(const shared::InputMessage& in, RenderNode& root,
     return true;
 }
 
-// Handle Tab / Shift+Tab / Enter / Space. True if consumed.
+// Handle Tab / Shift+Tab / Enter / Space / Esc. True if consumed.
 static bool handleFocusKeys(const shared::InputMessage& in, const RenderNode& root) {
     if (in.type_ != shared::InputEventType::KeyPress || in.value_b_ == 0) return false;
     constexpr int kTab = 15, kEnter = 28, kSpace = 57, kKpEnter = 96;
     const bool shift = (in.modifiers_ & 1u) != 0;
+    if (in.value_a_ == 1) {                       // Esc closes a menu or the like; a dialog wants an answer
+        auto& over = OverlayManager::instance();
+        for (auto it = over.overlays().rbegin(); it != over.overlays().rend(); ++it) {
+            if (!it->interactive) continue;
+            if (it->modal) return false;
+            over.dismiss(it->id);
+            XApplication::requestFrame();
+            return true;
+        }
+        return false;
+    }
     if (in.value_a_ == kTab && !(in.modifiers_ & (2u | 4u | 8u))) {   // not Ctrl/Alt/Super+Tab
         if (auto cur = XApplication::getFocusedElement(); !shift && cur && cur->wantsTabKey())
             return false;   // the focused element's own (a terminal's completion)
@@ -496,7 +508,38 @@ static bool handleFocusKeys(const shared::InputMessage& in, const RenderNode& ro
 // "[ui-dump] begin" and "[ui-dump] end". For functional tests: inject input,
 // signal, read back what the app shows. Off unless the variable is set, so
 // SIGUSR1 keeps its default meaning everywhere else.
+// Also every control Tab would reach: "control x,y,wxh in|out role|value|label", `out`
+// when it's scrolled out of sight. And, as they're made, "[ui-call] service opcode".
+// With FBX_UI_HOLD=1 as well, SIGUSR2 holds the calls back from then on: they're only
+// printed, so a test can press the buttons that would change the computer.
 static std::atomic<bool> g_ui_dump_requested{false};
+
+static void dumpControls(const RenderNode& root) {
+    std::vector<std::shared_ptr<Element>> stops;
+    collectFocusable(root, stops);
+    for (const auto& el : stops) {
+        const auto node = el->getRenderNode();
+        if (!node) continue;
+        const Offset o = node->getAbsoluteOffset();
+        const Size sz = node->getSize();
+        const float cx = o.x_ + sz.width_ / 2, cy = o.y_ + sz.height_ / 2;
+        auto inside = [&](const RenderNode& n) {
+            const Offset a = n.getAbsoluteOffset();
+            const Size s = n.getSize();
+            return cx >= a.x_ && cy >= a.y_ && cx < a.x_ + s.width_ && cy < a.y_ + s.height_;
+        };
+        const RenderNode* view = scrollViewAround(node.get());
+        const SemanticNode what = el->getSemanticTree();
+        std::string label = what.label;
+        for (char& c : label) if (c == '\n' || c == '|') c = ' ';
+        std::fprintf(stderr, "[ui-dump] control %.0f,%.0f,%.0fx%.0f %s %s|%s|%s\n", o.x_, o.y_, sz.width_, sz.height_,
+                     inside(root) && (!view || inside(*view)) ? "in" : "out",
+                     what.role.c_str(), what.value.c_str(), label.c_str());
+        // Where typing goes: pressing a field shows little else.
+        if (el == g_focused_element && what.role.starts_with("Text"))
+            std::fprintf(stderr, "[ui-dump] typing at %.0f,%.0f\n", o.x_, o.y_);
+    }
+}
 
 static void dumpUiText(const RenderNode& root) {
     std::fprintf(stderr, "[ui-dump] begin\n");
@@ -521,6 +564,7 @@ static void dumpUiText(const RenderNode& root) {
         for (const auto& c : n.children()) walk(*c);
     };
     walk(root);
+    dumpControls(root);
     std::fprintf(stderr, "[ui-dump] end\n");
 }
 
@@ -664,7 +708,11 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
     g_ui_thread = std::this_thread::get_id();
     g_transparent_window = transparent_bg;
     if (std::getenv("FBX_UI_DUMP"))
+    {
         std::signal(SIGUSR1, [](int) { g_ui_dump_requested.store(true); });   // async-signal-safe
+        XBusClient::traceCalls(true);
+        if (std::getenv("FBX_UI_HOLD")) std::signal(SIGUSR2, [](int) { XBusClient::holdCalls(); });
+    }
     if (g_wake_pipe[0] < 0) (void)::pipe2(g_wake_pipe, O_NONBLOCK | O_CLOEXEC);
     (void)allow_background;
     fbx::shared::Logger::init(is_shell ? "xshell" : "xapp");
