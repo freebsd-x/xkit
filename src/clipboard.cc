@@ -10,6 +10,17 @@
 
 namespace fbx::xkit {
 
+static xserver::UniqueFd inMemory(const std::string& bytes) {
+    xserver::UniqueFd fd(::shm_open(SHM_ANON, O_RDWR | O_CLOEXEC, 0600));
+    if (!fd || ::ftruncate(fd.get(), static_cast<off_t>(bytes.size())) != 0) return {};
+    for (size_t put = 0; put < bytes.size();) {
+        const ssize_t n = ::pwrite(fd.get(), bytes.data() + put, bytes.size() - put, static_cast<off_t>(put));
+        if (n <= 0) return {};
+        put += static_cast<size_t>(n);
+    }
+    return fd;
+}
+
 // Text longer than a message holds goes in an anonymous shared-memory file sent with
 // the message, both ways (the compositor's reply to a get still has the first 255
 // bytes in its payload).
@@ -20,15 +31,17 @@ void Clipboard::setString(XBusClient& bus, const std::string& text) noexcept {
         bus.Call("com.freebsdx.Clipboard", 0x01, payload, nullptr);
         return;
     }
-    xserver::UniqueFd fd(::shm_open(SHM_ANON, O_RDWR | O_CLOEXEC, 0600));
-    if (!fd || ::ftruncate(fd.get(), static_cast<off_t>(text.size())) != 0) return;
-    size_t put = 0;
-    while (put < text.size()) {
-        const ssize_t n = ::pwrite(fd.get(), text.data() + put, text.size() - put, static_cast<off_t>(put));
-        if (n <= 0) return;
-        put += static_cast<size_t>(n);
-    }
-    bus.Call("com.freebsdx.Clipboard", 0x01, {}, nullptr, std::move(fd));
+    if (auto fd = inMemory(text)) bus.Call("com.freebsdx.Clipboard", 0x01, {}, nullptr, std::move(fd));
+}
+
+void Clipboard::setPicture(XBusClient& bus, const std::string& png) noexcept {
+    if (auto fd = inMemory(png)) bus.Call("com.freebsdx.Clipboard", static_cast<uint32_t>(shared::ClipboardOpcode::SetPicture), {}, nullptr, std::move(fd));
+}
+
+void Clipboard::getPicture(XBusClient& bus, std::function<void(xserver::UniqueFd)> callback) noexcept {
+    bus.Call("com.freebsdx.Clipboard", static_cast<uint32_t>(shared::ClipboardOpcode::GetPicture), {}, [&bus, callback = std::move(callback)](const shared::XBusMessage&) {
+        if (callback) callback(bus.takeIncomingFd());
+    });
 }
 
 void Clipboard::getString(XBusClient& bus, std::function<void(const std::string&)> callback) noexcept {

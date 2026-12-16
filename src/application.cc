@@ -1751,9 +1751,9 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
             const float screen_area = static_cast<float>(window_w) * static_cast<float>(window_h);
             auto add = [&](const RenderNode& n, bool needs_background) {
                 if (region.count_ >= std::size(region.rects_)) return;
-                if (!n.isVisible() || (needs_background && !n.paintsBackground())) return;
+                if (!n.isVisible() || (needs_background && !n.paintsBackground() && !n.takesPointer())) return;
                 Size sz = n.getSize();
-                if (sz.width_ <= 0 || sz.height_ <= 0 || sz.width_ * sz.height_ >= 0.9f * screen_area) return;
+                if (sz.width_ <= 0 || sz.height_ <= 0 || (sz.width_ * sz.height_ >= 0.9f * screen_area && !n.takesPointer())) return;
                 Offset o = n.getAbsoluteOffset();
                 region.rects_[region.count_++] = {
                     static_cast<int16_t>(o.x_), static_cast<int16_t>(o.y_),

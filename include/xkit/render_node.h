@@ -351,6 +351,10 @@ public:
     [[nodiscard]] float minTouchSize() const noexcept { return min_touch_; }
     void setVisibility(bool v) noexcept { visible_ = v; }
     [[nodiscard]] bool isVisible() const noexcept { return visible_; }
+    // The desktop shell: this layer gets the pointer wherever it is, over the apps too,
+    // though it's as large as the screen and paints no background.
+    void setTakesPointer(bool t) noexcept { takes_pointer_ = t; }
+    [[nodiscard]] bool takesPointer() const noexcept { return takes_pointer_; }
     [[nodiscard]] bool paintsBackground() const noexcept { return hasBackground_ && backgroundColor_.a > 0.0f; }
     // The fill this node paints behind its content, if any (for the contrast audit).
     [[nodiscard]] virtual bool fillColor(const fbx::xkit::Theme&, Color& out) const noexcept {
@@ -414,6 +418,7 @@ protected:
     Color backgroundColor_{0,0,0,0};
     bool hasBackground_{false};
     bool keep_colors_{false};
+    bool takes_pointer_{false};
     float fixedWidth_{0}, fixedHeight_{0};
     bool hasFixedSize_{false};
     float borderRadius_{0};
