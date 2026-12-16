@@ -128,3 +128,85 @@ TEST(StackLayout, AHiddenChildIsLaidOutOnceUntilShown) {
     EXPECT_FLOAT_EQ(60, popup->getSize().width_);
     EXPECT_EQ(5, popup->layouts);
 }
+
+namespace {
+using fbx::xkit::Constraints;
+std::shared_ptr<CountingNode> sized(float w, float h) {
+    auto n = std::make_shared<CountingNode>();
+    n->wants = {w, h};
+    return n;
+}
+std::shared_ptr<fbx::xkit::RenderBox> button(std::shared_ptr<fbx::xkit::RenderNode> child) {
+    auto b = std::make_shared<fbx::xkit::RenderBox>(100.0f, 40.0f);
+    b->setButtonLayout(true);
+    b->addChild(std::move(child));
+    return b;
+}
+}  // namespace
+
+TEST(ButtonLayout, ALabelKeepsOffTheEdgesUnlessToldOtherwise) {
+    auto label = std::make_shared<fbx::xkit::RenderText>("Refresh", 14.0f);
+    auto plain = button(label);
+    (void)plain->layout({0, 800, 0, 600});
+    EXPECT_FLOAT_EQ(label->getSize().width_ + 24, plain->getSize().width_);
+    EXPECT_FLOAT_EQ(12, label->getOffset().x_);
+    plain->setPadding(5);                                  // what the app asks for wins
+    (void)plain->layout({0, 800, 0, 600});
+    EXPECT_FLOAT_EQ(label->getSize().width_ + 10, plain->getSize().width_);
+    auto clear = button(std::make_shared<fbx::xkit::RenderText>("Refresh", 14.0f));
+    clear->setBackgroundColor({0, 0, 0, 0});               // no box to keep off
+    (void)clear->layout({0, 800, 0, 600});
+    EXPECT_FLOAT_EQ(label->getSize().width_, clear->getSize().width_);
+    auto row = button(sized(50, 20));                      // not a label
+    (void)row->layout({0, 800, 0, 600});
+    EXPECT_FLOAT_EQ(50, row->getSize().width_);
+}
+
+TEST(TextLayout, PaddingTakesRoom) {
+    fbx::xkit::RenderText bare("Notes", 14.0f), padded("Notes", 14.0f);
+    padded.setPadding(12);
+    (void)bare.layout({0, 800, 0, 600});
+    (void)padded.layout({0, 800, 0, 600});
+    EXPECT_FLOAT_EQ(bare.getSize().width_ + 24, padded.getSize().width_);
+    EXPECT_FLOAT_EQ(bare.getSize().height_ + 24, padded.getSize().height_);
+}
+
+TEST(FlexLayout, ACentredRowInACentredColumnIsCentredOnce) {
+    auto row = std::make_shared<fbx::xkit::RenderFlexRow>();
+    row->setMainAxisAlignment(fbx::xkit::MainAxisAlignment::Center);
+    auto child = sized(100, 20);
+    row->addChild(child);
+    auto col = std::make_shared<fbx::xkit::RenderFlexColumn>();
+    col->setCrossAxisAlignment(fbx::xkit::CrossAxisAlignment::Center);
+    col->addChild(row);
+    (void)col->layout({0, 800, 0, 600});
+    EXPECT_FLOAT_EQ(350, row->getOffset().x_ + child->getOffset().x_);
+}
+
+TEST(FlexLayout, GrowingChildrenShareWhatTheirBasesLeave) {
+    auto row = std::make_shared<fbx::xkit::RenderFlexRow>();
+    auto a = sized(0, 20), b = sized(0, 20), c = sized(100, 20);
+    a->setFlexBasis(200); a->setFlexGrow(3);
+    b->setFlexBasis(100); b->setFlexGrow(1);
+    for (const auto& n : {a, b, c}) row->addChild(n);
+    (void)row->layout({0, 800, 0, 600});
+    EXPECT_FLOAT_EQ(500, a->getSize().width_);             // 200 + 3/4 of the 400 left
+    EXPECT_FLOAT_EQ(200, b->getSize().width_);
+    EXPECT_FLOAT_EQ(700, c->getOffset().x_);
+}
+
+TEST(ListTile, AWideControlAtTheEndGetsItsRoom) {
+    auto tile = std::make_shared<fbx::xkit::RenderListTile>();
+    tile->setHasTitle(true);
+    tile->setHasTrailing(true);
+    auto title = sized(1000, 20), end = sized(90, 40);
+    tile->addChild(title);
+    tile->addChild(end);
+    (void)tile->layout({0, 800, 0, 600});
+    EXPECT_FLOAT_EQ(90, end->getSize().width_);
+    EXPECT_FLOAT_EQ(694, end->getOffset().x_);             // 16 from the right
+    EXPECT_LE(title->getOffset().x_ + title->getSize().width_, 694);
+    end->wants = {30, 30};                                 // a small one sits where it did
+    (void)tile->layout({0, 800, 0, 600});
+    EXPECT_FLOAT_EQ(744, end->getOffset().x_);
+}

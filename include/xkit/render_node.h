@@ -315,6 +315,7 @@ public:
     }
 
     void setPadding(float p) noexcept { padding_ = p; }
+    [[nodiscard]] float padding() const noexcept { return padding_; }
     void setBackgroundColor(Color c) noexcept { backgroundColor_ = c; hasBackground_ = true; }
     void setFixedSize(float w, float h) noexcept { fixedWidth_ = w; fixedHeight_ = h; hasFixedSize_ = true; }
     // The size to use given a node's `natural` (content) size: the fixed size,
@@ -476,8 +477,9 @@ protected:
             auto* c = children[i].get();
             if (c->flex_grow_ > 0.0f) {
                 total_flex_grow += c->flex_grow_;
-                // Reserve space for margins; content measured in pass 2
-                total_static_main += mms(c) + mme(c);
+                // Reserve space for its margins and the size it starts from (pass 2 adds
+                // that back); content measured in pass 2
+                total_static_main += mms(c) + mme(c) + std::max(0.0f, c->flex_basis_);
             } else {
                 // The cross axis is bounded by the container's own extent: a
                 // child may be narrower, never wider. (It used to get 100000
@@ -626,7 +628,11 @@ protected:
         }
 
         // Container size: main = last position − trailing between_step + end padding
-        float final_main  = cur_main - between_step + padding;
+        // One that spreads its children out takes all the room it spread them in: ending
+        // at the last child, a centred row was narrower than its own centring, and its
+        // parent then centred it again, off to the right.
+        float final_main  = main_align != MainAxisAlignment::Start && actual_free > 0.0f
+                          ? max_main : cur_main - between_step + padding;
         float final_cross = max_cross_seen + padding * 2.0f;
 
         if (axis == 0) return constraints.clamp({final_main, final_cross});
@@ -642,8 +648,13 @@ public:
     // and skip painting when the fill is fully transparent (so an unstyled
     // "transparent" toolbar button doesn't leave a shadow-pill behind).
     void setButtonLayout(bool b) noexcept { button_layout_ = b; }
+    [[nodiscard]] bool isButton() const noexcept { return button_layout_; }
     [[nodiscard]] Size performLayout(const Constraints& constraints) noexcept override {
         if (button_layout_) {
+            // A plain label in a button you can see keeps off its edges, whether or not
+            // the app asked for padding.
+            const float side = padding_ > 0.0f || children_.empty() || children_[0]->visibleText().empty() ||
+                               (hasBackground_ && backgroundColor_.a <= 0.001f) ? padding_ : kLabelSide;
             // Measure the child inside our padding.
             Size childSize{0.0f, 0.0f};
             if (!children_.empty()) {
@@ -657,7 +668,7 @@ public:
             // 100px default width is dropped so icon/clock buttons stay compact.
             // min_touch_ floors BOTH dimensions so a small icon button still
             // presents a comfortable tap target (child stays centred below).
-            Size s = fixedOr({std::max(childSize.width_  + padding_ * 2.0f, min_touch_),
+            Size s = fixedOr({std::max(childSize.width_  + side * 2.0f, min_touch_),
                               std::max(std::max(childSize.height_ + padding_ * 2.0f, desiredHeight_), min_touch_)});
             s = constraints.clamp(s);
             if (!children_.empty()) {
@@ -713,6 +724,7 @@ public:
         return true;
     }
 private:
+    static constexpr float kLabelSide = 12.0f;
     float desiredWidth_, desiredHeight_;
     bool  button_layout_{false};
 };
@@ -784,11 +796,14 @@ public:
     void setFontFamily(std::string family)            noexcept { font_family_ = std::move(family); }
 
     // ── Layout ────────────────────────────────────────────────────────────
+    // As wide as it is drawn; its box can be narrower.
+    [[nodiscard]] float drawnWidth() const noexcept {
+        return fbx::xrender::FontManager::measureText(text_, fontSize_ * textScale(), font_family_, font_weight_, font_style_);
+    }
     [[nodiscard]] Size performLayout(const Constraints& constraints) noexcept override {
         const float fs = fontSize_ * textScale();
-        float textWidth = fbx::xrender::FontManager::measureText(
-            text_, fs, font_family_, font_weight_, font_style_);
-        return constraints.clamp({textWidth, fs});
+        float textWidth = drawnWidth();
+        return constraints.clamp({textWidth + padding_ * 2.0f, fs + padding_ * 2.0f});
     }
 
     // ── Paint ─────────────────────────────────────────────────────────────
@@ -797,8 +812,8 @@ public:
         Color c = effectiveColor(theme, paintBackdrop());
 
         fbx::shared::TextData td{};
-        td.x_             = globalOffset.x_;
-        td.y_             = globalOffset.y_;
+        td.x_             = globalOffset.x_ + padding_;
+        td.y_             = globalOffset.y_ + padding_;
         td.font_size_     = fontSize_ * textScale();
         td.r_             = c.r;  td.g_ = c.g;  td.b_ = c.b;  td.a_ = c.a;
         td.string_length_ = static_cast<uint32_t>(text_.size());
@@ -1062,7 +1077,10 @@ class RenderHScroll : public RenderNode {
 public:
     [[nodiscard]] Size performLayout(const Constraints& constraints) noexcept override {
         if (children_.empty()) return {0, 0};
-        Size childSize = children_[0]->layout({0.0f, 100000.0f,
+        // Content that can grow (setFillFrom) fills a pane wider than it needs.
+        const float fill = fill_from_ > 0.0f && constraints.max_width_ < 50000.0f
+                         ? std::max(fill_from_, constraints.max_width_) : 0.0f;
+        Size childSize = children_[0]->layout({fill, fill > 0.0f ? fill : 100000.0f,
                                                constraints.min_height_, constraints.max_height_});
         Size ourSize{constraints.max_width_, childSize.height_};
         ourSize = constraints.clamp(ourSize);
@@ -1084,8 +1102,11 @@ public:
 
     void setScrollX(float x) noexcept { scroll_x_ = std::max(0.0f, x); }
     [[nodiscard]] float getScrollX() const noexcept { return scroll_x_; }
+    // The least width its growing content needs; 0 = it doesn't grow.
+    void setFillFrom(float w) noexcept { fill_from_ = w; }
 private:
     float scroll_x_{0.0f};
+    float fill_from_{0.0f};
 };
 
 // A new id for image content (ImageData::texture_id_): the engine caches each
@@ -1807,7 +1828,16 @@ public:
     [[nodiscard]] Size performLayout(const Constraints& constraints) noexcept override {
         float w = constraints.max_width_;
         float content_x_start = has_leading_ ? 72.0f : 16.0f;
-        float content_width = w - content_x_start - (has_trailing_ ? 56.0f : 16.0f);
+        // What is on the right takes the room it needs (at least 40, at most half the
+        // row): a 40 px slot cut off every button wider than that.
+        float trail_w = 40.0f;
+        if (has_trailing_ && !children_.empty()) {
+            const float most = std::max(40.0f, w * 0.5f);
+            Size s = children_.back()->layout({0.0f, most, 0.0f, 40.0f});
+            if (s.width_ >= most) s = children_.back()->layout({0.0f, 40.0f, 0.0f, 40.0f});   // one that fills
+            trail_w = std::max(40.0f, s.width_);
+        }
+        float content_width = w - content_x_start - (has_trailing_ ? trail_w + 16.0f + (trail_w > 40.0f ? 12.0f : 0.0f) : 16.0f);
 
         float title_h = 0.0f, subtitle_h = 0.0f;
         int ci = 0;
@@ -1826,10 +1856,6 @@ public:
             // slot it overflowed, drawing it over the title.
             Size s = children_[ci]->layout({0.0f, content_width, 0.0f, 400.0f});
             subtitle_h = s.height_;
-            ci++;
-        }
-        if (has_trailing_ && ci < static_cast<int>(children_.size())) {
-            (void)children_[ci]->layout({0.0f, 40.0f, 0.0f, 40.0f});
             ci++;
         }
 
@@ -1853,7 +1879,7 @@ public:
         }
         if (has_trailing_ && ci < static_cast<int>(children_.size())) {
             float th = children_[ci]->getSize().height_;
-            children_[ci]->setOffset({w - 56.0f, (total_h - th) / 2.0f});
+            children_[ci]->setOffset({w - 16.0f - trail_w, (total_h - th) / 2.0f});
             ci++;
         }
         return constraints.clamp({w, total_h});

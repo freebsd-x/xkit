@@ -675,6 +675,32 @@ static void auditLayout(const RenderNode& root, float window_w, float window_h) 
     walkC(root, behindWindow());
     std::fprintf(stderr, "[layout-audit] %d low-contrast text(s)\n", low);
 
+    // Text with no room around it: up against the window's side, or against or over the
+    // edge of a button that shows its box. What scrolls sideways is meant to be cut off.
+    int tight = 0;
+    std::function<void(const RenderNode&, const RenderNode*)> walkT = [&](const RenderNode& n, const RenderNode* button) {
+        if (!n.isVisible() || dynamic_cast<const RenderHScroll*>(&n)) return;
+        Color fill;
+        if (auto* b = dynamic_cast<const RenderBox*>(&n); b && b->isButton())
+            button = b->fillColor(theme, fill) ? b : nullptr;
+        if (auto* t = dynamic_cast<const RenderText*>(&n); t && saysSomething(t->text())) {
+            const float left = n.getAbsoluteOffset().x_ + t->padding(), right = left + t->drawnWidth();
+            const char* what = nullptr;
+            if (button) {
+                const float from = button->getAbsoluteOffset().x_, to = from + button->getSize().width_;
+                if (left < from - 0.5f || right > to + 0.5f) what = "spills out of its button";
+                else if (left < from + 2.0f || right > to - 2.0f) what = "touches its button's edge";
+            }
+            if (!what && left < 2.0f) what = "touches the window's left side";
+            if (!what && right > window_w - 2.0f) what = "runs off the window's right side";
+            if (what && ++tight <= 25)
+                std::fprintf(stderr, "[layout-audit] %s: \"%s\"\n", what, t->text().substr(0, 40).c_str());
+        }
+        for (const auto& c : n.children()) walkT(*c, button);
+    };
+    walkT(root, nullptr);
+    std::fprintf(stderr, "[layout-audit] %d text(s) without margin\n", tight);
+
     // FBX_LAYOUT_AUDIT=2: also dump the tree's first levels — position, size,
     // flags and first text — to see how a window is actually laid out.
     const char* level = std::getenv("FBX_LAYOUT_AUDIT");

@@ -1152,16 +1152,24 @@ private:
     }
 
     // A fixed-width cell holding text aligned per the column.
-    static std::shared_ptr<Widget> cell(const std::string& text, float width,
-                                        float height, Color color, CellAlign align) {
+    static std::shared_ptr<Widget> cell(const std::string& text, const TableColumn& col,
+                                        float height, Color color) {
+        const CellAlign align = col.align;
         auto t = std::make_shared<TextWidget>(text, 13.0f);
         t->setColor(color);
         auto box = std::make_shared<FlexRow>(std::vector<std::shared_ptr<Widget>>{t});
-        box->setFixedSize(width, height);
+        box->setFixedSize(col.grow > 0.0f ? 0.0f : col.width, height);
+        growCell(*box, col);
         box->setPadding(6.0f);
         box->setCrossAxisAlignment(CrossAxisAlignment::Center);
         box->setMainAxisAlignment(mainAxisFor(align));
         return box;
+    }
+
+    static void growCell(Widget& w, const TableColumn& col) {
+        if (col.grow <= 0.0f) return;
+        w.setFlexGrow(col.grow);
+        w.setFlexBasis(col.width);
     }
 
     void rebuild() noexcept {
@@ -1170,6 +1178,10 @@ private:
         content_->clearChildren();
 
         auto w = std::static_pointer_cast<TableWidget>(widget_);
+        float least = 0.0f;
+        bool  grows = false;
+        for (const auto& c : w->columns()) { least += c.width; grows |= c.grow > 0.0f; }
+        std::static_pointer_cast<RenderHScroll>(renderNode_)->setFillFrom(grows ? least : 0.0f);
         const Theme& th = ThemeManager::getInstance().getCurrentTheme();
         auto self = shared_from_this();
         const auto& cols = w->columns();
@@ -1190,14 +1202,17 @@ private:
             auto label = std::make_shared<TextWidget>(title, 13.0f);
             label->setColor(th.accent);
             auto box = std::make_shared<FlexRow>(std::vector<std::shared_ptr<Widget>>{label});
-            box->setFixedSize(cols[static_cast<size_t>(c)].width, 30.0f);
+            const TableColumn& col = cols[static_cast<size_t>(c)];
+            box->setFixedSize(col.grow > 0.0f ? 0.0f : col.width, 30.0f);
             box->setPadding(6.0f);
             box->setCrossAxisAlignment(CrossAxisAlignment::Center);
             box->setMainAxisAlignment(mainAxisFor(cols[static_cast<size_t>(c)].align));
             if (w->sortable()) {
-                header_cells.push_back(std::make_shared<ButtonWidget>(
-                    box, [w, c]() { w->toggleSort(c); }));
+                auto sort = std::make_shared<ButtonWidget>(box, [w, c]() { w->toggleSort(c); });
+                growCell(*sort, col);
+                header_cells.push_back(sort);
             } else {
+                growCell(*box, col);
                 header_cells.push_back(box);
             }
         }
@@ -1214,7 +1229,7 @@ private:
             cells.reserve(cols.size());
             for (size_t c = 0; c < cols.size(); ++c) {
                 std::string txt = (c < r.size()) ? r[c] : std::string{};
-                cells.push_back(cell(txt, cols[c].width, 28.0f, th.text, cols[c].align));
+                cells.push_back(cell(txt, cols[c], 28.0f, th.text));
             }
             auto row = std::make_shared<FlexRow>(std::move(cells));
             const bool sel = (static_cast<int>(orig) == w->selectedRow());

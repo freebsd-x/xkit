@@ -185,3 +185,18 @@ TEST(TableWidget_, TapWithoutOnRowTapStillSelects) {
     EXPECT_TRUE(el->handleEvent(press(20, 45)));
     EXPECT_EQ(tbl->selectedRow(), 0);
 }
+
+TEST(TableLayout, AGrowingColumnFillsThePane) {
+    auto width_of_last = [](float grow, float pane) {
+        auto t = std::make_shared<TableWidget>(
+            std::vector<TableColumn>{{"Name", 200.0f, CellAlign::Left, grow}, {"Size", 100.0f}}, Rows{{"a", "1"}});
+        auto el = t->createElement();
+        el->mount(nullptr);
+        (void)el->getRenderNode()->layout(Constraints{0, pane, 0, 600});
+        auto content = el->getRenderNode()->children()[0];
+        return content->children()[0]->getSize().width_;   // the header row
+    };
+    EXPECT_FLOAT_EQ(300, width_of_last(0.0f, 800.0f));      // as before
+    EXPECT_FLOAT_EQ(800, width_of_last(1.0f, 800.0f));
+    EXPECT_FLOAT_EQ(300, width_of_last(1.0f, 250.0f));      // too narrow: it scrolls sideways
+}

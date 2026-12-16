@@ -18,6 +18,7 @@ struct TableColumn {
     std::string title;
     float       width = 120.0f;
     CellAlign   align = CellAlign::Left;
+    float       grow  = 0.0f;   // its share of the room left over in a wider pane; width is then the least
 };
 
 namespace table {
