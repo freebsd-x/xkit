@@ -3,6 +3,7 @@
 #include "shared/protocol.h"
 #include <string>
 #include <functional>
+#include <mutex>
 #include <unordered_map>
 #include <memory>
 #include <span>
@@ -52,6 +53,7 @@ public:
 
 private:
     std::shared_ptr<xserver::IpcSocket> socket_;
+    std::mutex pending_mu_;   // the two below: any thread may Call, replies come on the UI's
     uint32_t next_transaction_id_{1};
     std::unordered_map<uint32_t, ResponseCallback> pending_requests_;
     BroadcastCallback broadcast_callback_;

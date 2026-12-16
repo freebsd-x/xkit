@@ -33,7 +33,6 @@ void XBusClient::Call(const std::string& service, uint32_t opcode, std::span<con
     }
 
     shared::XBusMessage msg{};
-    msg.transaction_id_ = next_transaction_id_++;
     std::strncpy(msg.service_name_, service.c_str(), sizeof(msg.service_name_) - 1);
     msg.opcode_ = opcode;
     
@@ -41,8 +40,10 @@ void XBusClient::Call(const std::string& service, uint32_t opcode, std::span<con
         std::memcpy(msg.payload_, payload.data(), std::min(payload.size(), sizeof(msg.payload_)));
     }
 
-    if (callback) {
-        pending_requests_[msg.transaction_id_] = std::move(callback);
+    {
+        std::lock_guard<std::mutex> lk(pending_mu_);
+        msg.transaction_id_ = next_transaction_id_++;
+        if (callback) pending_requests_[msg.transaction_id_] = std::move(callback);
     }
 
     std::span<const uint8_t> msg_span(reinterpret_cast<const uint8_t*>(&msg), sizeof(msg));
@@ -73,14 +74,15 @@ bool XBusClient::HandleIncoming(const std::span<const uint8_t>& data, xserver::U
         // is consumed here; anything after a non-matching frame falls through.
         if (msg->magic_ != shared::XBUS_MAGIC) break;
 
-        auto it = pending_requests_.find(msg->transaction_id_);
-        if (it != pending_requests_.end()) {
-            // Move the callback out before invoking: a reply handler may itself
-            // issue new Calls (mutating pending_requests_), so we must not hold
-            // an iterator into the map across the call.
-            auto cb = std::move(it->second);
-            pending_requests_.erase(it);
-            cb(*msg);
+        // Taken out before it's invoked: a reply handler may itself issue new Calls
+        // (which change the map, under the lock).
+        decltype(pending_requests_)::node_type reply;
+        {
+            std::lock_guard<std::mutex> lk(pending_mu_);
+            reply = pending_requests_.extract(msg->transaction_id_);
+        }
+        if (reply) {
+            reply.mapped()(*msg);
         } else if (broadcast_callback_) {
             broadcast_callback_(*msg);
         }

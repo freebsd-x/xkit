@@ -15,7 +15,9 @@
 
 #include <sys/socket.h>
 #include <unistd.h>
+#include <atomic>
 #include <cstring>
+#include <thread>
 #include <vector>
 
 using fbx::shared::XBusMessage;
@@ -167,4 +169,34 @@ TEST(XBusFramingTest, ReplyHandlerMayIssueNewCallWithoutCorruption) {
 
     EXPECT_TRUE(lc.client->HandleIncoming(makeCoalesced({1, 2})));
     EXPECT_EQ(fired, 2);
+}
+
+// Any thread may Call while the UI's takes the replies: the list of those waited for had no
+// lock, and the shell, which called every second from a thread of its own, crashed at times.
+TEST(XBusFramingTest, CallsFromThreadsWhileRepliesCome) {
+    int sv[2];
+    ASSERT_EQ(::socketpair(AF_UNIX, SOCK_SEQPACKET, 0, sv), 0);
+    constexpr int kThreads = 3, kCalls = 4000;
+    XBusClient c(std::make_shared<fbx::xserver::IpcSocket>(fbx::xserver::UniqueFd(sv[0])));
+    std::atomic<int> called{0}, replied{0};
+    std::vector<std::thread> callers;
+    for (int t = 0; t < kThreads; ++t)
+        callers.emplace_back([&] {
+            for (int i = 0; i < kCalls; ++i) {
+                // (With the socket's buffer full, a message can come in two parts.)
+                while (called - replied > 100) std::this_thread::yield();
+                ++called;
+                c.Call("svc", 1, {}, [&](const XBusMessage&) { ++replied; });
+            }
+        });
+    // Each request, sent back as its own reply.
+    std::vector<uint8_t> buf(sizeof(XBusMessage));
+    for (int i = 0; i < kThreads * kCalls; ++i) {
+        const ssize_t n = ::recv(sv[1], buf.data(), buf.size(), 0);
+        ASSERT_EQ(n, static_cast<ssize_t>(sizeof(XBusMessage)));
+        EXPECT_TRUE(c.HandleIncoming(buf));
+    }
+    for (auto& t : callers) t.join();
+    EXPECT_EQ(replied, kThreads * kCalls);
+    ::close(sv[1]);
 }
