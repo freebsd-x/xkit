@@ -24,6 +24,15 @@ void closeMediaFd(AVFormatContext*& ctx) noexcept;
                                  uint32_t& width, uint32_t& height, std::string& error,
                                  uint32_t max_dim = 4096) noexcept;
 
+// All the pictures of a moving one (GIF, WebP, PNG), each with how long it's shown; a
+// still one gives one. Stops when they're `max_bytes` together. `whole`: how large it is in the
+// file, upright, if they've been scaled down to fit max_dim.
+struct ImageFrame { std::vector<uint8_t> rgba; int ms = 100; };
+[[nodiscard]] bool decodeMovingImageFd(int fd, const std::string& name, std::vector<ImageFrame>& frames,
+                                       uint32_t& width, uint32_t& height, std::string& error,
+                                       uint32_t max_dim = 2048, size_t max_bytes = 384u << 20,
+                                       uint32_t* whole_width = nullptr, uint32_t* whole_height = nullptr) noexcept;
+
 // A picture turned and mirrored as its file says to show it (a phone's photo or video,
 // taken sideways): `matrix` is FFmpeg's display matrix. Quarter turns and mirrorings
 // only; anything else leaves it as it is. True if width and height changed places.

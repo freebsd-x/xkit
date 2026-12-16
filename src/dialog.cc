@@ -1,20 +1,56 @@
 #include "xkit/dialog.h"
 #include "xkit/overlay.h"
 #include "xkit/widget.h"
+#include "xkit/render_node.h"
 #include "xkit/theme.h"
 
+#include <algorithm>
 #include <memory>
+#include <string>
 #include <utility>
 
 namespace fbx::xkit {
+
+namespace {
+
+// `text` in lines no wider than `width`: between words, or within one that's longer.
+std::shared_ptr<Widget> lines(const std::string& text, float size, float width) {
+    const auto fits = [&](const std::string& s) { return fbx::xrender::FontManager::measureText(s, size * textScale(), "", fbx::xrender::FontWeight::Regular, fbx::xrender::FontStyle::Normal) <= width; };
+    auto column = std::make_shared<FlexColumn>();
+    column->setGap(size * 0.35f);
+    std::string line;
+    const auto end = [&] { column->addChild(std::make_shared<TextWidget>(std::exchange(line, {}), size)); };
+    for (size_t at = 0; at < text.size();) {
+        if (text[at] == '\n') { end(); ++at; continue; }
+        size_t to = text.find_first_of(" \n", at + 1);
+        if (to == std::string::npos) to = text.size();
+        std::string word = text.substr(at, to - at);
+        at = to;
+        if (fits(line + word)) { line += word; continue; }
+        if (!line.empty()) { end(); if (word.starts_with(' ')) word.erase(0, 1); }
+        while (!fits(word)) {
+            size_t n = word.size();
+            while (n > 1 && !fits(word.substr(0, n))) { do --n; while (n > 1 && (static_cast<unsigned char>(word[n]) & 0xC0) == 0x80); }
+            line = word.substr(0, n);
+            word.erase(0, n);
+            end();
+        }
+        line = word;
+    }
+    if (!line.empty() || column->children().empty()) end();
+    return column;
+}
+
+}  // namespace
 
 uint64_t Dialog::show(const std::string& title, const std::string& message,
                       std::vector<DialogAction> actions) noexcept {
     const Theme& th = ThemeManager::getInstance().getCurrentTheme();
     auto id_holder = std::make_shared<uint64_t>(0);
 
-    auto title_w = std::make_shared<TextWidget>(title, 17.0f);
-    auto msg_w = std::make_shared<TextWidget>(message, 13.0f);
+    const float width = 440.0f * std::max(1.0f, textScale()), inside = width - 40.0f;
+    auto title_w = lines(title, 17.0f, inside);
+    auto msg_w = lines(message, 13.0f, inside);
 
     // Action buttons, right-aligned along the bottom.
     std::vector<std::shared_ptr<Widget>> btns;
@@ -35,6 +71,7 @@ uint64_t Dialog::show(const std::string& title, const std::string& message,
 
     auto card = std::make_shared<FlexColumn>(std::vector<std::shared_ptr<Widget>>{
         title_w, msg_w, btn_row});
+    card->setFixedSize(width, 0);
     card->setGap(12.0f);
     card->setPadding(20.0f);
     card->setBackgroundColor(th.surface);

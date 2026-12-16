@@ -10,6 +10,7 @@ extern "C" {
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <new>
 #include <sys/stat.h>
@@ -90,8 +91,44 @@ void closeMediaFd(AVFormatContext*& ctx) noexcept {
     }
 }
 
-bool decodeImageFd(int fd, const std::string& name, std::vector<uint8_t>& rgba, uint32_t& width,
-                   uint32_t& height, std::string& error, uint32_t max_dim) noexcept {
+static bool takePicture(const AVFrame* frame, uint32_t& width, uint32_t& height, std::string& error, uint32_t max_dim, AVRational base,
+                        const std::function<bool(std::vector<uint8_t>&&, int64_t ms)>& each, bool& more, uint32_t (&whole)[2]) {
+    if (frame->width <= 0 || frame->height <= 0) { error = "the image data is damaged"; return false; }
+    const auto src_w = static_cast<uint32_t>(frame->width);
+    const auto src_h = static_cast<uint32_t>(frame->height);
+    whole[0] = src_w;
+    whole[1] = src_h;
+    const double scale = std::min(1.0, static_cast<double>(max_dim) / std::max(src_w, src_h));
+    width  = std::max(1u, static_cast<uint32_t>(src_w * scale));
+    height = std::max(1u, static_cast<uint32_t>(src_h * scale));
+
+    SwsContext* sws = sws_getContext(static_cast<int>(src_w), static_cast<int>(src_h),
+                                     static_cast<AVPixelFormat>(frame->format),
+                                     static_cast<int>(width), static_cast<int>(height), AV_PIX_FMT_RGBA,
+                                     SWS_BILINEAR, nullptr, nullptr, nullptr);
+    if (!sws) { error = "unsupported pixel format"; return false; }
+    // Room past the image: swscale's vector loops may write beyond a line's end, and
+    // its last line's overrun went into whatever the heap had next (a page's script
+    // values, overwritten by a row of a 34-pixel avatar: tistory.com's crashes).
+    std::vector<uint8_t> rgba;
+    const size_t image_bytes = static_cast<size_t>(width) * height * 4;
+    rgba.assign(image_bytes + static_cast<size_t>(width) * 4 * 2 + 256, 0);
+    uint8_t* dst[4] = {rgba.data(), nullptr, nullptr, nullptr};
+    int dst_stride[4] = {static_cast<int>(width * 4), 0, 0, 0};
+    const int rows = sws_scale(sws, frame->data, frame->linesize, 0, static_cast<int>(src_h), dst, dst_stride);
+    sws_freeContext(sws);
+    rgba.resize(image_bytes);
+    if (rows <= 0) { error = "unsupported pixel format"; return false; }
+    if (const AVFrameSideData* side = av_frame_get_side_data(frame, AV_FRAME_DATA_DISPLAYMATRIX); side && side->size >= 9 * sizeof(int32_t))
+        if (applyDisplayMatrix(reinterpret_cast<const int32_t*>(side->data), rgba, width, height)) std::swap(whole[0], whole[1]);
+    const int64_t ticks = frame->duration;
+    more = each(std::move(rgba), ticks > 0 && base.den > 0 ? av_rescale_q(ticks, base, AVRational{1, 1000}) : 0);
+    return true;
+}
+
+// Every picture in the file up to what `each` lets through (false: enough).
+static bool decodePictures(int fd, const std::string& name, uint32_t& width, uint32_t& height, std::string& error, uint32_t max_dim,
+                           uint32_t (&whole)[2], const std::function<bool(std::vector<uint8_t>&&, int64_t ms)>& each) noexcept {
     AVFormatContext* fmt = openMediaFd(fd, name);
     if (!fmt) { error = "not a readable image"; return false; }
     struct Done {
@@ -121,10 +158,15 @@ bool decodeImageFd(int fd, const std::string& name, std::vector<uint8_t>& rgba, 
         return false;
     }
 
-    bool have = false, flushed = false;
-    while (!have) {
+    bool have = false, flushed = false, more = true;
+    while (more) {
         const int rc = avcodec_receive_frame(done.codec, done.frame);
-        if (rc == 0) { have = true; break; }
+        if (rc == 0) {
+            // (One damaged after others: those before it are what there is.)
+            if (!takePicture(done.frame, width, height, error, max_dim, fmt->streams[stream]->time_base, each, more, whole)) return have;
+            have = true;
+            continue;
+        }
         if (rc != AVERROR(EAGAIN) || flushed) break;
         if (av_read_frame(fmt, done.packet) < 0) {
             avcodec_send_packet(done.codec, nullptr);
@@ -134,36 +176,35 @@ bool decodeImageFd(int fd, const std::string& name, std::vector<uint8_t>& rgba, 
         if (done.packet->stream_index == stream) avcodec_send_packet(done.codec, done.packet);
         av_packet_unref(done.packet);
     }
-    if (!have || done.frame->width <= 0 || done.frame->height <= 0) {
-        error = "the image data is damaged";
-        return false;
-    }
+    if (!have) error = "the image data is damaged";
+    return have;
+}
 
-    const auto src_w = static_cast<uint32_t>(done.frame->width);
-    const auto src_h = static_cast<uint32_t>(done.frame->height);
-    const double scale = std::min(1.0, static_cast<double>(max_dim) / std::max(src_w, src_h));
-    width  = std::max(1u, static_cast<uint32_t>(src_w * scale));
-    height = std::max(1u, static_cast<uint32_t>(src_h * scale));
+bool decodeImageFd(int fd, const std::string& name, std::vector<uint8_t>& rgba, uint32_t& width,
+                   uint32_t& height, std::string& error, uint32_t max_dim) noexcept {
+    uint32_t whole[2] = {};
+    return decodePictures(fd, name, width, height, error, max_dim, whole, [&](std::vector<uint8_t>&& p, int64_t) { rgba = std::move(p); return false; });
+}
 
-    SwsContext* sws = sws_getContext(static_cast<int>(src_w), static_cast<int>(src_h),
-                                     static_cast<AVPixelFormat>(done.frame->format),
-                                     static_cast<int>(width), static_cast<int>(height), AV_PIX_FMT_RGBA,
-                                     SWS_BILINEAR, nullptr, nullptr, nullptr);
-    if (!sws) { error = "unsupported pixel format"; return false; }
-    // Room past the image: swscale's vector loops may write beyond a line's end, and
-    // its last line's overrun went into whatever the heap had next (a page's script
-    // values, overwritten by a row of a 34-pixel avatar: tistory.com's crashes).
-    const size_t image_bytes = static_cast<size_t>(width) * height * 4;
-    rgba.assign(image_bytes + static_cast<size_t>(width) * 4 * 2 + 256, 0);
-    uint8_t* dst[4] = {rgba.data(), nullptr, nullptr, nullptr};
-    int dst_stride[4] = {static_cast<int>(width * 4), 0, 0, 0};
-    const int rows = sws_scale(sws, done.frame->data, done.frame->linesize, 0, static_cast<int>(src_h), dst, dst_stride);
-    sws_freeContext(sws);
-    rgba.resize(image_bytes);
-    if (rows <= 0) { error = "unsupported pixel format"; return false; }
-    if (const AVFrameSideData* side = av_frame_get_side_data(done.frame, AV_FRAME_DATA_DISPLAYMATRIX); side && side->size >= 9 * sizeof(int32_t))
-        (void)applyDisplayMatrix(reinterpret_cast<const int32_t*>(side->data), rgba, width, height);
-    return true;
+bool decodeMovingImageFd(int fd, const std::string& name, std::vector<ImageFrame>& frames, uint32_t& width, uint32_t& height,
+                         std::string& error, uint32_t max_dim, size_t max_bytes, uint32_t* whole_width, uint32_t* whole_height) noexcept {
+    frames.clear();
+    size_t bytes = 0;
+    uint32_t w = 0, h = 0, whole[2] = {};
+    return decodePictures(fd, name, w, h, error, max_dim, whole, [&](std::vector<uint8_t>&& p, int64_t ms) {
+        if (frames.empty()) {
+            width = w;
+            height = h;
+            if (whole_width) *whole_width = whole[0];
+            if (whole_height) *whole_height = whole[1];
+        }
+        else if (p.size() != frames.front().rgba.size()) return false;
+        bytes += p.size();
+        if (bytes > max_bytes && !frames.empty()) return false;
+        // (What says nothing, or too little to be seen, goes at ten a second, as browsers do.)
+        frames.push_back({std::move(p), ms > 10 ? static_cast<int>(std::min<int64_t>(ms, 60000)) : 100});
+        return true;
+    });
 }
 
 bool displayMatrixTurns(const int32_t* m) noexcept {

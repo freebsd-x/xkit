@@ -46,7 +46,8 @@ public:
     }
 
     // A file to write to, named by the user; created if new. Its old contents are
-    // kept until the app replaces them.
+    // kept until the app replaces them. `initialDir`: the folder to start in
+    // ("/home/me/Pictures"), a name to suggest ("notes.txt"), or both ("/home/me//a.txt").
     static void pickToSave(XBusClient& xbus, const std::string& title, const std::string& initialDir,
                            std::function<void(Picked)> done) {
         pick(xbus, shared::FileChooserOpcode::SaveFd, title, initialDir, std::move(done));

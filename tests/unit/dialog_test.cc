@@ -82,3 +82,21 @@ TEST_F(DialogTest, AlertHasSingleButton) {
     ASSERT_TRUE(row);
     EXPECT_EQ(row->childCount(), 1u);
 }
+
+// A text is one line as wide as it is: the box isn't, and nothing of a long one is lost.
+TEST_F(DialogTest, LongMessagesAreInLines) {
+    const std::string name(200, 'W'), message = "First line\nThe file " + name + " can't be replaced, because the disk it's on has no room left for it.";
+    Dialog::alert("A title that goes on and on, well past where the box it is shown in comes to its end", message);
+    auto card = std::dynamic_pointer_cast<FlexColumn>(OverlayManager::instance().overlays().back().content);
+    ASSERT_TRUE(card);
+    EXPECT_GT(card->fixedWidth(), 300);
+    auto title = std::dynamic_pointer_cast<FlexColumn>(card->childAt(0)), text = std::dynamic_pointer_cast<FlexColumn>(card->childAt(1));
+    ASSERT_TRUE(title && text);
+    EXPECT_GE(title->childCount(), 2u);
+    ASSERT_GE(text->childCount(), 4u);
+    std::string all;
+    for (size_t i = 0; i < text->childCount(); ++i) all += std::dynamic_pointer_cast<TextWidget>(text->childAt(i))->text();
+    EXPECT_EQ(std::dynamic_pointer_cast<TextWidget>(text->childAt(0))->text(), "First line");
+    const auto letters = [](std::string t) { std::erase_if(t, [](char c) { return c == ' ' || c == '\n'; }); return t; };
+    EXPECT_EQ(letters(all), letters(message));
+}
