@@ -526,7 +526,14 @@ public:
             rn->addChild(ce->getRenderNode());
             rn->placement_.push_back({s.anchor, s.preferred, s.centered, s.bottom, s.modal});
         }
-        for (auto& [ptr, e] : existing) e->unmount();
+        for (auto& [ptr, e] : existing) {
+            // What has the keyboard in it goes with it: the keys went on to a field
+            // that was gone, and to no shortcut.
+            if (const auto focused = XApplication::getFocusedElement(); focused && focused->getRenderNode())
+                for (auto n = focused->getRenderNode(); n; n = n->parent())
+                    if (n == e->getRenderNode()) { XApplication::requestFocus(nullptr); break; }
+            e->unmount();
+        }
         overlay_elements_ = std::move(rebuilt);
 
         if (content_element_) content_element_->syncState();

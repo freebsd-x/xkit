@@ -18,7 +18,7 @@ uint64_t showMenu(overlay::Rect anchor, std::vector<MenuItem> items) noexcept {
     rows.reserve(items.size());
     for (auto& it : items) {
         if (it.separator) {
-            rows.push_back(std::make_shared<DividerWidget>(1.0f));
+            if (!rows.empty()) rows.push_back(std::make_shared<DividerWidget>(1.0f));   // (nothing above it to part)
             continue;
         }
         auto cb = it.on_tap;
@@ -36,7 +36,7 @@ uint64_t showMenu(overlay::Rect anchor, std::vector<MenuItem> items) noexcept {
     card->setPadding(6.0f);
     card->setBackgroundColor(th.surface);
     card->setBorderRadius(8.0f);
-    card->setCrossAxisAlignment(CrossAxisAlignment::Stretch);
+    card->setCrossAxisAlignment(CrossAxisAlignment::Widest);
 
     OverlaySpec spec;
     spec.content   = std::move(card);

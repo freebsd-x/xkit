@@ -117,6 +117,7 @@ public:
             const Shown& s = shown(i);
             text(dl, s.text, 15.0f, o.x_ + textX(row), y, h, row.dim ? 0.45f : 1.0f);
             if (!s.detail.empty()) text(dl, s.detail, 12.0f, o.x_ + s.detail_x, y, h, 0.6f);
+            for (const auto& [cell, x] : s.cells) text(dl, cell, 12.0f, o.x_ + x, y, h, row.dim ? 0.35f : 0.7f);
             if (list->hasMenu()) text(dl, "⋯", 15.0f, o.x_ + size_.width_ - kMore / 2 - 6, y, h, 0.8f);
         });
     }
@@ -131,6 +132,7 @@ public:
             const float top = y - o.y_ + (h - 15.0f * textScale()) / 2;
             out.push_back({{textX(row), top}, s.text});
             if (!s.detail.empty()) out.push_back({{s.detail_x, top}, s.detail});
+            for (const auto& [cell, x] : s.cells) if (!cell.empty()) out.push_back({{x, top}, cell});
             if (list->hasMenu()) out.push_back({{size_.width_ - kMore / 2 - 6, top}, "⋯"});
         });
         return out;
@@ -144,7 +146,13 @@ public:
     }
 
 private:
-    struct Shown { std::string text, detail; float detail_x = 0.0f; };
+    struct Shown { std::string text, detail; float detail_x = 0.0f; std::vector<std::pair<std::string, float>> cells; };
+
+    [[nodiscard]] float columnsWidth() const noexcept {
+        float w = 0.0f;
+        for (const auto& c : list->columns()) w += c.width * textScale();
+        return w;
+    }
 
     // The rows in the window (the scroll view's offset is in o).
     template <typename F>
@@ -170,13 +178,25 @@ private:
         if (fresh) {
             const ListRow& row = list->rows()[i];
             Shown& s = it->second;
-            const float room = std::max(20.0f, size_.width_ - textX(row) - moreWidth() - 8.0f);
+            const float columns = columnsWidth(), end = size_.width_ - moreWidth();
+            const float room = std::max(20.0f, end - columns - textX(row) - 8.0f);
+            float x = end - columns;
+            for (size_t k = 0; k < list->columns().size(); ++k) {
+                const ListColumn& c = list->columns()[k];
+                const float cw = c.width * textScale();
+                if (k < row.cells.size() && !row.cells[k].empty()) {
+                    std::string cell = fitted(row.cells[k], 12.0f * textScale(), cw - 16.0f);
+                    const float w = widthOf(cell, 12.0f * textScale());
+                    s.cells.emplace_back(std::move(cell), c.right ? x + cw - 8.0f - w : x + 8.0f);
+                }
+                x += cw;
+            }
             float taken = 0.0f;
             if (!row.detail.empty()) {
                 s.detail = fitted(row.detail, 12.0f * textScale(), room * 0.45f);
                 const float w = widthOf(s.detail, 12.0f * textScale());
                 taken = w + 16.0f;
-                s.detail_x = size_.width_ - moreWidth() - 8.0f - w;
+                s.detail_x = end - columns - 8.0f - w;
             }
             s.text = fitted(row.text, 15.0f * textScale(), room - taken);
         }
@@ -201,6 +221,24 @@ private:
             case ListRow::Icon::File:
                 rect(dl, x + 3, mid - 9, 16, 19, {0.66f, 0.68f, 0.72f, 1}, 2.5f);
                 for (int i = 0; i < 3; ++i) rect(dl, x + 6, mid - 4 + 4.0f * static_cast<float>(i), i == 2 ? 6 : 10, 1.5f, {0.50f, 0.52f, 0.57f, 1});
+                break;
+            case ListRow::Icon::Home:
+                // (The roof a pixel of the screen at a time: in five steps it was a staircase.)
+                for (float d = 1.0f / std::max(1.0f, displayScale()), y = 0; y < 10; y += d)
+                    rect(dl, x + 10 - y, mid - 9 + y, 2 + 2 * y, d, {0.38f, 0.67f, 0.95f, 1});
+                rect(dl, x + 3, mid + 1, 16, 8, {0.27f, 0.56f, 0.86f, 1}, 1.5f);
+                rect(dl, x + 9, mid + 4, 4, 5, {0.12f, 0.17f, 0.27f, 1});
+                break;
+            case ListRow::Icon::Trash:
+                rect(dl, x + 8, mid - 10, 6, 2, {0.66f, 0.68f, 0.72f, 1}, 1);
+                rect(dl, x + 3, mid - 8, 16, 2.5f, {0.66f, 0.68f, 0.72f, 1}, 1);
+                rect(dl, x + 5, mid - 4.5f, 12, 13.5f, {0.66f, 0.68f, 0.72f, 1}, 2);
+                for (int i = 0; i < 3; ++i) rect(dl, x + 7.5f + 3.0f * static_cast<float>(i), mid - 2, 1, 8.5f, {0.36f, 0.38f, 0.43f, 1});
+                break;
+            case ListRow::Icon::Past:                            // one behind the other
+                rect(dl, x + 6, mid - 9, 15, 11, {0.36f, 0.50f, 0.66f, 1}, 2);
+                rect(dl, x + 3, mid - 5, 15, 11, {0.46f, 0.62f, 0.80f, 1}, 2);
+                rect(dl, x, mid - 1, 15, 11, {0.62f, 0.78f, 0.95f, 1}, 2);
                 break;
             case ListRow::Icon::Drive:
                 rect(dl, x, mid - 7, 22, 14, {0.66f, 0.68f, 0.72f, 1}, 3);
@@ -232,7 +270,10 @@ public:
         node().list = std::static_pointer_cast<ListViewWidget>(widget_);
         props();
     }
-    void unmount() noexcept override { parent_.reset(); }
+    void unmount() noexcept override {
+        list().setRowAtHook(nullptr);
+        parent_.reset();
+    }
 
     void syncState() noexcept override {
         if (version_ != list().version()) {          // other rows: what was pressed isn't there now
@@ -279,17 +320,19 @@ private:
         renderNode_->setFlexGrow(widget_->flexGrow());
         renderNode_->setVisibility(widget_->isVisible());
         renderNode_->setAccessibilityLabel(widget_->accessibilityLabel());
+        list().setRowAtHook([this](float x, float y) { return at(x, y); });
     }
 
     // The row under the pointer.
-    size_t under(const shared::InputMessage& e) const noexcept {
+    size_t under(const shared::InputMessage& e) const noexcept { return at(static_cast<float>(e.value_a_), static_cast<float>(e.value_b_)); }
+    size_t at(float wx, float wy) const noexcept {
         const Offset o = renderNode_->getAbsoluteOffset();
-        const float x = static_cast<float>(e.value_a_) - o.x_, y = static_cast<float>(e.value_b_) - o.y_;
+        const float x = wx - o.x_, y = wy - o.y_;
         if (x < 0 || x > renderNode_->getSize().width_) return kNone;
         for (auto p = renderNode_->parent(); p; p = p->parent())   // scrolled out of sight isn't there
             if (dynamic_cast<RenderScrollView*>(p.get())) {
-                const float top = p->getAbsoluteOffset().y_, at = static_cast<float>(e.value_b_);
-                if (at < top || at >= top + p->getSize().height_) return kNone;
+                const float top = p->getAbsoluteOffset().y_;
+                if (wy < top || wy >= top + p->getSize().height_) return kNone;
             }
         return node().rowAt(y);
     }
@@ -324,7 +367,9 @@ private:
         XApplication::requestFrame();
         const bool shift = e.modifiers_ & 1u, ctrl = e.modifiers_ & 2u;
         auto& l = list();
-        if (shift) {
+        if (l.plain()) {
+            l.open(row);
+        } else if (shift) {
             const size_t from = anchor_ != kNone ? anchor_ : l.current() != kNone ? l.current() : row;
             l.setCurrent(row);
             anchor_ = from;
@@ -353,13 +398,14 @@ private:
         // Its own when it has the keyboard, and when nothing has; behind a dialog or a
         // menu, never.
         const auto focused = XApplication::getFocusedElement();
-        if (focused && focused.get() != this) return false;
+        if (list().plain() ? focused.get() != this : focused && focused.get() != this) return false;
         for (const auto& o : OverlayManager::instance().overlays()) if (o.interactive) return false;
         if (e.modifiers_ & (4u | 8u)) return false;
         auto& l = list();
         const size_t n = l.rows().size(), at = l.current();
         if (n == 0) return false;
         const bool shift = e.modifiers_ & 1u, ctrl = e.modifiers_ & 2u;
+        if (l.plain() && (e.value_a_ == 57 || e.value_a_ == 30 || e.value_a_ == 1)) return false;   // nothing to pick
         const auto keep = shared_from_this();
         const RenderScrollView* view = scrollViewAround(renderNode_.get());
         const size_t page = view ? std::max<size_t>(1, static_cast<size_t>(view->getSize().height_ / RenderListView::rowHeight()) - 1) : n;
@@ -391,7 +437,7 @@ private:
             default: return false;
         }
         if (to != kNone) {
-            if (shift) {
+            if (shift && !l.plain()) {
                 if (anchor_ == kNone || !l.pickedCount()) anchor_ = at == kNone ? to : at;
                 l.pickRange(anchor_, to);
             } else {

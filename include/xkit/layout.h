@@ -38,6 +38,7 @@ enum class CrossAxisAlignment {
     Center,       // center on cross axis
     End,          // align to end of cross axis
     Stretch,      // force children to fill the cross axis
+    Widest,       // all as wide as the widest one: a menu, which fills nothing
 };
 
 struct Size {

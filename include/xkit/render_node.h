@@ -474,6 +474,18 @@ protected:
         auto mcs  = [axis](const RenderNode* c) { return axis == 0 ? c->margin_top_    : c->margin_left_;   };
         auto mce  = [axis](const RenderNode* c) { return axis == 0 ? c->margin_bottom_ : c->margin_right_;  };
 
+        if (cross_align == CrossAxisAlignment::Widest) {
+            // Stretched, to what the widest of them needs. (One that would fill whatever
+            // it's given, a divider, has no say.)
+            float widest = 0.0f;
+            for (const auto& c : children) {
+                const float own = crossOf(c->layout({0.0f, kUnbounded, 0.0f, kUnbounded})) + mcs(c.get()) + mce(c.get());
+                if (own < 50000.0f) widest = std::max(widest, own);
+            }
+            avail_cross = std::min(avail_cross, widest);
+            cross_align = CrossAxisAlignment::Stretch;
+        }
+
         // ── Pass 1: layout non-flexible children ─────────────────────────────
         float total_flex_grow = 0.0f;
         float total_static_main = 0.0f; // sum of non-flexible main sizes + all margins
@@ -629,6 +641,7 @@ protected:
                     cross_pos = padding + align_cross - child_cross - mce(c);
                     break;
                 case CrossAxisAlignment::Stretch:
+                case CrossAxisAlignment::Widest:
                     cross_pos = padding + mcs(c);
                     break;
             }

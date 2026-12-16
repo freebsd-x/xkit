@@ -183,6 +183,18 @@ TEST(FlexLayout, ACentredRowInACentredColumnIsCentredOnce) {
     EXPECT_FLOAT_EQ(350, row->getOffset().x_ + child->getOffset().x_);
 }
 
+TEST(FlexLayout, WidestIsNoWiderThanItsWidest) {
+    auto col = std::make_shared<fbx::xkit::RenderFlexColumn>();
+    col->setCrossAxisAlignment(fbx::xkit::CrossAxisAlignment::Widest);
+    auto inner = std::make_shared<fbx::xkit::RenderFlexRow>();      // one that can be stretched
+    inner->addChild(sized(40, 20));
+    col->addChild(inner);
+    col->addChild(sized(120, 20));
+    const auto s = col->layout({0, 800, 0, 600});
+    EXPECT_FLOAT_EQ(120, s.width_);
+    EXPECT_FLOAT_EQ(120, inner->getSize().width_);
+}
+
 TEST(FlexLayout, GrowingChildrenShareWhatTheirBasesLeave) {
     auto row = std::make_shared<fbx::xkit::RenderFlexRow>();
     auto a = sized(0, 20), b = sized(0, 20), c = sized(100, 20);

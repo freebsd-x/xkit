@@ -118,7 +118,8 @@ The widget set:
   `ExpanderWidget`, `WrapRowWidget`, `AdaptiveWidget`.
 - Data: `TableWidget`, `ListTileWidget`, `TabBarWidget`, and for long lists
   `ListViewWidget` (`xkit/list_view.h`): only the rows in sight are drawn, with
-  picking several, keys and menus.
+  picking several, keys, menus and columns (`setColumns`). `setPlain(true)` makes
+  it a short list to choose from, at the side of a window.
 - Status: `ProgressBarWidget`, `SpinnerWidget`, `BadgeWidget`,
   `TooltipWidget`.
 - Graphics: `ImageWidget`, `DrawingSurfaceWidget`.

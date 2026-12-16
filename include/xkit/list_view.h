@@ -10,11 +10,19 @@
 namespace fbx::xkit {
 
 struct ListRow {
-    enum class Icon : uint8_t { None, File, Folder, Drive };
+    enum class Icon : uint8_t { None, File, Folder, Drive, Home, Trash, Past };
     std::string text;
     Icon        icon = Icon::None;
     std::string detail;        // at the right, dimmer
     bool        dim = false;   // (what's been cut)
+    std::vector<std::string> cells{};   // one for each column there is (setColumns)
+};
+
+// A column at the right of the rows: a size, a date. Its width is at text size 100%.
+struct ListColumn {
+    float width = 100.0f;
+    bool  right = false;       // ranged right, as numbers are
+    bool operator==(const ListColumn&) const = default;
 };
 
 // A long list of one-line rows: a folder's files. Only the rows in the window are
@@ -24,6 +32,10 @@ struct ListRow {
 // Shift+arrows all between; while any is picked a click picks too, which is how it
 // goes with a finger. Esc lets go of them. The right button, the "⋯" at the end of a
 // row and the Menu key are its menu.
+//
+// setPlain(true): a short list to choose from (places at the side of a window). Nothing
+// is picked, the app says which row is the current one, and it takes keys only when it
+// has been given them.
 class ListViewWidget : public Widget {
 public:
     static constexpr size_t kNone = static_cast<size_t>(-1);
@@ -33,6 +45,14 @@ public:
     // New rows: nothing's picked, and no row is the current one.
     void setRows(std::vector<ListRow> rows) noexcept;
     [[nodiscard]] const std::vector<ListRow>& rows() const noexcept { return rows_; }
+    // Between the name and the menu; the same ones again change nothing.
+    void setColumns(std::vector<ListColumn> columns) noexcept { if (columns != columns_) { columns_ = std::move(columns); ++version_; } }
+    [[nodiscard]] const std::vector<ListColumn>& columns() const noexcept { return columns_; }
+    void setPlain(bool b) noexcept { plain_ = b; }
+    [[nodiscard]] bool plain() const noexcept { return plain_; }
+    // The row at x, y in the window (where something was dropped), or kNone.
+    [[nodiscard]] size_t rowAt(float x, float y) const { return row_at_ ? row_at_(x, y) : kNone; }
+    void setRowAtHook(std::function<size_t(float, float)> f) noexcept { row_at_ = std::move(f); }
     void setDim(size_t row, bool dim) noexcept { if (row < rows_.size()) rows_[row].dim = dim; }
     [[nodiscard]] uint64_t version() const noexcept { return version_; }
 
@@ -72,6 +92,9 @@ private:
     std::vector<bool>    picked_;
     size_t count_ = 0, current_ = kNone;
     uint64_t version_ = 0;
+    std::vector<ListColumn> columns_;
+    bool plain_ = false;
+    std::function<size_t(float, float)> row_at_;
     size_t reveal_ = kNone;
     std::function<void(size_t)> on_open_;
     std::function<void(size_t, float, float)> on_menu_;

@@ -1,5 +1,6 @@
 // Unit tests for overlay placement geometry + the overlay-stack model.
 
+#include "xkit/application.h"
 #include "xkit/overlay.h"
 #include "xkit/overlay_layout.h"
 #include "xkit/render_node.h"
@@ -262,6 +263,38 @@ void paintContent(const std::shared_ptr<fbx::xkit::Widget>& w,
 }
 bool nearf(float a, float b, float e = 0.6f) { return std::abs(a - b) < e; }
 }  // namespace
+
+TEST(OverlayHostFocus, AClosedCardsFieldLosesTheKeyboard) {
+    OverlayManager::instance().dismissAll();
+    auto behind = std::make_shared<TextInputWidget>("behind"), field = std::make_shared<TextInputWidget>("name");
+    auto host = std::make_shared<OverlayHostWidget>(behind)->createElement();
+    host->mount(nullptr);
+    auto show = [&] {
+        OverlaySpec spec;
+        spec.content = std::make_shared<FlexColumn>(std::vector<std::shared_ptr<Widget>>{field});
+        const auto id = OverlayManager::instance().show(std::move(spec));
+        host->syncState();
+        return id;
+    };
+    auto inside = [&](size_t child) {                         // the field in the host's nth child
+        auto n = host->getRenderNode()->children()[child];
+        while (!std::dynamic_pointer_cast<TextInputWidget>(n->getOwnerElement() ? n->getOwnerElement()->sourceWidget() : nullptr)) n = n->children().at(0);
+        return n->getOwnerElement();
+    };
+    auto id = show();
+    XApplication::requestFocus(inside(1));
+    OverlayManager::instance().dismiss(id);
+    host->syncState();
+    EXPECT_EQ(nullptr, XApplication::getFocusedElement());
+    id = show();                                              // one that's elsewhere keeps it
+    const auto there = inside(0);
+    XApplication::requestFocus(there);
+    OverlayManager::instance().dismiss(id);
+    host->syncState();
+    EXPECT_EQ(there, XApplication::getFocusedElement());
+    XApplication::requestFocus(nullptr);
+    host->unmount();
+}
 
 TEST(OverlayRender, ModalHostPaintsFullViewportScrim) {
     auto host    = std::make_shared<RenderOverlayHost>();

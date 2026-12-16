@@ -152,6 +152,46 @@ TEST(ListView, Keys) {
     EXPECT_EQ(f.list->pickedCount(), 49u);
 }
 
+TEST(ListView, Columns) {
+    Fixture f(2);
+    f.list->setRows({{"a long name that has to make room for what is beside it.txt", ListRow::Icon::File, {}, false, {"1.2 MB", "2026-12-16 14:05"}},
+                     {"b", ListRow::Icon::Folder, "~/x", false, {"", "2025-01-02 03:04"}}});
+    f.frame();
+    const size_t whole = f.el->getRenderNode()->children()[0]->visibleLines()[0].text.size();
+    f.list->setColumns({{80.0f, true}, {130.0f, false}});
+    f.frame();
+    const auto lines = f.el->getRenderNode()->children()[0]->visibleLines();
+    auto x = [&](const std::string& s) {
+        for (const auto& l : lines) if (l.text == s) return l.at.x_;
+        ADD_FAILURE() << s << " isn't shown";
+        return 0.0f;
+    };
+    EXPECT_LT(lines[0].text.size(), whole);                         // the name made room
+    EXPECT_LT(x("1.2 MB"), 400.0f - 44.0f - 130.0f);                // before the date
+    EXPECT_FLOAT_EQ(400.0f - 44.0f - 130.0f + 8.0f, x("2026-12-16 14:05"));
+    EXPECT_FLOAT_EQ(x("2026-12-16 14:05"), x("2025-01-02 03:04"));
+    EXPECT_LT(x("~/x"), x("1.2 MB"));
+}
+
+TEST(ListView, PlainOnesJustOpen) {
+    Fixture f(5);
+    f.list->setPlain(true);
+    f.list->setCurrent(1);
+    f.click(3);
+    f.click(2, kCtrl);
+    EXPECT_EQ((std::vector<size_t>{3, 2}), f.opened);
+    EXPECT_EQ(0u, f.list->pickedCount());
+    EXPECT_EQ(1u, f.list->current());                               // the app's to say
+    XApplication::requestFocus(nullptr);
+    f.key(108);
+    EXPECT_EQ(1u, f.list->current());                               // not its keys
+    f.click(3);
+    f.key(108);
+    EXPECT_EQ(2u, f.list->current());
+    EXPECT_EQ(3u, f.list->rowAt(80.0f, 130.0f));                    // where a drop would go
+    EXPECT_EQ(ListViewWidget::kNone, f.list->rowAt(80.0f, 5000.0f));
+}
+
 TEST(ListView, NoKeysBehindADialog) {
     Fixture f(5);
     f.click(1, kCtrl);
