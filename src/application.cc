@@ -1,4 +1,5 @@
 #include "xrender/font_manager.h"
+#include "xkit/app_settings.h"
 #include "xkit/application.h"
 #include "xkit/overlay.h"
 #include "xkit/fetch.h"
@@ -1289,7 +1290,9 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
 
     // --- Main Application Loop ---
     while (true) {
+        AppSettings::tick();
         if (g_close_window) {   // closeWindow(): the window goes, then the app
+            AppSettings::flush();
             shared::RenderMessage bye{};
             bye.surface_id_ = my_surface_id;
             bye.status_ = shared::RenderMessageStatus::SurfaceClosed;
@@ -1390,6 +1393,7 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
                     if (rm->status_ == shared::RenderMessageStatus::SurfaceClosed &&
                         rm->surface_id_ == my_surface_id && !is_shell) {
                         LOG_INFO("Window closed — exiting.");
+                        AppSettings::flush();
                         return 0;
                     }
                     // Asked to close (we said kAsksToClose): "got it" at once, so the

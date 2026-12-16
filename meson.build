@@ -13,6 +13,7 @@ xkit_srcs = files(
   'src/xbus_client.cc',
   'src/fetch.cc',
   'src/clipboard.cc',
+  'src/app_settings.cc',
   'src/translator.cc',
   'src/a11y_phrasing.cc',
   'src/dialog.cc',

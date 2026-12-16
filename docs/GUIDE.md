@@ -152,6 +152,10 @@ file, a file passed with `--open`) has to be opened before then.
 - **Files.** Ask the user. `XFileDialog::pickToOpen` and `pickToSave` show the
   system's file picker and give the app back an open file: what the user
   chose, and nothing else. The template's Save button does this.
+- **Settings.** `AppSettings::save("zoom", "125")` and `AppSettings::load("zoom", got)`
+  (`xkit/app_settings.h`) keep small values between starts: yours alone, up to 64,
+  removed with the app. Not for documents. Your window's size and place are
+  remembered without you doing anything.
 - **Network.** `xkit::fetch(url, done)` (`xkit/fetch.h`) asks the compositor
   to fetch a URL. Name the hosts you need in the manifest:
   `"network": ["api.example.com"]`. The first time your app fetches, the user
