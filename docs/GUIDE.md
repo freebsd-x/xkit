@@ -122,6 +122,8 @@ The widget set:
 - Status: `ProgressBarWidget`, `SpinnerWidget`, `BadgeWidget`,
   `TooltipWidget`.
 - Graphics: `ImageWidget`, `DrawingSurfaceWidget`.
+  An SVG is drawn at the display's scale by itself. For a picture you draw (a page, a
+  chart), give `ImageWidget(w, h, source)`: it's asked for at each scale it's shown at.
 - Windows: `Dialog` (`alert`, `confirm`, `show`), menus (`xkit/menu.h`),
   toasts (`xkit/toast.h`).
 

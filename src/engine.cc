@@ -169,7 +169,7 @@ uint32_t VulkanEngine::devicePixels(int logical, float scale) noexcept {
 static float saneScale(float s) noexcept { return std::isfinite(s) && s >= 0.5f && s <= 4.0f ? s : 1.0f; }
 
 bool VulkanEngine::init(int w, int h, float scale) {
-    scale_ = saneScale(scale);
+    prefs::g_display_scale = scale_ = saneScale(scale);
     window_w_ = devicePixels(w, scale_);
     window_h_ = devicePixels(h, scale_);
     VkApplicationInfo ai{VK_STRUCTURE_TYPE_APPLICATION_INFO, nullptr, "xapp", 1, "xkit", 1, VK_API_VERSION_1_3};
@@ -364,7 +364,7 @@ bool VulkanEngine::resize(int lw, int lh, float scale) {
     scale = saneScale(scale);
     const uint32_t w = devicePixels(lw, scale), h = devicePixels(lh, scale);
     if (w == window_w_ && h == window_h_) {
-        if (scale != scale_) { scale_ = scale; have_last_frame_ = false; }   // (drawn again)
+        if (scale != scale_) { prefs::g_display_scale = scale_ = scale; have_last_frame_ = false; }   // (drawn again)
         return true;
     }
     RenderTarget fresh[kBufferCount];
@@ -380,7 +380,7 @@ bool VulkanEngine::resize(int lw, int lh, float scale) {
     }
     window_w_ = w;
     window_h_ = h;
-    scale_ = scale;
+    prefs::g_display_scale = scale_ = scale;
     ++generation_;
     current_buffer_ = last_painted_buffer_ = 0;
     have_last_frame_ = false;

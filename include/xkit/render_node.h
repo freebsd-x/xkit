@@ -17,6 +17,7 @@
 #include <span>
 #include <cstring>
 #include <cmath>
+#include <utility>
 
 namespace fbx::xkit {
 
@@ -32,6 +33,10 @@ inline bool  g_reduce_motion = false;
 }  // namespace prefs
 [[nodiscard]] inline float textScale() noexcept { return prefs::g_text_scale; }
 [[nodiscard]] inline bool reduceMotion() noexcept { return prefs::g_reduce_motion; }
+// The display's scale this window is drawn at (2 = 200%), set as it starts and when it
+// changes. Layout is in logical pixels; only what makes its own pixels needs to know.
+namespace prefs { inline float g_display_scale = 1.0f; }
+[[nodiscard]] inline float displayScale() noexcept { return prefs::g_display_scale; }
 // The text size setting (0 small, 1 normal, 2 large, 3 larger) as a factor.
 [[nodiscard]] inline float textScaleFor(uint32_t size) noexcept {
     constexpr float kScales[] = {0.875f, 1.0f, 1.25f, 1.5f};
@@ -1140,6 +1145,16 @@ public:
         : pixels_(std::move(pixels)), pixelWidth_(pw), pixelHeight_(ph),
           width_(width), height_(height), fitMode_(fit), imageId_(nextImageId()) {}
 
+    // The same picture in other pixels (drawn again for the display's scale), `density`
+    // of them to a logical one. It's shown as large as before.
+    void setPixels(std::vector<uint8_t> pixels, uint32_t pw, uint32_t ph, float density) noexcept {
+        pixels_ = std::move(pixels);
+        pixelWidth_ = pw;
+        pixelHeight_ = ph;
+        density_ = density > 0.0f ? density : 1.0f;
+        retireImageId(std::exchange(imageId_, nextImageId()));
+    }
+
     ~RenderImage() override { retireImageId(imageId_); }
 
     [[nodiscard]] Size performLayout(const Constraints& constraints) noexcept override {
@@ -1150,8 +1165,8 @@ public:
             return constraints.clamp({pixelWidth_ * scale, pixelHeight_ * scale});
         }
         if (fitMode_ == fbx::xkit::ImageFitMode::Center && pixelWidth_ > 0) {
-            return constraints.clamp({static_cast<float>(pixelWidth_),
-                                      static_cast<float>(pixelHeight_)});
+            return constraints.clamp({static_cast<float>(pixelWidth_) / density_,
+                                      static_cast<float>(pixelHeight_) / density_});
         }
         return constraints.clamp({width_, height_});
     }
@@ -1203,6 +1218,7 @@ private:
     std::vector<uint8_t>    pixels_;
     uint32_t                pixelWidth_, pixelHeight_;
     float                   width_, height_;
+    float                   density_{1.0f};
     fbx::xkit::ImageFitMode fitMode_;
     uint32_t                imageId_;
 };

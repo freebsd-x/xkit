@@ -3080,26 +3080,37 @@ public:
                 img_widget->pixelWidth(),
                 img_widget->pixelHeight(),
                 disp_w, disp_h, img_widget->fitMode());
+        } else if (img_widget->source()) {
+            auto node = std::make_shared<RenderImage>(std::vector<uint8_t>{}, 0, 0, img_widget->fixedWidth(),
+                                                      img_widget->fixedHeight(), img_widget->fitMode());
+            renderNode_ = node;
+            drawAtScale();
         } else {
             uint32_t tw = 64, th = 64;
             if (img_widget->hasFixedSize()) {
                 tw = static_cast<uint32_t>(img_widget->fixedWidth());
                 th = static_cast<uint32_t>(img_widget->fixedHeight());
             }
-            auto image_res = fbx::xrender::ImageDecoder::decode(
-                resolve_asset_path(img_widget->path()), tw, th);
+            path_ = resolve_asset_path(img_widget->path());
+            // A drawing (SVG) has the pixels it's asked for, so as many as the screen will
+            // show; a photo has its own.
+            const bool drawing = path_.ends_with(".svg");
+            drawn_scale_ = drawing ? displayScale() : 1.0f;
+            tw_ = tw; th_ = th;
+            auto image_res = fbx::xrender::ImageDecoder::decode(path_, devicePixels(tw), devicePixels(th));
+            if (!drawing || !image_res) path_.clear();
             if (image_res) {
                 auto& img_data = image_res.value();
                 // Use the widget's fixed size as display size (or the decoded size if no fixed size).
                 float disp_w = img_widget->hasFixedSize()
                     ? img_widget->fixedWidth()
-                    : static_cast<float>(img_data.width_);
+                    : static_cast<float>(img_data.width_) / drawn_scale_;
                 float disp_h = img_widget->hasFixedSize()
                     ? img_widget->fixedHeight()
-                    : static_cast<float>(img_data.height_);
-                renderNode_ = std::make_shared<RenderImage>(
-                    std::move(img_data.pixels_), img_data.width_, img_data.height_,
-                    disp_w, disp_h, img_widget->fitMode());
+                    : static_cast<float>(img_data.height_) / drawn_scale_;
+                auto node = std::make_shared<RenderImage>(std::vector<uint8_t>{}, 0, 0, disp_w, disp_h, img_widget->fitMode());
+                node->setPixels(std::move(img_data.pixels_), img_data.width_, img_data.height_, drawn_scale_);
+                renderNode_ = node;
             } else {
                 renderNode_ = std::make_shared<RenderBox>(static_cast<float>(tw), static_cast<float>(th));
             }
@@ -3109,6 +3120,34 @@ public:
     void mount(std::shared_ptr<Element> p) noexcept override { parent_ = p; renderNode_->setOwnerElement(shared_from_this()); }
     void update(std::shared_ptr<Widget> w) noexcept override { widget_ = w; apply_widget_props(renderNode_, widget_); }
     void unmount() noexcept override { parent_.reset(); }
+    // The display's scale changed: drawn again at it, or kept as it was if it can't be.
+    void syncState() noexcept override {
+        Element::syncState();
+        if (drawn_scale_ != displayScale() &&
+            (!path_.empty() || std::static_pointer_cast<ImageWidget>(widget_)->source())) drawAtScale();
+    }
+
+private:
+    [[nodiscard]] uint32_t devicePixels(uint32_t logical) const noexcept {
+        return std::max(1u, static_cast<uint32_t>(std::lround(static_cast<double>(logical) * drawn_scale_)));
+    }
+    void drawAtScale() noexcept {
+        drawn_scale_ = displayScale();
+        const auto node = std::dynamic_pointer_cast<RenderImage>(renderNode_);
+        if (!node) return;
+        if (const auto& source = std::static_pointer_cast<ImageWidget>(widget_)->source()) {
+            std::vector<uint8_t> rgba;
+            uint32_t w = 0, h = 0;
+            if (source(drawn_scale_, rgba, w, h) && w > 0 && h > 0 && rgba.size() >= std::size_t{w} * h * 4)
+                node->setPixels(std::move(rgba), w, h, drawn_scale_);
+        } else if (auto img = fbx::xrender::ImageDecoder::decode(path_, devicePixels(tw_), devicePixels(th_))) {
+            node->setPixels(std::move(img->pixels_), img->width_, img->height_, drawn_scale_);
+        }
+    }
+
+    std::string path_;            // a drawing's, which can be drawn at any scale
+    uint32_t    tw_{0}, th_{0};
+    float       drawn_scale_{1.0f};
 };
 std::shared_ptr<Element> ImageWidget::createElement() noexcept { return std::make_shared<ImageElement>(std::static_pointer_cast<ImageWidget>(shared_from_this())); }
 

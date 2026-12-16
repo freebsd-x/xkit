@@ -727,7 +727,15 @@ public:
     ImageWidget(std::vector<uint8_t> pixels, uint32_t w, uint32_t h) noexcept
         : pixels_(std::move(pixels)), pxw_(w), pxh_(h) {}
 
+    // A picture the app draws itself, `w` × `h` logical pixels large (a PDF's page).
+    // `source` draws it at `scale` of its pixels to a logical one: now, and again when
+    // the display's scale changes, so it's sharp at any. False: it couldn't.
+    using PixelSource = std::function<bool(float scale, std::vector<uint8_t>& rgba, uint32_t& w, uint32_t& h)>;
+    ImageWidget(float w, float h, PixelSource source) noexcept
+        : source_(std::move(source)) { setFixedSize(w, h); }
+
     [[nodiscard]] std::shared_ptr<Element> createElement() noexcept override;
+    [[nodiscard]] const PixelSource& source() const noexcept { return source_; }
     [[nodiscard]] const std::string& path()       const noexcept { return path_; }
     [[nodiscard]] bool               hasPixels()  const noexcept { return !pixels_.empty(); }
     [[nodiscard]] const std::vector<uint8_t>& pixels() const noexcept { return pixels_; }
@@ -740,6 +748,7 @@ private:
     std::vector<uint8_t> pixels_;
     uint32_t             pxw_{0};
     uint32_t             pxh_{0};
+    PixelSource          source_;
     ImageFitMode         fitMode_{ImageFitMode::Stretch};
 };
 
