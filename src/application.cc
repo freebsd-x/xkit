@@ -212,6 +212,14 @@ void XApplication::breathe() noexcept {
 
 void XApplication::addScroller(std::function<bool()> step) noexcept { g_scrollers.push_back(std::move(step)); }
 
+bool XApplication::stepScrollers() noexcept {
+    std::vector<std::function<bool()>> moving;
+    moving.swap(g_scrollers);
+    for (auto& step : moving)
+        if (step()) g_scrollers.push_back(std::move(step));
+    return !moving.empty();
+}
+
 void XApplication::wakeIn(double ms) noexcept {
     const auto at = std::chrono::steady_clock::now() + std::chrono::microseconds(static_cast<int64_t>(std::clamp(ms, 0.0, 60000.0) * 1000));
     if (!g_wake_at || at < *g_wake_at) g_wake_at = at;
@@ -1278,14 +1286,7 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
                 held.push_back(std::move(got));
             }
         }
-        std::vector<std::function<bool()>> moving;
-        moving.swap(g_scrollers);
-        bool any = false;
-        for (auto& step : moving) {
-            any = true;
-            if (step()) g_scrollers.push_back(std::move(step));
-        }
-        if (any) present(root);
+        if (stepScrollers()) present(root);
     };
 
     // --- Main Application Loop ---

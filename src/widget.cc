@@ -1145,7 +1145,7 @@ public:
         // Shift + wheel scrolls the table horizontally.
         if (event.type_ == shared::InputEventType::MouseWheel && (event.modifiers_ & 1u)) {
             auto hs = std::static_pointer_cast<RenderHScroll>(renderNode_);
-            hs->setScrollX(hs->getScrollX() - static_cast<float>(event.value_b_) * 40.0f);
+            hs->setScrollX(hs->getScrollX() - static_cast<float>(event.value_b_) / shared::kWheelNotch * 40.0f);
             return true;
         }
         if (event.type_ == shared::InputEventType::MouseMove ||
@@ -1507,7 +1507,9 @@ public:
         if (event.type_ == shared::InputEventType::MouseWheel) {
             // An impulse; it runs down by the time gone by (momentum), each frame and,
             // while something keeps the UI thread, in XApplication::breathe.
-            velocity_y_ += event.value_b_ * 60.0f;
+            // A notch (shared::kWheelNotch) goes kWheelTravel in all. (60 a unit went 500
+            // pixels, 7500 a notch: Quick Settings' end at once.)
+            velocity_y_ += static_cast<float>(event.value_b_) / shared::kWheelNotch * kWheelTravel * (1.0f - kDecay);
             glide();
             XApplication::requestFrame();
             return true;
@@ -1626,6 +1628,7 @@ private:
     bool moving_ = false;
     std::chrono::steady_clock::time_point last_{};
     static constexpr float kDecay = 0.88f;
+    static constexpr float kWheelTravel = 120.0f;   // pixels a notch of the wheel scrolls
     bool dragging_ = false;
     float grab_ = 0.0f;   // where on the thumb it was taken
     float velocity_y_{0.0f};
@@ -2558,7 +2561,7 @@ public:
         } else if (event.type_ == shared::InputEventType::MouseWheel && (event.modifiers_ & 1) && !linesNode().state().wrap) {
             auto& node = linesNode();                  // Shift+wheel: sideways
             const float most = std::max(node.scrollX(), node.widestShown() + kSideMargin - node.viewWidth());
-            node.setScrollX(std::min(node.scrollX() - static_cast<float>(event.value_b_) * 40.0f, std::max(0.0f, most)));
+            node.setScrollX(std::min(node.scrollX() - static_cast<float>(event.value_b_) / shared::kWheelNotch * 40.0f, std::max(0.0f, most)));
             XApplication::requestFrame();
             return true;
         } else if (event.type_ == shared::InputEventType::ImePreedit) {

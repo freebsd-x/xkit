@@ -113,6 +113,8 @@ public:
     static void breathe() noexcept;
     // Scroll views being scrolled step here (in breathe): false when it's come to rest.
     static void addScroller(std::function<bool()> step) noexcept;
+    // A step of each (true: some moved). The frame loop's; and a test's.
+    static bool stepScrollers() noexcept;
     // Called when the window has a new size, before anything is laid out at it: for what
     // isn't sized by layout (a canvas made of pixels, a page's scripts).
     static void setOnResize(std::function<void(int w, int h)> cb) noexcept;

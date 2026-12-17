@@ -6,6 +6,9 @@
 #include <cstring>
 #include <memory>
 #include <vector>
+#include <chrono>
+#include <thread>
+#include "xkit/application.h"
 
 namespace fbx::xkit::testing {
 namespace shared = fbx::shared;
@@ -205,6 +208,37 @@ TEST_F(ScrollViewTest, DraggingTheThumbScrolls) {
     EXPECT_TRUE(el->handleEvent(mouse(T::MouseButton, 395, 224, false)));   // let go
     (void)el->handleEvent(mouse(T::MouseMove, 395, 400, false));
     EXPECT_FLOAT_EQ(node->getScrollY(), 250.0f);                            // no longer dragging
+}
+
+// A notch of a mouse's wheel (kWheelNotch, 15 as libinput says) scrolls about 120 pixels:
+// it went 7500, and Quick Settings' Lock button came under the pointer at once.
+TEST_F(ScrollViewTest, ANotchOfTheWheelScrollsAFewLines) {
+    auto sv = std::make_shared<ScrollViewWidget>(std::make_shared<Spacer>(400, 5000));
+    auto el = sv->createElement();
+    el->mount(nullptr);
+    auto node = std::static_pointer_cast<RenderScrollView>(el->getRenderNode());
+    (void)node->layout({0, 400, 0, 500});
+    shared::InputMessage wheel{};
+    wheel.type_ = shared::InputEventType::MouseWheel;
+    wheel.value_b_ = shared::kWheelNotch;
+    EXPECT_TRUE(el->handleEvent(wheel));
+    for (int i = 0; i < 200 && XApplication::stepScrollers(); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(4));
+    EXPECT_GT(node->getScrollY(), 100.0f);
+    EXPECT_LE(node->getScrollY(), 120.5f);
+    // With Reduce Motion, all at once: just as far.
+    prefs::g_reduce_motion = true;
+    EXPECT_TRUE(el->handleEvent(wheel));
+    (void)XApplication::stepScrollers();
+    prefs::g_reduce_motion = false;
+    EXPECT_NEAR(node->getScrollY(), 120.0f + 120.0f, 20.0f);
+    // A touchpad's small moves (a fifth of a notch each) come to as much as a notch.
+    const float before = node->getScrollY();
+    wheel.value_b_ = 3;
+    for (int i = 0; i < 5; ++i) EXPECT_TRUE(el->handleEvent(wheel));
+    for (int i = 0; i < 200 && XApplication::stepScrollers(); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(4));
+    EXPECT_NEAR(node->getScrollY() - before, 120.0f, 20.0f);
 }
 
 TEST_F(ScrollViewTest, ClickingTheTrackMovesAPage) {
