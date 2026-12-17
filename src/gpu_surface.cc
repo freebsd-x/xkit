@@ -1,4 +1,5 @@
 #include "xkit/gpu_surface.h"
+#include "xserver/ipc_socket.h"
 #include "shared/protocol.h"
 #include <fcntl.h>
 #include <unistd.h>
@@ -181,7 +182,7 @@ bool XGpuSurface::beginFrame() noexcept {
     return true;
 }
 
-bool XGpuSurface::endFrame(int ipc_fd) noexcept {
+bool XGpuSurface::endFrame(const xserver::IpcSocket& socket) noexcept {
     // Flush all pending GL commands
     glFlush();
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -201,27 +202,14 @@ bool XGpuSurface::endFrame(int ipc_fd) noexcept {
     msg.height_     = height_;
     msg.stride_     = gbm_bo_get_stride(bo_);
 
-    // Send message + DMA-buf fd via SCM_RIGHTS
-    struct iovec iov { const_cast<fbx::shared::RenderMessage*>(&msg), sizeof(msg) };
-    char cmsg_buf[CMSG_SPACE(sizeof(int))];
-    struct msghdr mh{};
-    mh.msg_iov    = &iov;
-    mh.msg_iovlen = 1;
-    mh.msg_control    = cmsg_buf;
-    mh.msg_controllen = sizeof(cmsg_buf);
-    struct cmsghdr* cm = CMSG_FIRSTHDR(&mh);
-    cm->cmsg_level = SOL_SOCKET;
-    cm->cmsg_type  = SCM_RIGHTS;
-    cm->cmsg_len   = CMSG_LEN(sizeof(int));
-    std::memcpy(CMSG_DATA(cm), &dmabuf_fd, sizeof(int));
-
-    // MSG_EOR delimits the SEQPACKET record — without it this send coalesces
-    // with adjacent messages on the compositor socket (see IpcSocket::sendMessage).
-    ssize_t sent = sendmsg(ipc_fd, &mh, MSG_EOR);
+    // Message + DMA-buf fd via SCM_RIGHTS, by IpcSocket (MSG_EOR delimits the record; a
+    // part the kernel didn't take goes before anything else).
+    const auto sent = socket.sendMessage({reinterpret_cast<const uint8_t*>(&msg), sizeof(msg)}, dmabuf_fd);
     close(dmabuf_fd); // kernel keeps a reference once passed via SCM_RIGHTS
 
-    if (sent < 0) {
-        std::cerr << "[gpu_surface] sendmsg failed: " << strerror(errno) << "\n";
+    if (!sent) {
+        if (sent.error() == std::errc::resource_unavailable_try_again) return true;   // (full: this frame's skipped)
+        std::cerr << "[gpu_surface] sending the frame failed: " << sent.error().message() << "\n";
         return false;
     }
     return true;

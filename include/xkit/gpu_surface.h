@@ -9,7 +9,7 @@
 //   auto gpu = XGpuSurface::create(surface_id, width, height);
 //   gpu->beginFrame();
 //   // ... OpenGL ES draw calls ...
-//   gpu->endFrame(xbus_client); // sends DMA-buf fd to compositor
+//   gpu->endFrame(*socket); // sends DMA-buf fd to compositor
 //
 // Thread safety: not thread-safe; call from one render thread only.
 
@@ -24,6 +24,8 @@ typedef void*  EGLSurface;
 typedef void*  EGLConfig;
 struct gbm_device;
 struct gbm_bo;
+
+namespace fbx::xserver { class IpcSocket; }
 
 namespace fbx::xkit {
 
@@ -49,9 +51,11 @@ public:
     bool beginFrame() noexcept;
 
     // Flush GL commands, export the buffer as a DMA-buf fd, and send a
-    // FrameReady message to xserver via the IPC socket at `sock_path`.
-    // Returns true on success. The fd is consumed by xserver.
-    bool endFrame(int ipc_fd) noexcept;
+    // FrameReady message to xserver over `socket` (IpcSocket::sendMessage: a message
+    // the kernel takes only part of is still sent whole). Returns false if the
+    // compositor is gone; a frame refused while its socket is full is skipped (true).
+    // The fd is consumed by xserver.
+    bool endFrame(const xserver::IpcSocket& socket) noexcept;
 
     [[nodiscard]] uint32_t width()  const noexcept { return width_; }
     [[nodiscard]] uint32_t height() const noexcept { return height_; }
