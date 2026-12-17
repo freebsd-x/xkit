@@ -140,6 +140,17 @@ TEST_F(TextInputTest, EnterFiresOnSubmitNotOnChange) {
     EXPECT_EQ(change_count, 0);           // Enter must not be treated as an edit
 }
 
+// Home, End and Page Up/Down turn the page when no field has been chosen.
+TEST_F(TextInputTest, PageKeysAreNotAnUnchosenFields) {
+    XApplication::requestFocus(nullptr);
+    auto element = std::make_shared<TextInputWidget>("abc")->createElement();
+    for (const int key : {102, 104, 107, 109})
+        EXPECT_FALSE(element->handleEvent({ .type_ = shared::InputEventType::KeyPress, .value_a_ = key, .value_b_ = 1 })) << key;
+    (void)element->handleEvent({ .type_ = shared::InputEventType::MouseButton,
+                           .value_a_ = 1, .value_b_ = 1, .char_value_ = 1 });
+    EXPECT_TRUE(element->handleEvent({ .type_ = shared::InputEventType::KeyPress, .value_a_ = 107, .value_b_ = 1 }));
+}
+
 // A printable character is an edit: it fires onChange, never onSubmit.
 TEST_F(TextInputTest, PrintableCharFiresOnChangeNotSubmit) {
     auto w = std::make_shared<TextInputWidget>("");

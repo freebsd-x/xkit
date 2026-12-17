@@ -87,6 +87,21 @@ static bool g_fullscreen = false;
 static std::function<void(bool)> g_fullscreen_cb;
 static std::function<void(const std::string&)> g_open_cb;
 static std::string g_to_open;   // asked for before there was one to call
+
+// The time zone the user chose: the library reads a zone from its file, which a sandboxed
+// app can't open, so it's given the zone's rules. (Every thread asks by localtime_r.)
+static std::atomic<bool> g_hour12{true};
+static void followClock(const shared::XBusMessage& m) {
+    shared::TimezoneState st{};
+    std::memcpy(&st, m.payload_, sizeof(st));
+    g_hour12 = st.hour12_ != 0;
+    st.rules_[sizeof(st.rules_) - 1] = '\0';
+    const char* now = std::getenv("TZ");
+    if (!st.rules_[0] || (now && std::strcmp(now, st.rules_) == 0)) return;
+    ::setenv("TZ", st.rules_, 1);
+    ::tzset();
+}
+bool XApplication::hour12() noexcept { return g_hour12; }
 static std::function<void()> g_close_request_cb;   // set: we ask before closing (kAsksToClose)
 static std::function<void(bool)> g_shown_cb;
 static bool g_window_hidden = false;   // another tab of the group is in front: nothing drawn
@@ -471,6 +486,9 @@ static void clickElement(const std::shared_ptr<Element>& el) {
     (void)el->handleEvent(m);
     m.char_value_ = 0;
     (void)el->handleEvent(m);
+    // (The input loop lets go of the pointer after a real release; kept, the next real
+    // click would go to this field instead of what's under the pointer.)
+    XApplication::releasePointer();
 }
 
 // Focus the element (a field also starts editing), announce it, ring it.
@@ -1031,6 +1049,9 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
     };
     query_locale();
 
+    // The time zone the user chose, and how the clock is read.
+    if (g_xbus) g_xbus->Call("com.freebsdx.Timezone", static_cast<uint32_t>(shared::TimezoneOpcode::GetTZ), {}, [](const shared::XBusMessage& m) { followClock(m); });
+
     int sock_fd = shared_socket->fd();
     int flags = fcntl(sock_fd, F_GETFL, 0);
     fcntl(sock_fd, F_SETFL, flags | O_NONBLOCK);
@@ -1435,6 +1456,12 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
                         else g_to_open = what;
                         requestFrame();
                         continue;
+                    }
+                    // (The app may want to know as well: its broadcast goes on.)
+                    if (xm->magic_ == shared::XBUS_MAGIC && std::strcmp(xm->service_name_, "com.freebsdx.Timezone") == 0 &&
+                        xm->opcode_ == static_cast<uint32_t>(shared::TimezoneOpcode::TZChanged)) {
+                        followClock(*xm);
+                        requestFrame();
                     }
                     // LocaleChanged: repoint the Translator live. Strings created
                     // afterwards are localized; existing widgets keep their text

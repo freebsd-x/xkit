@@ -149,6 +149,9 @@ public:
     // snapped, its edge dragged): the widgets are laid out at the new size the next frame.
     static void windowSize(int& w, int& h) noexcept;
 
+    // Does the clock go to 12 (am, pm) or to 24? As it's set; on_init is too early to ask.
+    static bool hour12() noexcept;
+
     // Keyboard focus: move it to the next / previous control (as Tab /
     // Shift+Tab do), or to a given widget (a text field also starts editing).
     // focusWidget returns false if the widget isn't on screen.

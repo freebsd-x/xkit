@@ -16,6 +16,8 @@ struct ListRow {
     std::string detail;        // at the right, dimmer
     bool        dim = false;   // (what's been cut)
     std::vector<std::string> cells{};   // one for each column there is (setColumns)
+    std::string glyph{};       // a sign of the font for an icon, in the same place: "⚡"
+    std::string button{};      // at its very end, pressed by itself (setOnButton): "⏏"
 };
 
 // A column at the right of the rows: a size, a date. Its width is at text size 100%.
@@ -59,6 +61,9 @@ public:
     void setOnOpen(std::function<void(size_t)> f) noexcept { on_open_ = std::move(f); }
     // Its menu is wanted, at x, y in the window.
     void setOnMenu(std::function<void(size_t, float x, float y)> f) noexcept { on_menu_ = std::move(f); }
+    // The button at a row's end was pressed.
+    void setOnButton(std::function<void(size_t)> f) noexcept { on_button_ = std::move(f); }
+    void button(size_t row) const { if (on_button_ && row < rows_.size() && !rows_[row].button.empty()) on_button_(row); }
     void setOnPicked(std::function<void()> f) noexcept { on_picked_ = std::move(f); }
     // What a row is when it's dragged off (text/uri-list); nothing: it can't be.
     void setDragData(std::function<std::optional<std::string>(size_t)> f) noexcept { drag_data_ = std::move(f); }
@@ -97,6 +102,7 @@ private:
     std::function<size_t(float, float)> row_at_;
     size_t reveal_ = kNone;
     std::function<void(size_t)> on_open_;
+    std::function<void(size_t)> on_button_;
     std::function<void(size_t, float, float)> on_menu_;
     std::function<void()> on_picked_;
     std::function<std::optional<std::string>(size_t)> drag_data_;

@@ -93,6 +93,7 @@ public:
     [[nodiscard]] static float rowHeight() noexcept { return 40.0f * std::max(1.0f, textScale()); }
     [[nodiscard]] size_t count() const noexcept { return list->rows().size(); }
     [[nodiscard]] float moreWidth() const noexcept { return list->hasMenu() ? kMore : kSide; }
+    [[nodiscard]] float endWidth(const ListRow& row) const noexcept { return row.button.empty() ? moreWidth() : kMore; }
 
     [[nodiscard]] Size performLayout(const Constraints& c) noexcept override {
         const float w = c.max_width_ < 50000.0f ? c.max_width_ : 600.0f;
@@ -115,11 +116,13 @@ public:
             else if (i == hover) rect(dl, o.x_ + 4, y + 1, size_.width_ - 8, h - 2, {0.5f, 0.5f, 0.5f, 0.14f}, 6.0f);
             if (i == list->current()) rect(dl, o.x_ + 4, y + 10, 3, h - 20, theme.accent, 1.5f);
             icon(dl, row.icon, o.x_ + kSide, y + h / 2, row.dim ? 0.45f : 1.0f);
+            if (!row.glyph.empty()) text(dl, row.glyph, 16.0f, o.x_ + kSide, y, h, 0.85f);
             const Shown& s = shown(i);
             text(dl, s.text, 15.0f, o.x_ + textX(row), y, h, row.dim ? 0.45f : 1.0f);
             if (!s.detail.empty()) text(dl, s.detail, 12.0f, o.x_ + s.detail_x, y, h, 0.6f);
             for (const auto& [cell, x] : s.cells) text(dl, cell, 12.0f, o.x_ + x, y, h, row.dim ? 0.35f : 0.7f);
-            if (list->hasMenu()) text(dl, "⋯", 15.0f, o.x_ + size_.width_ - kMore / 2 - 6, y, h, 0.8f);
+            if (!row.button.empty()) text(dl, row.button, 14.0f, o.x_ + size_.width_ - kMore / 2 - 6, y, h, i == hover ? 1.0f : 0.7f);
+            else if (list->hasMenu()) text(dl, "⋯", 15.0f, o.x_ + size_.width_ - kMore / 2 - 6, y, h, 0.8f);
         });
     }
 
@@ -134,7 +137,8 @@ public:
             out.push_back({{textX(row), top}, s.text});
             if (!s.detail.empty()) out.push_back({{s.detail_x, top}, s.detail});
             for (const auto& [cell, x] : s.cells) if (!cell.empty()) out.push_back({{x, top}, cell});
-            if (list->hasMenu()) out.push_back({{size_.width_ - kMore / 2 - 6, top}, "⋯"});
+            if (!row.button.empty()) out.push_back({{size_.width_ - kMore / 2 - 6, top}, row.button});
+            else if (list->hasMenu()) out.push_back({{size_.width_ - kMore / 2 - 6, top}, "⋯"});
         });
         return out;
     }
@@ -169,7 +173,7 @@ private:
         }
     }
 
-    [[nodiscard]] static float textX(const ListRow& row) noexcept { return row.icon == ListRow::Icon::None ? kSide : kSide + 32.0f; }
+    [[nodiscard]] static float textX(const ListRow& row) noexcept { return row.icon == ListRow::Icon::None && row.glyph.empty() ? kSide : kSide + 32.0f; }
 
     // (Measured once for each width.)
     const Shown& shown(size_t i) const {
@@ -179,7 +183,7 @@ private:
         if (fresh) {
             const ListRow& row = list->rows()[i];
             Shown& s = it->second;
-            const float columns = columnsWidth(), end = size_.width_ - moreWidth();
+            const float columns = columnsWidth(), end = size_.width_ - endWidth(row);
             const float room = std::max(20.0f, end - columns - textX(row) - 8.0f);
             float x = end - columns;
             for (size_t k = 0; k < list->columns().size(); ++k) {
@@ -277,9 +281,10 @@ public:
     }
 
     void syncState() noexcept override {
-        if (version_ != list().version()) {          // other rows: what was pressed isn't there now
+        if (version_ != list().version()) {          // other rows, or the same ones again (a list that's kept up to date)
             version_ = list().version();
-            pressed_ = node().hover = kNone;
+            if (pressed_ != kNone && !samePressed()) pressed_ = kNone;
+            if (node().hover != kNone && node().hover >= list().rows().size()) node().hover = kNone;
             anchor_ = kNone;
         }
         Element::syncState();
@@ -316,6 +321,13 @@ private:
     ListViewWidget& list() const noexcept { return static_cast<ListViewWidget&>(*widget_); }
     RenderListView& node() const noexcept { return static_cast<RenderListView&>(*renderNode_); }
 
+    // Is what was pressed still there? (By its name and the first of its columns.)
+    bool samePressed() const noexcept {
+        if (pressed_ >= list().rows().size()) return false;
+        const ListRow& now = list().rows()[pressed_];
+        return now.text == pressed_row_.text && now.cells.size() == pressed_row_.cells.size() && (now.cells.empty() || now.cells[0] == pressed_row_.cells[0]);
+    }
+
     void props() {
         renderNode_->setCursor(CursorShape::Pointer);
         renderNode_->setFlexGrow(widget_->flexGrow());
@@ -349,6 +361,10 @@ private:
         XApplication::requestFocus(keep);
         XApplication::requestFrame();
         const float more = renderNode_->getAbsoluteOffset().x_ + renderNode_->getSize().width_ - kMore;
+        if (!list().rows()[row].button.empty() && button == XApplication::PointerButton::Left && x >= more) {
+            list().button(row);
+            return true;
+        }
         if (list().hasMenu() && (button == XApplication::PointerButton::Right || x >= more)) {
             list().setCurrent(row);
             list().menu(row, x, y);
@@ -356,6 +372,7 @@ private:
         }
         if (button == XApplication::PointerButton::Right) return false;
         pressed_ = row;                                            // a click when it's let go, if it's no drag
+        pressed_row_ = list().rows()[row];
         press_x_ = x;
         press_y_ = y;
         return true;
@@ -430,6 +447,7 @@ private:
             case 1: if (!l.pickedCount()) return false; l.pickNone(); break;                       // Esc
             case 127: case 139: {                                                                  // Menu
                 const size_t row = at == kNone ? 0 : at;
+                if (!l.rows()[row].button.empty()) { l.button(row); return true; }
                 l.setCurrent(row);
                 const Offset o = renderNode_->getAbsoluteOffset();
                 l.menu(row, o.x_ + 60.0f, o.y_ + (static_cast<float>(row) + 0.5f) * RenderListView::rowHeight());
@@ -465,6 +483,7 @@ private:
 
     uint64_t version_ = static_cast<uint64_t>(-1);
     size_t pressed_ = kNone, anchor_ = kNone;
+    ListRow pressed_row_;
     float press_x_ = 0, press_y_ = 0;
     size_t reveal_ = kNone;
 };

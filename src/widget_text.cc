@@ -236,6 +236,10 @@ public:
             const bool ctrl  = (event.modifiers_ & 2);
             const bool shift = (event.modifiers_ & 1);
             const int  kc    = event.value_a_;   // Linux evdev keycode
+            // With nothing chosen the first field hears the keys: those that turn the
+            // page (Home, Page Up, End, Page Down) aren't for it then.
+            if ((kc == 102 || kc == 104 || kc == 107 || kc == 109) && XApplication::getFocusedElement().get() != this)
+                return false;
             if (isUndoKey(ctrl, shift, kc)) {
                 if (applyUndo(history_, edit_)) commit();
                 last_kind_ = EditKind::Boundary; return true;
