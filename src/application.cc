@@ -1239,8 +1239,9 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
                 if (!std::exchange(said, true)) LOG_INFO("The compositor didn't release a buffer in time; drawing anyway");
                 return;
             }
+            (void)shared_socket->flushUnsent();   // (a release may wait on what we sent)
             struct pollfd pfd{shared_socket->fd(), POLLIN, 0};
-            if (::poll(&pfd, 1, static_cast<int>(left)) <= 0) continue;
+            if (::poll(&pfd, 1, static_cast<int>(std::min<int64_t>(left, 10))) <= 0) continue;
             bool gone = false;
             while (held.size() < 4096) {
                 auto got = shared_socket->receiveMessage();
@@ -1327,8 +1328,11 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
             bool posted_pending;
             { std::lock_guard<std::mutex> lk(g_post_mu); posted_pending = !g_posted.empty(); }
             if (posted_pending || !held.empty()) timeout_ms = 0;
-            struct pollfd pfd[2] = {{shared_socket->fd(), POLLIN, 0}, {g_wake_pipe[0], POLLIN, 0}};
+            // (Room for the rest of a message the kernel took part of wakes it too.)
+            const short wanted = static_cast<short>(POLLIN | (shared_socket->hasUnsent() ? POLLOUT : 0));
+            struct pollfd pfd[2] = {{shared_socket->fd(), wanted, 0}, {g_wake_pipe[0], POLLIN, 0}};
             (void)::poll(pfd, g_wake_pipe[0] >= 0 ? 2 : 1, timeout_ms);
+            (void)shared_socket->flushUnsent();
             const bool due = g_wake_at && std::chrono::steady_clock::now() >= *g_wake_at;
             if (due) g_wake_at.reset();
             only_woken = due && !posted_pending && held.empty() && !(pfd[0].revents & POLLIN) && !ticker.hasActiveAnimations() &&
