@@ -1350,10 +1350,12 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
         int new_w = window_w, new_h = window_h;   // what the compositor says the window is now
         float new_scale = renderer.scale();       // and at what scale
         // Drain all pending IPC messages
+        int messages = 0, releases = 0;   // (only releases: nothing to draw for)
         while (true) {
             auto msg_res = held.empty() ? shared_socket->receiveMessage() : std::move(held.front());
             if (!held.empty()) held.pop_front();
             if (msg_res) {
+                ++messages;
                 auto& data = msg_res.value().first;
                 // Intercept DnD messages before the generic XBus handler so they
                 // don't consume a broadcast slot that apps may have set.
@@ -1414,7 +1416,10 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
                         requestFrame();
                         continue;
                     }
-                    if (takeRelease(data)) continue;
+                    if (takeRelease(data)) {
+                        ++releases;
+                        continue;
+                    }
                     if (rm->status_ == shared::RenderMessageStatus::ConfigureRequest) {
                         // With the display's scale (kScales): it changed. The shell, which
                         // doesn't resize otherwise, takes the screen's new logical size.
@@ -1617,7 +1622,8 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
             }
         }
 
-        if (new_w != window_w || new_h != window_h || new_scale != renderer.scale()) {
+        const bool resized = new_w != window_w || new_h != window_h || new_scale != renderer.scale();
+        if (resized) {
             if (renderer.resize(new_w, new_h, new_scale)) {
                 window_w = new_w;
                 window_h = new_h;
@@ -1641,7 +1647,13 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
         }
         if (g_frame_cb) g_frame_cb();   // before this frame's sync and layout
         const bool wanted = std::exchange(g_frame_wanted, false);
-        if (only_woken && !wanted && g_draw_needed && !g_draw_needed() &&
+        // (Nor, for an app that says when it must draw, for what changes nothing drawn: the
+        // compositor giving a buffer back, which each frame drawn brings, or the idle tick.
+        // Drawn for those, the Browser drew its page some 200 times a second, each frame
+        // waking it for the next.)
+        static const bool always = std::getenv("FBX_NO_QUIET_SKIP") != nullptr;   // (drawn for those, as before)
+        const bool quiet = only_woken || (!always && !resized && messages == releases && !ticker.hasActiveAnimations());
+        if (quiet && !wanted && g_draw_needed && !g_draw_needed() &&
             std::chrono::steady_clock::now() - last_draw < std::chrono::milliseconds(kIdleFrameMs)) {
             drew = false;
             continue;
