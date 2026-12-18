@@ -1,7 +1,10 @@
 #pragma once
 
 #include "xkit/xbus_client.h"
+#include <atomic>
+#include <cstdint>
 #include <memory>
+#include <vector>
 #include <expected>
 #include <system_error>
 
@@ -17,15 +20,17 @@ public:
 
     std::expected<void, std::error_code> playTone(float frequency, float duration_sec) noexcept;
 
-    // Play a two-note notification chime (A5 → D6, ~230 ms, with fade envelope).
+    // Play a two-note notification chime (A5 → D6, ~250 ms, with fade envelope).
+    // Each sound plays once; starting one closes the one before.
     std::expected<void, std::error_code> playChime() noexcept;
 
 private:
+    std::expected<void, std::error_code> play(const std::vector<int16_t>& stereo) noexcept;
+    void closeStream() noexcept;
+
     XBusClient& xbus_;
-    int shm_fd_{-1};
-    void* mapped_buffer_{nullptr};
-    uint32_t stream_id_{0};
-    uint32_t buffer_size_{0};
+    // The audio service's id for the sound playing; set by its reply.
+    std::shared_ptr<std::atomic<uint32_t>> stream_id_ = std::make_shared<std::atomic<uint32_t>>(0);
 };
 
 } // namespace fbx::xkit
