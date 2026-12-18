@@ -81,6 +81,16 @@ TEST_F(ThemeTest, ChangingTheAccentChangesItsFillInBothThemes) {
     }
 }
 
+TEST_F(ThemeTest, ATheme_ByName_IsTheSameWhicheverModeIsCurrent) {
+    tm.setDarkMode(false);
+    EXPECT_EQ(&tm.theme(true), &tm.theme(true));
+    const Color dark_text = tm.theme(true).text;
+    EXPECT_GT(dark_text.r, 0.5f);                    // light text: the dark theme's
+    EXPECT_LT(tm.getCurrentTheme().text.r, 0.5f);    // while the light one is current
+    tm.setDarkMode(true);
+    EXPECT_EQ(&tm.theme(true), &tm.getCurrentTheme());
+}
+
 TEST_F(ThemeTest, BordersAreFaint) {
     for (bool dark : {true, false}) {
         tm.setDarkMode(dark);

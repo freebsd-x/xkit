@@ -61,6 +61,12 @@ public:
         return is_dark_mode_ ? dark_theme_ : light_theme_;
     }
 
+    // One theme by name, whichever is current: for UI that is drawn dark (or
+    // light) in both modes, such as the shell until its panels follow a switch.
+    [[nodiscard]] const Theme& theme(bool dark) const noexcept {
+        return dark ? dark_theme_ : light_theme_;
+    }
+
     void setDarkMode(bool dark) noexcept {
         is_dark_mode_ = dark;
     }
