@@ -195,6 +195,20 @@ Print::document("notes.txt", {}, [text](const Print::Job& job, std::string& erro
 "Save as PDF" and the messages when something goes wrong are taken care of. For Ctrl+P, ask
 `Print::isShortcut` in your `setOnShortcut` handler.
 
+## Icons
+
+Signs like 🔔 or ⟳ draw only where a font has them. The desktop's own icons are built in and
+follow the text's size and colour; they're text themselves, so they go wherever text does:
+
+```cpp
+#include "shared/icons.h"
+auto refresh = std::make_shared<ButtonWidget>(ICON_REFRESH " Refresh", [] { … });
+```
+
+Their names are in that header. A button with nothing but an icon is read out by the icon's
+name; give it a better one with `setAccessibilityLabel`. Emoji people write themselves show
+in colour, with the `noto-emoji` font the desktop's package brings.
+
 ## Accessibility
 
 Give every control a name a screen reader can say:

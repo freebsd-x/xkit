@@ -1,4 +1,5 @@
 #include "xkit/a11y_phrasing.h"
+#include "shared/icons.h"
 
 #include <algorithm>
 #include <cctype>
@@ -24,11 +25,18 @@ bool wordByte(unsigned char c) {
 // A caption's icon goes unsaid: "↻ Refresh" is "Refresh", "+ New Note" is
 // "New Note". Only symbols set off by a space before the words; "−", "(empty)"
 // and "1×" stay as they are.
-std::string_view withoutLeadingIcon(std::string_view label) {
+std::string withoutLeadingIcon(std::string_view label) {
+    // Nothing but one of our icons: by its name ("rotate left").
+    for (const auto& icon : fbx::shared::kIcons)
+        if (label == icon.icon) {
+            std::string name = icon.name;
+            for (char& c : name) if (c == '-') c = ' ';
+            return name;
+        }
     size_t i = 0;
     while (i < label.size() && !wordByte(static_cast<unsigned char>(label[i]))) ++i;
-    if (i == 0 || i == label.size() || label[i - 1] != ' ') return label;
-    return label.substr(i);
+    if (i == 0 || i == label.size() || label[i - 1] != ' ') return std::string(label);
+    return std::string(label.substr(i));
 }
 
 void append(std::string& out, std::string_view piece) {

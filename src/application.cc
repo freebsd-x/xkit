@@ -18,6 +18,7 @@
 #include "xkit/touch_router.h"
 #include "xserver/crash_handler.h"
 #include "xserver/ipc_socket.h"
+#include "shared/icons.h"
 #include "shared/protocol.h"
 #include "shared/logger.h"
 #include <iostream>
@@ -600,7 +601,7 @@ static void dumpControls(const RenderNode& root) {
         for (char& c : label) if (c == '\n' || c == '|') c = ' ';
         std::fprintf(stderr, "[ui-dump] control %.0f,%.0f,%.0fx%.0f %s %s|%s|%s\n", o.x_, o.y_, sz.width_, sz.height_,
                      inside(root) && (!view || inside(*view)) ? "in" : "out",
-                     what.role.c_str(), what.value.c_str(), label.c_str());
+                     what.role.c_str(), what.value.c_str(), fbx::shared::withSigns(label).c_str());
         // Where typing goes: pressing a field shows little else.
         if (el == g_focused_element && what.role.starts_with("Text"))
             std::fprintf(stderr, "[ui-dump] typing at %.0f,%.0f\n", o.x_, o.y_);
@@ -619,13 +620,13 @@ static void dumpUiText(const RenderNode& root) {
         if (std::string t = n.visibleText(); !t.empty()) {
             Offset o = n.getAbsoluteOffset();
             for (char& c : t) if (c == '\n') c = ' ';
-            std::fprintf(stderr, "[ui-dump] %.0f,%.0f %s\n", o.x_, o.y_, t.c_str());
+            std::fprintf(stderr, "[ui-dump] %.0f,%.0f %s\n", o.x_, o.y_, fbx::shared::withSigns(t).c_str());
         }
         if (auto lines = n.visibleLines(); !lines.empty()) {
             const Offset o = n.getAbsoluteOffset();
             for (const auto& l : lines)
                 if (!l.text.empty())
-                    std::fprintf(stderr, "[ui-dump] %.0f,%.0f %s\n", o.x_ + l.at.x_, o.y_ + l.at.y_, l.text.c_str());
+                    std::fprintf(stderr, "[ui-dump] %.0f,%.0f %s\n", o.x_ + l.at.x_, o.y_ + l.at.y_, fbx::shared::withSigns(l.text).c_str());
         }
         for (const auto& c : n.children()) walk(*c);
     };
@@ -843,11 +844,13 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
     }
     if (g_wake_pipe[0] < 0) (void)::pipe2(g_wake_pipe, O_NONBLOCK | O_CLOEXEC);
     (void)allow_background;
-    fbx::shared::Logger::init(is_shell ? "xshell" : "xapp");
+    // (The desktop's icons are Files', on a shell surface of their own: #39.)
+    const char* who = !is_shell ? "xapp" : shell_surface_id == shared::kDesktopSurfaceId ? "desktop" : "xshell";
+    fbx::shared::Logger::init(who);
     // Backtrace on fatal faults, before anything can crash. Installed pre-sandbox;
     // once cap_enter() runs, the crash-time spool open() is denied and the handler
     // falls back to a stderr-only trace (still captured in the app's log).
-    fbx::xserver::installCrashHandler(is_shell ? "xshell" : "xapp");
+    fbx::xserver::installCrashHandler(who);
     LOG_INFO("Starting SDK Framework...");
 
     auto shared_socket = std::make_shared<xserver::IpcSocket>(socket_path);
@@ -1124,6 +1127,8 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
         (void)fbx::xrender::FontManager::getHangulFace(true);   // and their bolds
         (void)fbx::xrender::FontManager::getCjkFace(true);
         (void)fbx::xrender::FontManager::getLastResortFace();
+        (void)fbx::xrender::FontManager::getIconFace();     // the desktop's own icons (#33)
+        (void)fbx::xrender::FontManager::getSymbolFace();   // signs the text font hasn't
 
         // Read the time zone now: libc loads it on first use, and in the sandbox
         // that fails and every time shown is UTC.
@@ -1434,6 +1439,15 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
                         prefs::g_text_scale = textScaleFor(p.text_size_);
                         prefs::g_reduce_motion = p.reduce_motion_ != 0;
                         XApplication::requestFrame();
+                        continue;
+                    }
+                    // The desktop's popups: something else took the keyboard, so they close
+                    // (drawn over the windows, they'd stay over the one now used) (#39).
+                    if (xm->magic_ == shared::XBUS_MAGIC && is_shell && shell_surface_id == shared::kDesktopSurfaceId &&
+                        std::strcmp(xm->service_name_, "com.freebsdx.Shell") == 0 &&
+                        xm->opcode_ == static_cast<uint32_t>(shared::ShellOpcode::DesktopLift)) {
+                        OverlayManager::instance().dismissAll();
+                        requestFrame();
                         continue;
                     }
                     if (xm->magic_ == shared::XBUS_MAGIC && !is_shell &&
@@ -1776,11 +1790,20 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
         if (is_shell && shell_surface_id == 999 && g_xbus) {
             shared::ShellInputRegion region{};
             const float screen_area = static_cast<float>(window_w) * static_cast<float>(window_h);
-            auto add = [&](const RenderNode& n, bool needs_background) {
-                if (region.count_ >= std::size(region.rects_)) return;
-                if (!n.isVisible() || (needs_background && !n.paintsBackground() && !n.takesPointer())) return;
+            // A layer that paints nothing itself (a popup placed by a transparent wrapper, or
+            // the full-screen desktop layer) is looked into, a few levels down: since the
+            // desktop's icons (#39) take presses where the shell has nothing, what the shell
+            // shows must all be in its region, not only what sits over a window.
+            std::function<void(const RenderNode&, bool, int)> add = [&](const RenderNode& n, bool needs_background, int depth) {
+                if (region.count_ >= std::size(region.rects_) || !n.isVisible()) return;
                 Size sz = n.getSize();
-                if (sz.width_ <= 0 || sz.height_ <= 0 || (sz.width_ * sz.height_ >= 0.9f * screen_area && !n.takesPointer())) return;
+                if (sz.width_ <= 0 || sz.height_ <= 0) return;
+                const bool whole = sz.width_ * sz.height_ >= 0.9f * screen_area;
+                if ((needs_background && !n.paintsBackground() && !n.takesPointer()) || (whole && !n.takesPointer())) {
+                    if (needs_background && depth > 0)
+                        for (const auto& child : n.children()) add(*child, true, depth - 1);
+                    return;
+                }
                 Offset o = n.getAbsoluteOffset();
                 region.rects_[region.count_++] = {
                     static_cast<int16_t>(o.x_), static_cast<int16_t>(o.y_),
@@ -1788,8 +1811,8 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
             };
             const auto& host_children = root_node->children();
             if (!host_children.empty())
-                for (const auto& layer : host_children[0]->children()) add(*layer, true);
-            for (size_t i = 1; i < host_children.size(); ++i) add(*host_children[i], false);
+                for (const auto& layer : host_children[0]->children()) add(*layer, true, 4);
+            for (size_t i = 1; i < host_children.size(); ++i) add(*host_children[i], false, 0);
             static shared::ShellInputRegion sent_region{};
             static bool sent_once = false;
             if (!sent_once || std::memcmp(&region, &sent_region, sizeof(region)) != 0) {
@@ -1797,6 +1820,27 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
                 sent_once = true;
                 g_xbus->Call("com.freebsdx.Shell", static_cast<uint32_t>(shared::ShellOpcode::SetInputRegion),
                              {reinterpret_cast<const uint8_t*>(&region), sizeof(region)}, nullptr);
+            }
+        }
+
+        // The desktop's icons (#39): its popups (menus, cards, toasts: xkit's overlays) are
+        // drawn again over the app windows, and take the pointer there.
+        if (is_shell && shell_surface_id == shared::kDesktopSurfaceId && g_xbus) {
+            shared::ShellInputRegion lift{};
+            const auto& host_children = root_node->children();
+            for (size_t i = 1; i < host_children.size() && lift.count_ < 8; ++i) {
+                const RenderNode& n = *host_children[i];
+                const Size sz = n.getSize();
+                if (!n.isVisible() || sz.width_ <= 0 || sz.height_ <= 0) continue;
+                const Offset o = n.getAbsoluteOffset();
+                lift.rects_[lift.count_++] = {static_cast<int16_t>(o.x_), static_cast<int16_t>(o.y_),
+                                              static_cast<int16_t>(std::ceil(sz.width_)), static_cast<int16_t>(std::ceil(sz.height_))};
+            }
+            static shared::ShellInputRegion sent_lift{};
+            if (std::memcmp(&lift, &sent_lift, sizeof(lift)) != 0) {
+                sent_lift = lift;
+                g_xbus->Call("com.freebsdx.Shell", static_cast<uint32_t>(shared::ShellOpcode::DesktopLift),
+                             {reinterpret_cast<const uint8_t*>(&lift), sizeof(lift)}, nullptr);
             }
         }
 

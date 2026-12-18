@@ -28,6 +28,7 @@
 #include <fcntl.h>
 #if defined(__FreeBSD__)
 #include <sys/sysctl.h>
+#include "shared/icons.h"
 #endif
 
 namespace fbx::xkit {

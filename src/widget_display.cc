@@ -247,8 +247,8 @@ private:
 
         // Header row = caret + the user's header widget; the whole row is clickable.
         auto caret = std::make_shared<TextWidget>(
-            w->expanded() ? std::string("\xE2\x96\xBE")   // ▾
-                          : std::string("\xE2\x96\xB8"),   // ▸
+            w->expanded() ? std::string(ICON_SMALL_DOWN)   // ▾
+                          : std::string(ICON_SMALL_RIGHT),   // ▸
             12.0f);
         std::vector<std::shared_ptr<Widget>> row_children{caret};
         if (w->header()) row_children.push_back(w->header());

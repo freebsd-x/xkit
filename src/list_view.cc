@@ -4,6 +4,7 @@
 #include "xkit/overlay.h"
 #include <algorithm>
 #include <unordered_map>
+#include "shared/icons.h"
 
 namespace fbx::xkit {
 
@@ -122,7 +123,7 @@ public:
             if (!s.detail.empty()) text(dl, s.detail, 12.0f, o.x_ + s.detail_x, y, h, 0.6f);
             for (const auto& [cell, x] : s.cells) text(dl, cell, 12.0f, o.x_ + x, y, h, row.dim ? 0.35f : 0.7f);
             if (!row.button.empty()) text(dl, row.button, 14.0f, o.x_ + size_.width_ - kMore / 2 - 6, y, h, i == hover ? 1.0f : 0.7f);
-            else if (list->hasMenu()) text(dl, "⋯", 15.0f, o.x_ + size_.width_ - kMore / 2 - 6, y, h, 0.8f);
+            else if (list->hasMenu()) text(dl, ICON_MORE, 15.0f, o.x_ + size_.width_ - kMore / 2 - 6, y, h, 0.8f);
         });
     }
 
@@ -138,7 +139,7 @@ public:
             if (!s.detail.empty()) out.push_back({{s.detail_x, top}, s.detail});
             for (const auto& [cell, x] : s.cells) if (!cell.empty()) out.push_back({{x, top}, cell});
             if (!row.button.empty()) out.push_back({{size_.width_ - kMore / 2 - 6, top}, row.button});
-            else if (list->hasMenu()) out.push_back({{size_.width_ - kMore / 2 - 6, top}, "⋯"});
+            else if (list->hasMenu()) out.push_back({{size_.width_ - kMore / 2 - 6, top}, ICON_MORE});
         });
         return out;
     }

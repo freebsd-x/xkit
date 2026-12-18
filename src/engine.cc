@@ -308,7 +308,7 @@ bool VulkanEngine::init(int w, int h, float scale) {
             if (access(p, R_OK) == 0) { font_path = p; break; }
         }
     }
-    font_atlas_ = xrender::GlyphCache::create();
+    font_atlas_ = xrender::GlyphCache::create(/*colour=*/true);
     if (font_atlas_) {
         text_shaper_ = std::make_unique<xrender::TextShaper>();
         uploadFontAtlas();
@@ -855,8 +855,6 @@ RenderResult VulkanEngine::paint(std::shared_ptr<RenderNode> root) {
 
                 // Atlas was built at 48px; scale to requested font_size_
                 float scale = td->font_size_ / 48.0f;
-                constexpr float atlas_w = static_cast<float>(xrender::GlyphCache::kPageSize);
-                constexpr float atlas_h = static_cast<float>(xrender::GlyphCache::kPageSize);
 
                 vkCmdBindPipeline(command_buffer_, VK_PIPELINE_BIND_POINT_GRAPHICS, text_pipeline_);
                 vkCmdBindDescriptorSets(command_buffer_, VK_PIPELINE_BIND_POINT_GRAPHICS,
@@ -896,15 +894,16 @@ RenderResult VulkanEngine::paint(std::shared_ptr<RenderNode> root) {
 
                     float uv_x = metric->atlas_u_;
                     float uv_y = metric->atlas_v_;
-                    float uv_w = metric->width_  / atlas_w;
-                    float uv_h = metric->height_ / atlas_h;
+                    float uv_w = metric->atlas_u2_ - metric->atlas_u_;
+                    float uv_h = metric->atlas_v2_ - metric->atlas_v_;
 
                     // push_constant layout (56 bytes, matches ui_text.vert/frag):
                     //   color(4) pos(2) size(2) screen_size(2) uv_pos(2) uv_size(2)
                     // color is first so its vec4 is 16-byte aligned with no std430
                     // padding shifting the rest (see the shaders' comment).
                     float pc[14] = {
-                        td->r_, td->g_, td->b_, td->a_,
+                        td->r_, td->g_, td->b_,
+                        metric->colour_ ? -td->a_ : td->a_,   // (below 0: a picture, in its own colours)
                         gx, gy, gw, gh,
                         (float)w, (float)h,
                         uv_x, uv_y, uv_w, uv_h
@@ -912,7 +911,7 @@ RenderResult VulkanEngine::paint(std::shared_ptr<RenderNode> root) {
                     vkCmdPushConstants(command_buffer_, text_pipeline_layout_,
                         VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 56, pc);
                     vkCmdDraw(command_buffer_, 4, 1, 0, 0);
-                    if (fake_bold) {
+                    if (fake_bold && !metric->colour_) {
                         pc[4] = gx + bold_shift;
                         vkCmdPushConstants(command_buffer_, text_pipeline_layout_,
                             VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 56, pc);
@@ -1341,25 +1340,26 @@ void VulkanEngine::uploadFontAtlas() {
 // their place on the first — a Korean page full of wrong syllables.)
 void VulkanEngine::reuploadFontAtlas() {
     if (!font_atlas_ || atlas_pages_.empty()) return;
-    for (uint32_t p = 0; p < font_atlas_->getPageCount(); ++p) uploadAtlasPage(p);
+    for (uint32_t p = 0; p < font_atlas_->getPageCount(); ++p) if (font_atlas_->isDirty(p)) uploadAtlasPage(p);
 }
 
 // One page of the atlas: made (image, view, descriptor set) the first time, then its
 // pixels copied in.
 void VulkanEngine::uploadAtlasPage(uint32_t p) {
-    constexpr uint32_t aw = xrender::GlyphCache::kPageSize;
-    constexpr uint32_t ah = xrender::GlyphCache::kPageSize;
-    constexpr uint32_t kMaxPages = 16;   // 4 MB each on the GPU
+    const bool colour = font_atlas_->isColour(p);   // (pictures of emoji: smaller, four bytes a pixel)
+    const uint32_t aw = colour ? xrender::GlyphCache::kColourPageSize : xrender::GlyphCache::kPageSize, ah = aw;
+    const VkFormat format = colour ? VK_FORMAT_B8G8R8A8_UNORM : VK_FORMAT_R8_UNORM;
+    constexpr uint32_t kMaxPages = 24;   // 4 MB each on the GPU
     if (p >= kMaxPages) return;
     const auto& bitmap = font_atlas_->getPageBitmap(p);
-    const VkDeviceSize atlas_size = static_cast<VkDeviceSize>(aw) * ah;   // R8_UNORM: 1 byte/pixel
+    const VkDeviceSize atlas_size = static_cast<VkDeviceSize>(aw) * ah * (colour ? 4 : 1);
     if (bitmap.size() < atlas_size) return;
     const bool fresh = p >= atlas_pages_.size();
     if (fresh) {
         if (p != atlas_pages_.size()) return;   // pages come in order
         AtlasPage page;
         VkImageCreateInfo ii{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, 0, 0, VK_IMAGE_TYPE_2D,
-            VK_FORMAT_R8_UNORM, {aw, ah, 1}, 1, 1, VK_SAMPLE_COUNT_1_BIT,
+            format, {aw, ah, 1}, 1, 1, VK_SAMPLE_COUNT_1_BIT,
             VK_IMAGE_TILING_OPTIMAL,
             VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
             VK_SHARING_MODE_EXCLUSIVE, 0, nullptr, VK_IMAGE_LAYOUT_UNDEFINED};
@@ -1415,8 +1415,9 @@ void VulkanEngine::uploadAtlasPage(uint32_t p) {
     if (fresh) {
         // Image view — swizzle R into all channels so the shader reads .r correctly
         VkComponentMapping swizzle{VK_COMPONENT_SWIZZLE_R, VK_COMPONENT_SWIZZLE_R, VK_COMPONENT_SWIZZLE_R, VK_COMPONENT_SWIZZLE_R};
+        if (colour) swizzle = {};
         VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, 0, 0, page.image,
-            VK_IMAGE_VIEW_TYPE_2D, VK_FORMAT_R8_UNORM, swizzle, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+            VK_IMAGE_VIEW_TYPE_2D, format, swizzle, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
         vkCreateImageView(device_, &vi, nullptr, &page.view);
         // Descriptor set (reuse image_set_layout_ — same binding as text_pipeline_layout_)
         VkDescriptorSetAllocateInfo dsai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, 0, descriptor_pool_, 1, &image_set_layout_};

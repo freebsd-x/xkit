@@ -21,6 +21,15 @@ float coverage(vec2 uv, float w) {
 }
 
 void main() {
+    if (pc.color.a < 0.0) {
+        // A colour emoji: its own colours (premultiplied), as opaque as the text is.
+        vec2 ex = dFdx(inUV) * 0.25, ey = dFdy(inUV) * 0.25;
+        vec4 c = 0.25 * (texture(sdfSampler, inUV - ex - ey) + texture(sdfSampler, inUV + ex - ey) +
+                         texture(sdfSampler, inUV - ex + ey) + texture(sdfSampler, inUV + ex + ey));
+        if (c.a < 0.004) discard;
+        outColor = vec4(min(c.rgb / c.a, vec3(1.0)), -pc.color.a * c.a);
+        return;
+    }
     // Anti-alias over about one screen pixel, whatever the glyph's scale. A
     // fixed ±0.05 band was far narrower than a pixel at small sizes (the atlas
     // is 48 px; 13 px text samples it at ~1/4), so a 1 px stroke — the upright

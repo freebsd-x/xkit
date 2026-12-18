@@ -207,7 +207,7 @@ private:
         const Theme& th = ThemeManager::getInstance().getCurrentTheme();
         style(th);
         shown_label_ = w->selectedLabel();
-        auto text = std::make_shared<TextWidget>(shown_label_ + "   ▾", 13.0f);  // ▾
+        auto text = std::make_shared<TextWidget>(shown_label_ + "   " ICON_SMALL_DOWN, 13.0f);  // ▾
         trigger_element_ = text->createElement();
         trigger_element_->mount(shared_from_this());
         renderNode_->addChild(trigger_element_->getRenderNode());
@@ -340,7 +340,7 @@ private:
         const Theme& th = ThemeManager::getInstance().getCurrentTheme();
         style(th);
         shown_label_ = w->formatValue();
-        auto text = std::make_shared<TextWidget>(shown_label_ + "   \xE2\x96\xBE", 13.0f);  // ▾
+        auto text = std::make_shared<TextWidget>(shown_label_ + "   " ICON_SMALL_DOWN, 13.0f);  // ▾
         trigger_element_ = text->createElement();
         trigger_element_->mount(shared_from_this());
         renderNode_->addChild(trigger_element_->getRenderNode());
