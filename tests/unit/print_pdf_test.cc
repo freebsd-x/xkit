@@ -115,6 +115,15 @@ TEST_F(PrintPdf, OddText) {
         (void)textOf(*d, 0);
         (void)ink(*d, 0, 0, 0, 600, 800);
     }
+    // Characters no font has (U+0378, U+0379: not assigned) are all drawn as the missing
+    // glyph, but each still comes back as itself, not all as the first.
+    {
+        auto none = read(textPdf("t", "x\u0378\u0379y \u0379\u0378", Paper::A4, {}, false, error), "missing.pdf");
+        ASSERT_TRUE(none) << error;
+        const std::string t = textOf(*none, 0);
+        EXPECT_NE(t.find("x\u0378\u0379y"), std::string::npos) << t;
+        EXPECT_NE(t.find("\u0379\u0378"), std::string::npos) << t;
+    }
     auto d = read(textPdf("t", "😀 smile", Paper::A4, {}, false, error), "emoji.pdf");
     EXPECT_NE(textOf(*d, 0).find("smile"), std::string::npos);
     // Many different glyphs: more than one font holds.

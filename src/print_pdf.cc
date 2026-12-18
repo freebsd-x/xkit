@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <map>
+#include <tuple>
 #include <string_view>
 #include <zlib.h>
 #include FT_OUTLINE_H
@@ -156,11 +157,15 @@ struct PdfWriter::Impl {
 
     std::vector<Page> pages;
     std::vector<Glyph> glyphs;                          // number n is in font n / kPerFont
-    std::map<std::pair<uint32_t, uint32_t>, int> known; // (face, glyph) → its number
+    // (face, glyph, and for the font's missing glyph, 0, its text) → its number: every
+    // character a font has no glyph for is drawn as that one, but each must still say
+    // what it stands for, or "메모" without a Korean font comes back as "메메".
+    std::map<std::tuple<uint32_t, uint32_t, std::string>, int> known;
     std::vector<Image> images;
 
     int glyph(FontFace* primary, const xrender::ShapedGlyph& g, const std::string& says) {
-        auto [it, added] = known.try_emplace({g.face_id_, g.glyph_index_}, static_cast<int>(glyphs.size()));
+        auto [it, added] = known.try_emplace({g.face_id_, g.glyph_index_, g.glyph_index_ == 0 ? says : std::string()},
+                                             static_cast<int>(glyphs.size()));
         if (added) {
             FontFace* face = FontManager::faceForId(g.face_id_, primary);
             glyphs.push_back({face, g.glyph_index_, g.x_advance_ * 64.0, says});
