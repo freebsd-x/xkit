@@ -27,9 +27,20 @@ to app. Every number below exists to replace a typed one.
 ## Colour
 
 Colours come from the theme and follow dark mode and the accent the user
-picks in Settings. **Today** the theme (`xkit/theme.h`) has four:
-`background`, `surface`, `text` and `accent`. **Planned:** the full set
-below, as fields of `Theme`. Until then, take the values from this table.
+picks in Settings. Each role below is a field of `Theme` (`xkit/theme.h`):
+
+```cpp
+const Theme& t = ThemeManager::getInstance().getCurrentTheme();
+label->setColor(t.textSecondary);
+```
+
+A colour taken this way is a copy: if the user switches dark mode or the
+accent while the app runs, xkit's own controls follow (they read the theme as
+they paint) but a colour the app set stays as it was, until the app builds
+that screen again. **Planned:** a way to set a role rather than a copy, so
+that it follows by itself (with roadmap item 9, an app's `build()` runs again
+on a theme change). `rgb(0x0060DF)` turns a hex code into a `Color`, for the
+theme's own tables; an app shouldn't need it.
 
 | Role | What it's for | Dark | Light |
 |---|---|---|---|
@@ -42,9 +53,9 @@ below, as fields of `Theme`. Until then, take the values from this table.
 | `accent` | selection, links, focus, toggles | the user's accent | the user's accent |
 | `accentFill` | the main button's background | the accent, deepened | the accent, deepened |
 | `onAccent` | text and icons on `accentFill` | `#FFFFFF` | `#FFFFFF` |
-| `success` | done, connected, charging | `#4CD97F` | `#1E8A44` |
+| `success` | done, connected, charging | `#4CD97F` | `#177A3A` |
 | `warning` | needs attention soon | `#F2B833` | `#8A6100` |
-| `danger` | errors, deleting, battery low | `#E06666` | `#C62828` |
+| `danger` | errors, deleting, battery low | `#EB7A7A` | `#C62828` |
 
 The three status colours are the ones the shell already types in most often
 (green 0.35/0.85/0.45, amber 0.95/0.72/0.20, red 0.85/0.35/0.35), made to
@@ -56,7 +67,9 @@ read on both themes.
 The accents don't pass on their own: white on Blue (`#0A84FF`) is 3.65:1 and
 on Purple 3.5:1. That's why `accentFill` exists: Blue deepened to `#0060DF`
 carries white at 5.6:1. Orange is light, so its `onAccent` is near-black
-(`#1A1A1A`, 8.5:1). The `contrast` e2e scenario checks what's on screen.
+(`#1A1A1A`, 8.5:1). `tests/unit/theme_test.cc` checks every text role on
+every surface, in both themes and with each accent; the `contrast` e2e
+scenario checks what's on screen.
 
 **Don't:**
 - type a colour into an app. If no role fits, the role is missing: add it

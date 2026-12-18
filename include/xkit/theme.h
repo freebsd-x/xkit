@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <atomic>
 #include <algorithm>
+#include <initializer_list>
 
 namespace fbx::xkit {
 
@@ -10,11 +11,29 @@ struct Color {
     float r, g, b, a;
 };
 
+// A colour from its hex code, as docs/DESIGN.md writes it: rgb(0x0060DF).
+[[nodiscard]] constexpr Color rgb(uint32_t hex, float alpha = 1.0f) noexcept {
+    return {static_cast<float>((hex >> 16) & 0xFF) / 255.0f,
+            static_cast<float>((hex >> 8) & 0xFF) / 255.0f,
+            static_cast<float>(hex & 0xFF) / 255.0f, alpha};
+}
+
+// The colour roles of docs/DESIGN.md ("Colour"). Pick a colour by what it is
+// for; don't type one in. A role that's missing belongs here, not in an app.
 struct Theme {
-    Color background;
-    Color surface;
-    Color text;
-    Color accent;
+    Color background;      // the window behind everything
+    Color surface;         // cards, lists, fields
+    Color text;            // body text, titles
+    Color accent;          // the user's accent: selection, links, focus, toggles
+    // (Added after the first four, which keep their places.)
+    Color surfaceRaised;   // menus, pop-ups, dialogs (with a shadow)
+    Color border;          // separators, field outlines
+    Color textSecondary;   // captions, hints, disabled labels
+    Color accentFill;      // the main button's fill: the accent, deep enough for onAccent
+    Color onAccent;        // text and icons on accentFill
+    Color success;         // done, connected, charging
+    Color warning;         // needs attention soon
+    Color danger;          // errors, deleting, battery low
 };
 
 // Three system accent presets matching Settings UI: Blue, Purple, Orange.
@@ -24,6 +43,12 @@ inline constexpr Color kAccentPresets[3] = {
     {0.75f, 0.35f, 0.95f, 1.0f},  // 1: Purple #BF5AF2
     {1.00f, 0.62f, 0.04f, 1.0f},  // 2: Orange #FF9F0A
 };
+
+// Each accent's button fill, and what's written on it. White on Blue and on
+// Purple is only 3.6:1, under the 4.5:1 text needs, so their fills are deeper;
+// Orange is light, so it keeps its colour and takes dark text.
+inline constexpr Color kAccentFills[3] = {rgb(0x0060DF), rgb(0x9B3CC9), rgb(0xFF9F0A)};
+inline constexpr Color kOnAccents[3]   = {rgb(0xFFFFFF), rgb(0xFFFFFF), rgb(0x1A1A1A)};
 
 class ThemeManager {
 public:
@@ -55,8 +80,11 @@ public:
     void setAccentIndex(int idx) noexcept {
         if (idx < 0 || idx > 2) return;
         accent_idx_ = idx;
-        dark_theme_.accent  = kAccentPresets[idx];
-        light_theme_.accent = kAccentPresets[idx];
+        for (Theme* t : {&dark_theme_, &light_theme_}) {
+            t->accent     = kAccentPresets[idx];
+            t->accentFill = kAccentFills[idx];
+            t->onAccent   = kOnAccents[idx];
+        }
     }
 
     [[nodiscard]] int accentIndex() const noexcept { return accent_idx_; }
@@ -68,17 +96,33 @@ private:
     int accent_idx_{0};
 
     Theme light_theme_ = {
-        .background = {0.95f, 0.95f, 0.95f, 1.0f},
-        .surface    = {1.00f, 1.00f, 1.00f, 1.0f},
-        .text       = {0.10f, 0.10f, 0.10f, 1.0f},
-        .accent     = kAccentPresets[0],
+        .background    = {0.95f, 0.95f, 0.95f, 1.0f},
+        .surface       = {1.00f, 1.00f, 1.00f, 1.0f},
+        .text          = {0.10f, 0.10f, 0.10f, 1.0f},
+        .accent        = kAccentPresets[0],
+        .surfaceRaised = rgb(0xFFFFFF),
+        .border        = {0.0f, 0.0f, 0.0f, 0.12f},
+        .textSecondary = rgb(0x5C5C66),
+        .accentFill    = kAccentFills[0],
+        .onAccent      = kOnAccents[0],
+        .success       = rgb(0x177A3A),
+        .warning       = rgb(0x8A6100),
+        .danger        = rgb(0xC62828),
     };
 
     Theme dark_theme_ = {
-        .background = {0.10f, 0.10f, 0.10f, 1.0f},
-        .surface    = {0.15f, 0.15f, 0.15f, 1.0f},
-        .text       = {0.90f, 0.90f, 0.90f, 1.0f},
-        .accent     = kAccentPresets[0],
+        .background    = {0.10f, 0.10f, 0.10f, 1.0f},
+        .surface       = {0.15f, 0.15f, 0.15f, 1.0f},
+        .text          = {0.90f, 0.90f, 0.90f, 1.0f},
+        .accent        = kAccentPresets[0],
+        .surfaceRaised = rgb(0x303036),
+        .border        = {1.0f, 1.0f, 1.0f, 0.10f},
+        .textSecondary = rgb(0x9A9AA6),
+        .accentFill    = kAccentFills[0],
+        .onAccent      = kOnAccents[0],
+        .success       = rgb(0x4CD97F),
+        .warning       = rgb(0xF2B833),
+        .danger        = rgb(0xEB7A7A),
     };
 };
 

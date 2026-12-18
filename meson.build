@@ -107,6 +107,7 @@ if gtest_dep.found()
     ['xkit_date_picker',   'tests/unit/date_picker_test.cc',   'xkit DatePicker'],
     ['xkit_spinner',       'tests/unit/spinner_test.cc',       'xkit Spinner'],
     ['xkit_lent_buffers',  'tests/unit/lent_buffers_test.cc',  'xkit LentBuffers'],
+    ['xkit_theme',         'tests/unit/theme_test.cc',         'xkit Theme'],
   ]
     test(t[2],
       executable(t[0], t[1],
