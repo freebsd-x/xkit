@@ -81,6 +81,13 @@ void handOffBrowsing(const std::string& state, std::function<void(bool taken)> d
 // The new process's side: what came with "xweb-handoff:<token>". UI thread; `done`
 // gets nothing if the token is unknown or used.
 void takeBrowsing(const std::string& token, std::function<void(std::optional<std::string>)> done) noexcept;
+// Tabs (a process each): a new tab with `state` (as handOffBrowsing's), shown in
+// this one's place (or, `behind`, opened behind it); the tab at `index` of this one's group shown; the group's titles and
+// which is this one. UI thread.
+void openTab(const std::string& state, std::function<void(bool opened)> done, bool behind = false) noexcept;
+void showTab(uint32_t index, std::function<void(bool shown)> done) noexcept;
+void moveTab(uint32_t from, uint32_t to, std::function<void(bool moved)> done) noexcept;
+void listTabs(std::function<void(std::optional<std::pair<size_t, std::vector<std::string>>>)> done) noexcept;
 
 // Web fetches (fetchWebBlocking and the rest) over a connection of the app's own, sent
 // and answered off the UI thread, which a busy page's had to wait for. Asked for before

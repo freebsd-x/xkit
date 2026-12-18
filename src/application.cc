@@ -84,6 +84,8 @@ static bool g_dnd_source_active = false;  // true while we are the drag source
 static std::function<void(const XApplication::GamepadEvent&)> g_gamepad_cb;
 static std::function<bool(const shared::InputMessage&)> g_shortcut_cb;
 static std::function<void()> g_close_request_cb;   // set: we ask before closing (kAsksToClose)
+static std::function<void(bool)> g_shown_cb;
+static bool g_window_hidden = false;   // another tab of the group is in front: nothing drawn
 static float g_title_bar = 0.0f;                   // setTitleBar: how tall, 0 if it has none
 static float g_title_buttons = 0.0f;               // what the window's buttons take of it
 static bool g_close_window = false;                // closeWindow(): Run() ends
@@ -193,6 +195,7 @@ void XApplication::setOnResize(std::function<void(int, int)> cb) noexcept { g_re
 static std::function<bool()> g_draw_needed;
 static std::optional<std::chrono::steady_clock::time_point> g_wake_at;
 void XApplication::setDrawNeeded(std::function<bool()> cb) noexcept { g_draw_needed = std::move(cb); }
+void XApplication::setOnShown(std::function<void(bool)> cb) noexcept { g_shown_cb = std::move(cb); }
 static bool g_frame_wanted = false;           // the next pass draws, whatever it came of
 static std::function<void()> g_breathe;       // see breathe
 static bool g_breathing = false;
@@ -1420,6 +1423,12 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
                         ++releases;
                         continue;
                     }
+                    if (rm->status_ == shared::RenderMessageStatus::Visibility && rm->surface_id_ == my_surface_id) {
+                        g_window_hidden = rm->width_ == 0;
+                        if (g_shown_cb) g_shown_cb(!g_window_hidden);
+                        requestFrame();   // (shown: drawn as it is now)
+                        continue;
+                    }
                     if (rm->status_ == shared::RenderMessageStatus::ConfigureRequest) {
                         // With the display's scale (kScales): it changed. The shell, which
                         // doesn't resize otherwise, takes the screen's new logical size.
@@ -1647,6 +1656,11 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
         }
         if (g_frame_cb) g_frame_cb();   // before this frame's sync and layout
         const bool wanted = std::exchange(g_frame_wanted, false);
+        if (g_window_hidden) {   // no one sees it: nothing laid out or drawn
+            if (wanted) g_frame_wanted = false;
+            drew = false;
+            continue;
+        }
         // (Nor, for an app that says when it must draw, for what changes nothing drawn: the
         // compositor giving a buffer back, which each frame drawn brings, or the idle tick.
         // Drawn for those, the Browser drew its page some 200 times a second, each frame

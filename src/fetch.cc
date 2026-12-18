@@ -347,7 +347,84 @@ WebFetchResult scriptWebBlocking(const std::string& method, const std::string& u
     return webBlocking(url, std::move(request), timeout, cookies, true);
 }
 
+static void sendBrowsing(shared::FetchOpcode op, const std::string& state, std::function<void(bool)> done, uint32_t flags = 0) noexcept;
+
 void handOffBrowsing(const std::string& state, std::function<void(bool)> done) noexcept {
+    sendBrowsing(shared::FetchOpcode::Handoff, state, std::move(done));
+}
+
+void openTab(const std::string& state, std::function<void(bool)> done, bool behind) noexcept {
+    sendBrowsing(shared::FetchOpcode::TabOpen, state, std::move(done), behind ? shared::kTabBehind : 0);
+}
+
+void showTab(uint32_t index, std::function<void(bool)> done) noexcept {
+    XBusClient* bus = XApplication::getBus();
+    if (!bus) {
+        if (done) done(false);
+        return;
+    }
+    shared::FetchRequest req{};
+    req.flags_ = index;
+    bus->Call("com.freebsdx.Fetch", static_cast<uint32_t>(shared::FetchOpcode::TabShow), {reinterpret_cast<const uint8_t*>(&req), sizeof(req)},
+              [done = std::move(done)](const shared::XBusMessage& m) {
+                  shared::FetchReply rep{};
+                  std::memcpy(&rep, m.payload_, sizeof(rep));
+                  if (done) done(rep.status_ == static_cast<int32_t>(shared::FetchStatus::Ok));
+              });
+}
+
+void moveTab(uint32_t from, uint32_t to, std::function<void(bool)> done) noexcept {
+    XBusClient* bus = XApplication::getBus();
+    if (!bus || from > 0xffff || to > 0xffff) {
+        if (done) done(false);
+        return;
+    }
+    shared::FetchRequest req{};
+    req.flags_ = (from << 16) | to;
+    bus->Call("com.freebsdx.Fetch", static_cast<uint32_t>(shared::FetchOpcode::TabMove), {reinterpret_cast<const uint8_t*>(&req), sizeof(req)},
+              [done = std::move(done)](const shared::XBusMessage& m) {
+                  shared::FetchReply rep{};
+                  std::memcpy(&rep, m.payload_, sizeof(rep));
+                  if (done) done(rep.status_ == static_cast<int32_t>(shared::FetchStatus::Ok));
+              });
+}
+
+void listTabs(std::function<void(std::optional<std::pair<size_t, std::vector<std::string>>>)> done) noexcept {
+    XBusClient* bus = XApplication::getBus();
+    if (!bus) {
+        if (done) done(std::nullopt);
+        return;
+    }
+    shared::FetchRequest req{};
+    bus->Call("com.freebsdx.Fetch", static_cast<uint32_t>(shared::FetchOpcode::TabList), {reinterpret_cast<const uint8_t*>(&req), sizeof(req)},
+              [bus, done = std::move(done)](const shared::XBusMessage& m) {
+                  shared::FetchReply rep{};
+                  std::memcpy(&rep, m.payload_, sizeof(rep));
+                  auto fd = bus->takeIncomingFd();
+                  std::optional<std::string> text;
+                  if (rep.status_ == static_cast<int32_t>(shared::FetchStatus::Ok) && fd) text = readBody(fd.get(), rep.size_);
+                  if (!text) {
+                      if (done) done(std::nullopt);
+                      return;
+                  }
+                  std::vector<std::string> lines;
+                  for (size_t at = 0; at < text->size();) {
+                      size_t eol = text->find('\n', at);
+                      if (eol == std::string::npos) eol = text->size();
+                      lines.push_back(text->substr(at, eol - at));
+                      at = eol + 1;
+                  }
+                  if (lines.empty()) {
+                      if (done) done(std::nullopt);
+                      return;
+                  }
+                  const size_t own = std::strtoul(lines[0].c_str(), nullptr, 10);
+                  lines.erase(lines.begin());
+                  if (done) done(std::make_pair(own, std::move(lines)));
+              });
+}
+
+static void sendBrowsing(shared::FetchOpcode op, const std::string& state, std::function<void(bool)> done, uint32_t flags) noexcept {
     XBusClient* bus = XApplication::getBus();
     xserver::UniqueFd fd(bus && !state.empty() ? shm_open(SHM_ANON, O_RDWR | O_CLOEXEC, 0600) : -1);
     void* map = MAP_FAILED;
@@ -360,7 +437,8 @@ void handOffBrowsing(const std::string& state, std::function<void(bool)> done) n
     std::memcpy(map, state.data(), state.size());
     ::munmap(map, state.size());
     shared::FetchRequest req{};
-    bus->Call("com.freebsdx.Fetch", static_cast<uint32_t>(shared::FetchOpcode::Handoff),
+    req.flags_ = flags;
+    bus->Call("com.freebsdx.Fetch", static_cast<uint32_t>(op),
               {reinterpret_cast<const uint8_t*>(&req), sizeof(req)},
               [done = std::move(done)](const shared::XBusMessage& m) {
                   shared::FetchReply rep{};

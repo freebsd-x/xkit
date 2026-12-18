@@ -89,6 +89,9 @@ public:
     // it. Set it before Run(): the compositor is told at the window's creation. (An
     // app that stops responding is closed anyway when the user closes it again.)
     static void setOnCloseRequest(std::function<void()> cb) noexcept;
+    // The window was hidden (false: another tab of its group is in front) or shown again
+    // (true). While hidden nothing is drawn; frames' callbacks still run.
+    static void setOnShown(std::function<void(bool shown)> cb) noexcept;
     // The window's top `height` pixels are its title bar: the app draws it (tabs, a
     // toolbar), and the desktop draws only the window's buttons, over its right end.
     // Dragging it moves the window and a double click maximizes it, except on controls
