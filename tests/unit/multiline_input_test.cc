@@ -284,3 +284,73 @@ TEST(EditorField, BigFilesStayQuick) {
     time(false);
     time(true);
 }
+
+// ── Read-only: select and copy, never change ─────────────────────────────────
+
+TEST(ReadOnlyField, KeysThatWouldChangeItDoNothingAndGoOn) {
+    auto w = std::make_shared<MultilineTextInputWidget>("hello\nworld");
+    w->setReadOnly(true);
+    int edits = 0;
+    w->setOnChanged([&](const std::string&) { ++edits; });
+    Field f(w);
+    auto pressed = [&](int code, char ch = 0, uint32_t mods = 0) {
+        shared::InputMessage m{};
+        m.type_ = shared::InputEventType::KeyPress; m.value_a_ = code; m.value_b_ = 1;
+        m.modifiers_ = mods; m.char_value_ = static_cast<decltype(m.char_value_)>(ch);
+        return f.el->handleEvent(m);
+    };
+    EXPECT_FALSE(pressed(30, 'a'));      // typing: not taken, so the app's shortcuts get it
+    EXPECT_FALSE(pressed(14));           // Backspace
+    EXPECT_FALSE(pressed(111));          // Delete
+    EXPECT_FALSE(pressed(28));           // Return
+    EXPECT_FALSE(pressed(45, 0, 2));     // Ctrl+X
+    EXPECT_FALSE(pressed(47, 0, 2));     // Ctrl+V
+    EXPECT_FALSE(pressed(44, 0, 2));     // Ctrl+Z
+    EXPECT_FALSE(pressed(28, 0, 2));     // Ctrl+Return
+    w->replaceRange(0, 0, ">");          // the app still can
+    EXPECT_EQ(">hello\nworld", w->text());
+    EXPECT_EQ(1, edits);
+    EXPECT_FALSE(f.el->wantsTabKey());
+}
+
+TEST(ReadOnlyField, SelectsWithKeysAndHasNoCaret) {
+    auto w = std::make_shared<MultilineTextInputWidget>("hello");
+    w->setReadOnly(true);
+    Field f(w);
+    w->select(0, 0);
+    f.key(106, 0, 1); f.key(106, 0, 1);  // Shift+→ twice
+    EXPECT_EQ(0u, w->caret().anchor);
+    EXPECT_EQ(2u, w->caret().cursor);
+    f.key(30, 0, 2);                     // Ctrl+A
+    EXPECT_EQ(0u, w->caret().anchor);
+    EXPECT_EQ(5u, w->caret().cursor);
+    EXPECT_EQ("hello", w->text());
+}
+
+TEST(ReadOnlyField, AppendingKeepsTheSelection) {
+    auto w = std::make_shared<MultilineTextInputWidget>("first line");
+    w->setReadOnly(true);
+    Field f(w);
+    w->select(0, 5);                     // "first", being copied
+    w->appendText("\nsecond line");
+    f.frame();
+    EXPECT_EQ("first line\nsecond line", w->text());
+    EXPECT_TRUE(has(f.draw(), "second line"));
+    f.key(106, 0, 1);                    // Shift+→ grows the kept selection by one
+    EXPECT_EQ(0u, w->caret().anchor);
+    EXPECT_EQ(6u, w->caret().cursor);
+    w->setText("replaced");              // not an append: the caret goes to the end
+    f.frame();
+    f.key(106);                          // (a key, so the caret is reported)
+    EXPECT_EQ(8u, w->caret().cursor);
+}
+
+TEST(EditableField, AppSetTextStillPutsTheCaretAtTheEnd) {
+    auto w = std::make_shared<MultilineTextInputWidget>("abc");
+    Field f(w);
+    w->select(0, 1);
+    w->appendText("def");                // editable: unchanged behaviour
+    f.frame();
+    f.key(106);
+    EXPECT_EQ(6u, w->caret().cursor);
+}

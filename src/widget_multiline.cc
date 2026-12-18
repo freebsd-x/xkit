@@ -3,6 +3,7 @@
 #include "widget_internal.h"
 
 #include "widget_text_internal.h"
+#include <limits>
 
 namespace fbx::xkit {
 
@@ -229,11 +230,7 @@ public:
         Element::syncState();
         // Adopt a value the app set on the live editor (see TextInputElement).
         auto w = std::static_pointer_cast<MultilineTextInputWidget>(widget_);
-        if (w->text() != edit_.text) {
-            edit_.text = w->text();
-            edit_.cursor = edit_.anchor = edit_.text.size();
-            ++text_version_;
-        }
+        adoptText(*w);
         adoptFontSize(*w);
         adoptOptions(*w);
         refresh();   // change-detected: keeps the caret in step with focus
@@ -250,11 +247,7 @@ public:
     void update(std::shared_ptr<Widget> newWidget) noexcept override {
         widget_ = std::move(newWidget);
         auto w = std::static_pointer_cast<MultilineTextInputWidget>(widget_);
-        if (w->text() != edit_.text) {
-            edit_.text = w->text();
-            edit_.cursor = edit_.anchor = edit_.text.size();
-            ++text_version_;
-        }
+        adoptText(*w);
         std::weak_ptr<Element> weak = shared_from_this();
         w->setFocusHook([weak]() { if (auto e = weak.lock()) XApplication::requestFocus(e); });
         installEditHooks(*w);
@@ -263,12 +256,12 @@ public:
         apply_widget_props(renderNode_, widget_);
         refresh(/*force=*/true);
     }
-    void onFocused() noexcept override { imeActivate(this, 0, false); }
+    void onFocused() noexcept override { imeOn(); }
     void unmount() noexcept override { imeLeave(this); renderNode_->clearChildren(); parent_.reset(); }
 
     [[nodiscard]] bool wantsTabKey() const noexcept override {
         auto w = std::static_pointer_cast<MultilineTextInputWidget>(widget_);
-        return w && !w->tabText().empty();
+        return w && !w->readOnly() && !w->tabText().empty();
     }
 
     [[nodiscard]] bool handleEvent(const shared::InputMessage& event) noexcept override {
@@ -282,9 +275,10 @@ public:
     }
 
     [[nodiscard]] bool handleInput(const shared::InputMessage& event) noexcept {
+        if (read_only_ && !allowedReadOnly(event)) return false;   // on to the app's shortcuts
         if (event.type_ == shared::InputEventType::MouseButton && event.char_value_ != 0) {
             XApplication::requestFocus(shared_from_this());
-            imeActivate(this, 0, false);   // the system default input method
+            imeOn();   // the system default input method (off, read-only)
             goal_valid_ = false;   // a click sets a new horizontal goal
             last_kind_ = EditKind::Boundary;   // and ends the current undo group
             // Snapshot the line geometry now (nodes still carry valid offsets); a
@@ -437,13 +431,52 @@ public:
         bool is_focused = (XApplication::getFocusedElement().get() == this);
         return SemanticNode{
             .id = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(this) & 0xFFFFFFFF),
-            .role = "TextArea", .label = renderNode_->accessibilityLabel(), .value = edit_.text,
+            .role = read_only_ ? "StaticText" : "TextArea", .label = renderNode_->accessibilityLabel(), .value = edit_.text,
             .focused = is_focused,
             .x = abs.x_, .y = abs.y_, .width = sz.width_, .height = sz.height_
         };
     }
 
 private:
+    // In a read-only field: what may still be done. Selecting (mouse, Shift+arrows,
+    // Home, End, Ctrl+A) and copying (Ctrl+C); key releases and the mouse go on as
+    // usual. Typing, deleting, pasting, undo, Return and the input method don't.
+    [[nodiscard]] static bool allowedReadOnly(const shared::InputMessage& event) noexcept {
+        using T = shared::InputEventType;
+        if (event.type_ == T::ImePreedit || event.type_ == T::ImeCommit) return false;
+        if (event.type_ != T::KeyPress || event.value_b_ == 0) return true;
+        const int kc = event.value_a_;
+        const bool ctrl = (event.modifiers_ & 2) != 0;
+        if (ctrl) return kc == 46 || kc == 30;                 // Ctrl+C, Ctrl+A
+        return kc == 105 || kc == 106 || kc == 103 || kc == 108 || kc == 102 || kc == 107;   // ← → ↑ ↓ Home End
+    }
+
+    // The keyboard came here: the input method on, or off in a read-only field. (It
+    // is this field's either way, so one going away elsewhere leaves it alone.)
+    void imeOn() noexcept {
+        if (!read_only_) { imeActivate(this, 0, false); return; }
+        g_ime_field = this;
+        imeDeactivate();
+    }
+
+    // Adopt a value the app set on the live field. The caret goes to the end; but in a
+    // read-only field, text added at the end keeps the selection, and a field
+    // scrolled to its bottom stays there (a log, a transcript).
+    void adoptText(const MultilineTextInputWidget& w) noexcept {
+        if (w.text() == edit_.text) return;
+        const bool appended = w.readOnly() && w.text().size() > edit_.text.size() &&
+                              w.text().compare(0, edit_.text.size(), edit_.text) == 0;
+        RenderScrollView* sv = appended ? scrollView() : nullptr;
+        const bool follow = sv && sv->atEnd(+1.0f);
+        edit_.text = w.text();
+        if (!appended) edit_.cursor = edit_.anchor = edit_.text.size();
+        ++text_version_;
+        if (follow) {
+            sv->setScrollY(std::numeric_limits<float>::max());   // its layout clamps it to the new bottom
+            XApplication::requestFrame();
+        }
+    }
+
     // The leading spaces and tabs of the line holding byte i, up to i.
     [[nodiscard]] std::string indentBefore(std::size_t i) const {
         const std::string& t = edit_.text;
@@ -527,7 +560,8 @@ private:
     void adoptOptions(const MultilineTextInputWidget& w) noexcept {
         auto& st = linesNode().state();
         const bool colours = w.highlighterVersion() != highlighter_version_;
-        if (!colours && st.numbers == w.lineNumbers() && st.wrap == w.wrap()) return;
+        if (!colours && st.numbers == w.lineNumbers() && st.wrap == w.wrap() && read_only_ == w.readOnly()) return;
+        read_only_ = w.readOnly();
         st.numbers = w.lineNumbers();
         st.wrap = w.wrap();
         if (st.wrap) linesNode().setScrollX(0.0f);
@@ -654,7 +688,7 @@ private:
 
         auto& st = linesNode().state();
         st.text_c = placeholder ? placeholder_color_ : text_color_;
-        st.caret_c = caret_color_;
+        st.caret_c = read_only_ ? Color{0.0f, 0.0f, 0.0f, 0.0f} : caret_color_;
         st.sel_c = selection_color_;
         st.focused = focused;
         st.preedit = preedit_;
@@ -813,6 +847,7 @@ private:
     std::vector<WrapSegment> segments_;
     // The text's edits, counted: the wrap is redone only when it changed.
     uint64_t text_version_{0}, wrapped_version_{static_cast<uint64_t>(-1)};
+    bool read_only_{false};   // the widget's, as of the last adoptOptions
     // Logical lines wrapped before, at this width and font size.
     std::unordered_map<std::string, std::vector<std::pair<uint32_t, uint32_t>>> wrap_cache_;
     float wrapped_avail_{-1.0f}, wrapped_fs_{0.0f};

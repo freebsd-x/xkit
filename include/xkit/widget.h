@@ -652,6 +652,16 @@ public:
     // the caret). A line over 10,000 bytes is wrapped all the same.
     void setWrap(bool b) noexcept { wrap_ = b; }
     [[nodiscard]] bool wrap() const noexcept { return wrap_; }
+    // Read-only: the user can select and copy (mouse, Shift+arrows, Ctrl+A, Ctrl+C)
+    // but not change the text. No caret, Tab moves on, the input method stays off,
+    // and other keys go on to the app's shortcuts. The app still changes it
+    // (setText, appendText, replaceRange). For a log or a chat transcript: text
+    // the app adds at the end keeps the user's selection, and a field scrolled to
+    // its bottom stays at the bottom.
+    void setReadOnly(bool b) noexcept { read_only_ = b; }
+    [[nodiscard]] bool readOnly() const noexcept { return read_only_; }
+    // Add to the end (a log line, a reply as it streams in).
+    void appendText(std::string_view s) { text_.append(s); }
     // Colours. Called for lines as they are needed, in order: what it returned for
     // the line before (0 for the first), the line without its newline, and where its
     // pieces go (in order, not overlapping). It returns what the next line starts in (inside a comment,
@@ -704,6 +714,7 @@ private:
     bool auto_indent_{false};
     bool line_numbers_{false};
     bool wrap_{true};
+    bool read_only_{false};
     Highlighter highlighter_;
     uint32_t highlighter_version_{0};
     std::function<Session(Session)> swap_hook_;
