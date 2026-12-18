@@ -1,0 +1,190 @@
+# Designing a FreeBSD-X app
+
+How a FreeBSD-X screen should look, and the values to build it from. It is
+for anyone writing an app or a part of the shell. [`GUIDE.md`](GUIDE.md)
+covers how to build an app; this covers how it should look.
+
+Some of what follows exists today and some is planned: each section says
+which. Until the planned parts land, use the values given here by hand, so
+that moving to the named versions later changes nothing on screen.
+
+## The idea
+
+Every app should look as if one person drew the whole system. That comes from
+choosing from a short list, never from a free hand:
+
+- a colour is named for what it does ("secondary text", "danger"), not typed
+  as numbers;
+- a space, a corner and a text size each come from a fixed scale of a few
+  steps;
+- the same thing (a main button, an empty list, a focused field) looks the
+  same everywhere.
+
+Today the apps and the shell type in 106 different colours, 10 text sizes and
+6 corner radii. That is why buttons, badges and empty states differ from app
+to app. Every number below exists to replace a typed one.
+
+## Colour
+
+Colours come from the theme and follow dark mode and the accent the user
+picks in Settings. **Today** the theme (`xkit/theme.h`) has four:
+`background`, `surface`, `text` and `accent`. **Planned:** the full set
+below, as fields of `Theme`. Until then, take the values from this table.
+
+| Role | What it's for | Dark | Light |
+|---|---|---|---|
+| `background` | the window behind everything | `#1A1A1A` | `#F2F2F2` |
+| `surface` | cards, lists, fields | `#262626` | `#FFFFFF` |
+| `surfaceRaised` | menus, pop-ups, dialogs (with a shadow) | `#303036` | `#FFFFFF` |
+| `border` | separators, field outlines | white at 10% | black at 12% |
+| `text` | body text, titles | `#E6E6E6` | `#1A1A1A` |
+| `textSecondary` | captions, hints, disabled labels | `#9A9AA6` | `#5C5C66` |
+| `accent` | selection, links, focus, toggles | the user's accent | the user's accent |
+| `accentFill` | the main button's background | the accent, deepened | the accent, deepened |
+| `onAccent` | text and icons on `accentFill` | `#FFFFFF` | `#FFFFFF` |
+| `success` | done, connected, charging | `#4CD97F` | `#1E8A44` |
+| `warning` | needs attention soon | `#F2B833` | `#8A6100` |
+| `danger` | errors, deleting, battery low | `#E06666` | `#C62828` |
+
+The three status colours are the ones the shell already types in most often
+(green 0.35/0.85/0.45, amber 0.95/0.72/0.20, red 0.85/0.35/0.35), made to
+read on both themes.
+
+**Contrast.** Body text needs 4.5:1 against what's behind it; large text
+(18 px, or 14 px bold) and icons need 3:1. The table's pairs pass:
+`text` on `surface` is 12:1 in dark, `textSecondary` on `surface` 5.4:1.
+The accents don't pass on their own: white on Blue (`#0A84FF`) is 3.65:1 and
+on Purple 3.5:1. That's why `accentFill` exists: Blue deepened to `#0060DF`
+carries white at 5.6:1. Orange is light, so its `onAccent` is near-black
+(`#1A1A1A`, 8.5:1). The `contrast` e2e scenario checks what's on screen.
+
+**Don't:**
+- type a colour into an app. If no role fits, the role is missing: add it
+  to the theme rather than to the app;
+- show state by colour alone: a red field also says what's wrong;
+- use the accent for anything that isn't interactive or selected.
+
+## Space
+
+**Use a 4-pixel grid:** 4, 8, 12, 16, 24, 32. Most of the code already
+does (paddings of 4, 8 and 12 are the commonest). The odd ones out (6, 10,
+14) should move to the nearest step.
+
+| Step | Use |
+|---|---|
+| 4 | between an icon and its label |
+| 8 | between controls in a row; inside a compact button |
+| 12 | inside a card or a list row |
+| 16 | between groups; a window's inner margin |
+| 24 | between sections |
+| 32 | around a page's main content, an empty state |
+
+**Planned:** `fbx::xkit::space::xs` (4) up to `space::xxl` (32).
+
+## Corners
+
+Three radii:
+
+| Radius | Use |
+|---|---|
+| 6 | controls: buttons, fields, toggles, chips |
+| 12 | cards, pop-ups, menus, panels (a `RenderBox` with a background rounds at 12 already) |
+| half the height | pills: badges, the volume and brightness pop-up, tags |
+
+A rounded thing inside another keeps the outer radius minus the gap, or it
+looks pinched; a card at 12 with 4 of padding holds controls at 8 at most.
+
+## Text
+
+DejaVu Sans is the system face. Six sizes, with weight carrying the rest of
+the hierarchy: `TextWidget::setFontWeight` (exists today) with 400 or 700.
+DejaVu has no weights between, so a 500 or 600 lands on one of the two.
+
+| Style | Size | Weight | Use |
+|---|---|---|---|
+| caption | 11 | 400 | timestamps, footnotes, badges |
+| body | 13 | 400 | almost everything |
+| bodyStrong | 13 | 700 | list row titles, labels that lead |
+| subtitle | 15 | 700 | group headings, dialog titles |
+| title | 18 | 700 | a page's heading |
+| largeTitle | 24 | 700 | one per screen at most: a clock, a welcome |
+
+Today the most common size is 11; body text moves to 13. Small text is the
+first thing a high-resolution screen makes unreadable, and the ZenBook's
+13-inch 1080p panel is exactly that screen. Sizes are in points that follow
+the display scale; never shrink text to make it fit, let it wrap or elide.
+
+**Planned:** `TextStyle::body` and the rest, so a size is chosen by name.
+
+## Icons
+
+**Today:** the shell and apps use emoji (🔊 🖥 🔆 🔋). They come from the
+emoji font, so they don't follow the theme or the accent; they look
+different on every machine, and they vanish where the font is missing
+(as in the headless test pictures).
+
+**Planned:** one monochrome ("symbolic") icon set drawn on a 16-pixel grid
+with 1.5-pixel strokes, shipped with the SDK and drawn by xkit in any theme
+colour. Icons are 16 in lists and buttons, 20 in the taskbar, 32 and up only
+for app icons. An icon-only button has an accessible name (the screen reader
+says it) and a tooltip.
+
+Until then, prefer a word to an emoji where the meaning matters.
+
+## Components
+
+The same thing looks the same everywhere. When an app needs one of these,
+use the shared one; when it needs something new, it belongs here first.
+
+- **Buttons.** One *main* button per view at most (`accentFill`, `onAccent`
+  text), for the action that moves the user forward: Save, Allow, Send.
+  Others are *secondary* (`surface`, a `border`, `text`). A destructive
+  action is secondary with `danger` text, and asks first. Height 28, radius 6,
+  12 on each side.
+- **Lists and Settings.** Rows grouped in a rounded `surface` card, 12 inside,
+  a `border` line between rows, the label on the left and its control on the
+  right. A group has a `subtitle` heading above the card, not inside it.
+- **Fields.** `surface`, a `border` that becomes `accent` when focused, a
+  `textSecondary` placeholder. An error says what to do, under the field,
+  in `danger`.
+- **Empty states.** Centred: a 32-pixel icon in `textSecondary`, one line
+  saying what would be here (`subtitle`), one saying how to add it (`body`,
+  `textSecondary`), and the button that does it, if there is one.
+- **Pop-ups and menus.** `surfaceRaised`, radius 12, a soft shadow, sized to
+  their content: never a full-screen box with something in the middle (the
+  volume pop-up was one until xshell 8bb1d08).
+- **Read-only text that can be copied.** A multi-line field with
+  `setReadOnly(true)` (xkit 62a4a98), not a stack of labels.
+
+## Focus and the keyboard
+
+Everything that can be clicked can be reached with Tab and worked with the
+keyboard. xkit draws the focus ring on the element Tab moved to (exists
+today); don't hide it, and don't draw one of your own. Return activates the
+main button, Escape closes a pop-up or dialog. The `shell-keyboard` and
+`layout-audit` scenarios check the shell.
+
+## Motion
+
+Motion explains a change, it isn't decoration. 150 ms for a control
+(a toggle, a hover), 250 ms for something that arrives (a panel, a pop-up),
+ease-out on the way in. Nothing moves when the user turns on Reduce Motion:
+`xkit/animation.h` already jumps to the end then, so use it rather than
+timing things by hand.
+
+## Depth and translucency
+
+Depth comes from the surface roles and a soft shadow on `surfaceRaised`, not
+from borders everywhere. Translucent, blurred sidebars and panels (as on macOS
+and Windows 11) are **planned as an option**: they are drawn on the graphics
+chip, and where there is none (this desktop draws in software on an older
+iMac) they would cost every frame. The design must read the same without them.
+
+## Checking your screen
+
+- `scripts/headless-e2e.py layout-audit contrast` on the shell; add your app
+  to them.
+- Look at it in dark and in light, with each of the three accents, at 100%
+  and 200% scale, and with the screen reader on.
+- No typed colour, text size or radius in your diff that isn't in the
+  tables above.

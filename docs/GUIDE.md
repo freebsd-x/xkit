@@ -201,6 +201,8 @@ apps and the desktop is frozen. [`ABI.md`](ABI.md) has the details.
 
 ## Where to look next
 
+- How it should look: [`DESIGN.md`](DESIGN.md), the colours, spacing, text
+  sizes and components every app shares.
 - The template: [`template/`](../template).
 - The system's own apps, in `apps/*.xapp` in the workspace. TextEditor is a
   complete one: files, find and replace, a close prompt, shortcuts.
