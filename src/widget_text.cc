@@ -122,6 +122,9 @@ public:
     }
     void syncState() noexcept override {
         Element::syncState();
+        // A colour the app gave it while it's on screen (the Browser's address field
+        // follows the theme), as containers do: it kept the one it was mounted with.
+        if (widget_->hasBackground()) renderNode_->setBackgroundColor(widget_->backgroundColor());
         // A value the app set (setText) while the field is mounted: adopt it.
         // Only update() did, which runs when the widget is replaced — so
         // setText on a live field (Calculator's keys, clearing a field after
