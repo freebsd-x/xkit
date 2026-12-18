@@ -162,6 +162,37 @@ TEST(ButtonLayout, ALabelKeepsOffTheEdgesUnlessToldOtherwise) {
     EXPECT_FLOAT_EQ(50, row->getSize().width_);
 }
 
+TEST(BoxLayout, AContainersPaddingIsInsideIt) {
+    // A Container (RenderBox(0, 0)) wraps its child: padded, the child sits past
+    // the padding and the box grows by it on each side.
+    auto child = sized(50, 20);
+    auto box_ptr = std::make_shared<fbx::xkit::RenderBox>(0, 0);   // children need a shared owner
+    auto& box = *box_ptr;
+    box.addChild(child);
+    (void)box.layout({0, 800, 0, 600});
+    EXPECT_FLOAT_EQ(50, box.getSize().width_);              // no padding: as before
+    EXPECT_FLOAT_EQ(0, child->getOffset().x_);
+    box.setPadding(12);
+    (void)box.layout({0, 800, 0, 600});
+    EXPECT_FLOAT_EQ(74, box.getSize().width_);
+    EXPECT_FLOAT_EQ(44, box.getSize().height_);
+    EXPECT_FLOAT_EQ(12, child->getOffset().x_);
+    EXPECT_FLOAT_EQ(12, child->getOffset().y_);
+
+    // A fixed size stays fixed, with the child inset and given only the room inside.
+    auto wide = sized(500, 20);
+    auto fixed_ptr = std::make_shared<fbx::xkit::RenderBox>(0, 0);
+    auto& fixed = *fixed_ptr;
+    fixed.addChild(wide);
+    fixed.setPadding(10);
+    fixed.setFixedSize(200, 60);
+    (void)fixed.layout({0, 800, 0, 600});
+    EXPECT_FLOAT_EQ(200, fixed.getSize().width_);
+    EXPECT_FLOAT_EQ(60, fixed.getSize().height_);
+    EXPECT_FLOAT_EQ(10, wide->getOffset().x_);
+    EXPECT_LE(wide->getSize().width_, 180);
+}
+
 TEST(TextLayout, PaddingTakesRoom) {
     fbx::xkit::RenderText bare("Notes", 14.0f), padded("Notes", 14.0f);
     padded.setPadding(12);

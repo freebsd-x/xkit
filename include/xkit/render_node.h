@@ -709,17 +709,26 @@ public:
         // used to stay 0x0 around their content — it still painted, but the box
         // had no area to click (Mail's folder rows) and painted no background
         // (Weather's card).
+        // The padding is inside the box: the children are laid out within it and
+        // placed past it, and a box that wraps them grows by it. (It used to be
+        // ignored here, so a padded Container's text sat on the window's edge.)
+        // Unpadded, children stay wherever they were put, as before.
+        const float pad = padding_;
+        Constraints inner{
+            std::max(0.0f, constraints.min_width_  - pad * 2.0f), std::max(0.0f, constraints.max_width_  - pad * 2.0f),
+            std::max(0.0f, constraints.min_height_ - pad * 2.0f), std::max(0.0f, constraints.max_height_ - pad * 2.0f)};
         float child_w = 0.0f, child_h = 0.0f;
         for (auto& child : children_) {
-            Size cs = child->layout(constraints);
+            Size cs = child->layout(pad > 0.0f ? inner : constraints);
+            if (pad > 0.0f) child->setOffset({pad, pad});
             child_w = std::max(child_w, cs.width_);
             child_h = std::max(child_h, cs.height_);
         }
         // An explicit setFixedSize() (via apply_widget_props) overrides the
         // constructor's default box size — lets e.g. a wide button opt out of the
         // fixed 100x40 default instead of overflowing its content.
-        Size s = fixedOr({desiredWidth_  > 0.0f ? desiredWidth_  : child_w,
-                          desiredHeight_ > 0.0f ? desiredHeight_ : child_h});
+        Size s = fixedOr({desiredWidth_  > 0.0f ? desiredWidth_  : child_w + pad * 2.0f,
+                          desiredHeight_ > 0.0f ? desiredHeight_ : child_h + pad * 2.0f});
         return constraints.clamp(s);
     }
     void paintSelf(fbx::xrender::DisplayList& displayList, Offset globalOffset) noexcept override {
