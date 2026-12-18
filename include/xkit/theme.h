@@ -18,6 +18,11 @@ struct Color {
             static_cast<float>(hex & 0xFF) / 255.0f, alpha};
 }
 
+// The same colour, see-through: withAlpha(theme.background, 0.95f).
+[[nodiscard]] constexpr Color withAlpha(Color c, float alpha) noexcept {
+    return {c.r, c.g, c.b, alpha};
+}
+
 // The colour roles of docs/DESIGN.md ("Colour"). Pick a colour by what it is
 // for; don't type one in. A role that's missing belongs here, not in an app.
 struct Theme {
@@ -34,6 +39,8 @@ struct Theme {
     Color success;         // done, connected, charging
     Color warning;         // needs attention soon
     Color danger;          // errors, deleting, battery low
+    Color dangerFill;      // a destructive button's fill (Remove, Kill, Log Out)
+    Color onDanger;        // text and icons on dangerFill
 };
 
 // Three system accent presets matching Settings UI: Blue, Purple, Orange.
@@ -114,14 +121,18 @@ private:
         .success       = rgb(0x177A3A),
         .warning       = rgb(0x8A6100),
         .danger        = rgb(0xC62828),
+        .dangerFill    = rgb(0xC62828),
+        .onDanger      = rgb(0xFFFFFF),
     };
 
     Theme dark_theme_ = {
-        .background    = {0.10f, 0.10f, 0.10f, 1.0f},
-        .surface       = {0.15f, 0.15f, 0.15f, 1.0f},
+        // Navy, as the shell and the window behind every app already were (the
+        // first neutral greys sat as grey cards on navy).
+        .background    = rgb(0x161A24),
+        .surface       = rgb(0x232838),
         .text          = {0.90f, 0.90f, 0.90f, 1.0f},
         .accent        = kAccentPresets[0],
-        .surfaceRaised = rgb(0x303036),
+        .surfaceRaised = rgb(0x2C3244),
         .border        = {1.0f, 1.0f, 1.0f, 0.10f},
         .textSecondary = rgb(0x9A9AA6),
         .accentFill    = kAccentFills[0],
@@ -129,6 +140,8 @@ private:
         .success       = rgb(0x4CD97F),
         .warning       = rgb(0xF2B833),
         .danger        = rgb(0xEB7A7A),
+        .dangerFill    = rgb(0x9E3030),
+        .onDanger      = rgb(0xFFFFFF),
     };
 };
 

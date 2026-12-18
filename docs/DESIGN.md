@@ -44,9 +44,9 @@ theme's own tables; an app shouldn't need it.
 
 | Role | What it's for | Dark | Light |
 |---|---|---|---|
-| `background` | the window behind everything | `#1A1A1A` | `#F2F2F2` |
-| `surface` | cards, lists, fields | `#262626` | `#FFFFFF` |
-| `surfaceRaised` | menus, pop-ups, dialogs (with a shadow) | `#303036` | `#FFFFFF` |
+| `background` | the window behind everything | `#161A24` | `#F2F2F2` |
+| `surface` | cards, lists, fields | `#232838` | `#FFFFFF` |
+| `surfaceRaised` | menus, pop-ups, dialogs (with a shadow) | `#2C3244` | `#FFFFFF` |
 | `border` | separators, field outlines | white at 10% | black at 12% |
 | `text` | body text, titles | `#E6E6E6` | `#1A1A1A` |
 | `textSecondary` | captions, hints, disabled labels | `#9A9AA6` | `#5C5C66` |
@@ -56,6 +56,13 @@ theme's own tables; an app shouldn't need it.
 | `success` | done, connected, charging | `#4CD97F` | `#177A3A` |
 | `warning` | needs attention soon | `#F2B833` | `#8A6100` |
 | `danger` | errors, deleting, battery low | `#EB7A7A` | `#C62828` |
+| `dangerFill` | a destructive button's fill (Remove, Kill, Log Out) | `#9E3030` | `#C62828` |
+| `onDanger` | text and icons on `dangerFill` | `#FFFFFF` | `#FFFFFF` |
+
+The dark theme is navy rather than neutral grey: it is FreeBSD-X's own look,
+the shell's panels and the window behind every app were navy already, and
+neutral grey cards sat oddly on them. `withAlpha(role, 0.96f)` makes a role
+see-through, for panels over the desktop.
 
 The three status colours are the ones the shell already types in most often
 (green 0.35/0.85/0.45, amber 0.95/0.72/0.20, red 0.85/0.35/0.35), made to
@@ -63,7 +70,8 @@ read on both themes.
 
 **Contrast.** Body text needs 4.5:1 against what's behind it; large text
 (18 px, or 14 px bold) and icons need 3:1. The table's pairs pass:
-`text` on `surface` is 12:1 in dark, `textSecondary` on `surface` 5.4:1.
+`text` on `surface` is 11.8:1 in dark, `textSecondary` on `surfaceRaised`
+(the closest) 4.6:1.
 The accents don't pass on their own: white on Blue (`#0A84FF`) is 3.65:1 and
 on Purple 3.5:1. That's why `accentFill` exists: Blue deepened to `#0060DF`
 carries white at 5.6:1. Orange is light, so its `onAccent` is near-black
@@ -152,8 +160,8 @@ use the shared one; when it needs something new, it belongs here first.
 - **Buttons.** One *main* button per view at most (`accentFill`, `onAccent`
   text), for the action that moves the user forward: Save, Allow, Send.
   Others are *secondary* (`surface`, a `border`, `text`). A destructive
-  action is secondary with `danger` text, and asks first. Height 28, radius 6,
-  12 on each side.
+  action (Remove, Kill, Log Out) is `dangerFill` with `onDanger` text, and asks
+  first unless it can be undone. Height 28, radius 6, 12 on each side.
 - **Lists and Settings.** Rows grouped in a rounded `surface` card, 12 inside,
   a `border` line between rows, the label on the left and its control on the
   right. A group has a `subtitle` heading above the card, not inside it.

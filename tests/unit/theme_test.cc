@@ -64,6 +64,21 @@ TEST_F(ThemeTest, OnAccentReadsOnEachAccentFill) {
     }
 }
 
+TEST_F(ThemeTest, OnDangerReadsOnDangerFill) {
+    for (bool dark : {true, false}) {
+        const Theme& t = tm.theme(dark);
+        EXPECT_GE(contrast(t.onDanger, t.dangerFill), 4.5) << (dark ? "dark" : "light");
+    }
+    // The shell, always dark, writes its usual text colour on it too.
+    EXPECT_GE(contrast(tm.theme(true).text, tm.theme(true).dangerFill), 4.5);
+}
+
+TEST_F(ThemeTest, WithAlphaKeepsTheColour) {
+    const Color c = withAlpha(rgb(0x161A24), 0.5f);
+    EXPECT_FLOAT_EQ(c.r, rgb(0x161A24).r);
+    EXPECT_FLOAT_EQ(c.a, 0.5f);
+}
+
 // The plain accents can't carry white text: that's why accentFill exists.
 TEST_F(ThemeTest, BlueAndPurpleAreTooLightForWhiteText) {
     EXPECT_LT(contrast(rgb(0xFFFFFF), kAccentPresets[0]), 4.5);
