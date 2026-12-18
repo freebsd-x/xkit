@@ -23,6 +23,15 @@ struct Color {
     return {c.r, c.g, c.b, alpha};
 }
 
+// A colour by its role rather than its value: a widget given one
+// (setColor(ThemeRole::TextSecondary), setBackgroundColor(ThemeRole::Surface))
+// takes the theme's colour each time it paints, so it follows a switch of
+// dark mode or accent, and an accent learnt after the screen was built.
+enum class ThemeRole : uint8_t {
+    None, Background, Surface, Text, Accent, SurfaceRaised, Border, TextSecondary,
+    AccentFill, OnAccent, Success, Warning, Danger, DangerFill, OnDanger, AccentText, AccentSubtle,
+};
+
 // The colour roles of docs/DESIGN.md ("Colour"). Pick a colour by what it is
 // for; don't type one in. A role that's missing belongs here, not in an app.
 struct Theme {
@@ -41,7 +50,34 @@ struct Theme {
     Color danger;          // errors, deleting, battery low
     Color dangerFill;      // a destructive button's fill (Remove, Kill, Log Out)
     Color onDanger;        // text and icons on dangerFill
+    Color accentText;      // the accent as text (links, a highlighted word): readable where accent isn't
+    Color accentSubtle;    // a selected row or day: a quiet accent, with `text` on it
+
+    [[nodiscard]] constexpr Color get(ThemeRole role) const noexcept;
 };
+
+constexpr Color Theme::get(ThemeRole role) const noexcept {
+    switch (role) {
+    case ThemeRole::Background:    return background;
+    case ThemeRole::Surface:       return surface;
+    case ThemeRole::Text:          return text;
+    case ThemeRole::Accent:        return accent;
+    case ThemeRole::SurfaceRaised: return surfaceRaised;
+    case ThemeRole::Border:        return border;
+    case ThemeRole::TextSecondary: return textSecondary;
+    case ThemeRole::AccentFill:    return accentFill;
+    case ThemeRole::OnAccent:      return onAccent;
+    case ThemeRole::Success:       return success;
+    case ThemeRole::Warning:       return warning;
+    case ThemeRole::Danger:        return danger;
+    case ThemeRole::DangerFill:    return dangerFill;
+    case ThemeRole::OnDanger:      return onDanger;
+    case ThemeRole::AccentText:    return accentText;
+    case ThemeRole::AccentSubtle:  return accentSubtle;
+    case ThemeRole::None:          break;
+    }
+    return {0, 0, 0, 0};
+}
 
 // Three system accent presets matching Settings UI: Blue, Purple, Orange.
 // Indices must match ThemeSetRequest::accent_idx_ in protocol.h.
@@ -56,6 +92,14 @@ inline constexpr Color kAccentPresets[3] = {
 // Orange is light, so it keeps its colour and takes dark text.
 inline constexpr Color kAccentFills[3] = {rgb(0x0060DF), rgb(0x9B3CC9), rgb(0xFF9F0A)};
 inline constexpr Color kOnAccents[3]   = {rgb(0xFFFFFF), rgb(0xFFFFFF), rgb(0x1A1A1A)};
+
+// The accent as text needs 4.5:1 on every surface: lighter on dark, deeper on
+// light (Blue itself is 3.5:1 on a raised navy card). A selection is the accent
+// blended into the surface, quiet enough for ordinary text on it.
+inline constexpr Color kAccentTextDark[3]    = {rgb(0x409FFF), rgb(0xCB79F4), rgb(0xFF9F0A)};
+inline constexpr Color kAccentTextLight[3]   = {rgb(0x086BCF), rgb(0x9948C2), rgb(0x995F06)};
+inline constexpr Color kAccentSubtleDark[3]  = {rgb(0x1B4578), rgb(0x553874), rgb(0x694E29)};
+inline constexpr Color kAccentSubtleLight[3] = {rgb(0xD8EBFF), rgb(0xF5E5FD), rgb(0xFFF0D8)};
 
 class ThemeManager {
 public:
@@ -75,8 +119,16 @@ public:
     }
 
     void setDarkMode(bool dark) noexcept {
+        if (keep_dark_) return;
         is_dark_mode_ = dark;
     }
+
+    // For UI drawn dark in both modes (the shell, whose panels are navy): the
+    // current theme stays the dark one, whatever the mode; the accent follows.
+    void keepDark() noexcept { keep_dark_ = true; is_dark_mode_ = true; }
+
+    // The colour a role has in the current theme.
+    [[nodiscard]] Color colorOf(ThemeRole role) const noexcept { return getCurrentTheme().get(role); }
 
     // What an app window is cleared to before it paints: the theme's window
     // background. (Light theme apps sat on the dark theme's navy — white cards
@@ -98,6 +150,10 @@ public:
             t->accentFill = kAccentFills[idx];
             t->onAccent   = kOnAccents[idx];
         }
+        dark_theme_.accentText    = kAccentTextDark[idx];
+        dark_theme_.accentSubtle  = kAccentSubtleDark[idx];
+        light_theme_.accentText   = kAccentTextLight[idx];
+        light_theme_.accentSubtle = kAccentSubtleLight[idx];
     }
 
     [[nodiscard]] int accentIndex() const noexcept { return accent_idx_; }
@@ -106,6 +162,7 @@ private:
     ThemeManager() noexcept = default;
 
     std::atomic<bool> is_dark_mode_{true};   // matches the compositor default (dark)
+    std::atomic<bool> keep_dark_{false};
     int accent_idx_{0};
 
     Theme light_theme_ = {
@@ -123,6 +180,8 @@ private:
         .danger        = rgb(0xC62828),
         .dangerFill    = rgb(0xC62828),
         .onDanger      = rgb(0xFFFFFF),
+        .accentText    = kAccentTextLight[0],
+        .accentSubtle  = kAccentSubtleLight[0],
     };
 
     Theme dark_theme_ = {
@@ -142,6 +201,8 @@ private:
         .danger        = rgb(0xEB7A7A),
         .dangerFill    = rgb(0x9E3030),
         .onDanger      = rgb(0xFFFFFF),
+        .accentText    = kAccentTextDark[0],
+        .accentSubtle  = kAccentSubtleDark[0],
     };
 };
 

@@ -214,7 +214,7 @@ public:
             fbx::shared::RectData bg = {
                 .x_ = globalOffset.x_, .y_ = globalOffset.y_,
                 .width_ = size_.width_, .height_ = size_.height_,
-                .r_ = backgroundColor_.r, .g_ = backgroundColor_.g, .b_ = backgroundColor_.b, .a_ = backgroundColor_.a,
+                .r_ = background().r, .g_ = background().g, .b_ = background().b, .a_ = background().a,
                 .border_radius_ = borderRadius_, .shadow_blur_ = 0, .shadow_alpha_ = 0
             };
             displayList.addCommand(fbx::shared::CommandType::DrawRect, {reinterpret_cast<const uint8_t*>(&bg), sizeof(bg)});
@@ -329,7 +329,16 @@ public:
 
     void setPadding(float p) noexcept { padding_ = p; }
     [[nodiscard]] float padding() const noexcept { return padding_; }
-    void setBackgroundColor(Color c) noexcept { backgroundColor_ = c; hasBackground_ = true; }
+    void setBackgroundColor(Color c) noexcept { backgroundColor_ = c; hasBackground_ = true; bgRole_ = fbx::xkit::ThemeRole::None; }
+    // A fill by its role: the current theme's colour each time it's read, at `alpha`.
+    void setBackgroundRole(fbx::xkit::ThemeRole role, float alpha = 1.0f) noexcept {
+        bgRole_ = role; bgAlpha_ = alpha; hasBackground_ = role != fbx::xkit::ThemeRole::None;
+    }
+    // The fill: its role's colour in the current theme, or the colour it was given.
+    [[nodiscard]] Color background() const noexcept {
+        if (bgRole_ == fbx::xkit::ThemeRole::None) return backgroundColor_;
+        return fbx::xkit::withAlpha(fbx::xkit::ThemeManager::getInstance().colorOf(bgRole_), bgAlpha_);
+    }
     void setFixedSize(float w, float h) noexcept { fixedWidth_ = w; fixedHeight_ = h; hasFixedSize_ = true; }
     // The size to use given a node's `natural` (content) size: the fixed size,
     // except that a 0 axis next to a set one means "auto" — it takes the
@@ -355,11 +364,11 @@ public:
     // though it's as large as the screen and paints no background.
     void setTakesPointer(bool t) noexcept { takes_pointer_ = t; }
     [[nodiscard]] bool takesPointer() const noexcept { return takes_pointer_; }
-    [[nodiscard]] bool paintsBackground() const noexcept { return hasBackground_ && backgroundColor_.a > 0.0f; }
+    [[nodiscard]] bool paintsBackground() const noexcept { return hasBackground_ && background().a > 0.0f; }
     // The fill this node paints behind its content, if any (for the contrast audit).
     [[nodiscard]] virtual bool fillColor(const fbx::xkit::Theme&, Color& out) const noexcept {
         if (!paintsBackground()) return false;
-        out = adapt::fill(backgroundColor_);
+        out = adapt::fill(background());
         return true;
     }
 
@@ -416,6 +425,8 @@ protected:
 
     float padding_{0};
     Color backgroundColor_{0,0,0,0};
+    fbx::xkit::ThemeRole bgRole_{fbx::xkit::ThemeRole::None};
+    float bgAlpha_{1.0f};
     bool hasBackground_{false};
     bool keep_colors_{false};
     bool takes_pointer_{false};
@@ -685,7 +696,7 @@ public:
             // A plain label in a button you can see keeps off its edges, whether or not
             // the app asked for padding.
             const float side = padding_ > 0.0f || children_.empty() || children_[0]->visibleText().empty() ||
-                               (hasBackground_ && backgroundColor_.a <= 0.001f) ? padding_ : kLabelSide;
+                               (hasBackground_ && background().a <= 0.001f) ? padding_ : kLabelSide;
             // Measure the child inside our padding.
             Size childSize{0.0f, 0.0f};
             if (!children_.empty()) {
@@ -744,7 +755,7 @@ public:
         // they wrapped.
         if (!button_layout_ && !hasBackground_) return;
         auto theme = fbx::xkit::ThemeManager::getInstance().getCurrentTheme();
-        Color c = hasBackground_ ? backgroundColor_ : theme.surface;
+        Color c = hasBackground_ ? background() : theme.surface;
         // A transparent button paints nothing — no fill and, crucially, no shadow
         // (the shadow was the source of the empty "pill" behind toolbar icons).
         if (button_layout_ && c.a <= 0.001f) return;
@@ -758,7 +769,7 @@ public:
     }
     void setDesiredSize(float width, float height) noexcept { desiredWidth_ = width; desiredHeight_ = height; }
     [[nodiscard]] bool fillColor(const fbx::xkit::Theme& theme, Color& out) const noexcept override {
-        if (hasBackground_) { out = adapt::fill(backgroundColor_); return out.a > 0.0f; }
+        if (hasBackground_) { out = adapt::fill(background()); return out.a > 0.0f; }
         if (!button_layout_) return false;
         out = theme.surface;
         return true;
@@ -781,8 +792,8 @@ public:
             fbx::shared::RectData rect = {
                 .x_ = globalOffset.x_, .y_ = globalOffset.y_,
                 .width_ = size_.width_, .height_ = size_.height_,
-                .r_ = backgroundColor_.r, .g_ = backgroundColor_.g,
-                .b_ = backgroundColor_.b, .a_ = backgroundColor_.a,
+                .r_ = background().r, .g_ = background().g,
+                .b_ = background().b, .a_ = background().a,
                 .border_radius_ = borderRadius_, .shadow_blur_ = 0.0f, .shadow_alpha_ = 0.0f
             };
             displayList.addCommand(fbx::shared::CommandType::DrawRect,
@@ -803,8 +814,8 @@ public:
             fbx::shared::RectData rect = {
                 .x_ = globalOffset.x_, .y_ = globalOffset.y_,
                 .width_ = size_.width_, .height_ = size_.height_,
-                .r_ = backgroundColor_.r, .g_ = backgroundColor_.g,
-                .b_ = backgroundColor_.b, .a_ = backgroundColor_.a,
+                .r_ = background().r, .g_ = background().g,
+                .b_ = background().b, .a_ = background().a,
                 .border_radius_ = borderRadius_, .shadow_blur_ = 0.0f, .shadow_alpha_ = 0.0f
             };
             displayList.addCommand(fbx::shared::CommandType::DrawRect,
@@ -822,14 +833,16 @@ public:
     void setText(const std::string& text)  noexcept { text_    = text; }
     [[nodiscard]] const std::string& text() const noexcept { return text_; }
     void setFontSize(float size)           noexcept { fontSize_ = size; }
-    void setColor(Color c)                           { customColor_ = c; hasCustomColor_ = true; }
-    void clearColor() noexcept                       { hasCustomColor_ = false; }
+    void setColor(Color c)                           { customColor_ = c; hasCustomColor_ = true; colorRole_ = fbx::xkit::ThemeRole::None; }
+    void setColorRole(fbx::xkit::ThemeRole role) noexcept { colorRole_ = role; hasCustomColor_ = role != fbx::xkit::ThemeRole::None; }
+    void clearColor() noexcept                       { hasCustomColor_ = false; colorRole_ = fbx::xkit::ThemeRole::None; }
     // The colour this text paints in over `backdrop`: its own, if it set one;
     // otherwise the theme's, made readable on what is behind it.
     [[nodiscard]] std::string visibleText() const override { return text(); }
     [[nodiscard]] Color effectiveColor(const fbx::xkit::Theme& theme, const Color& backdrop) const noexcept {
         if (!hasCustomColor_) return readableOn(theme.text, backdrop);
-        return adapt::active() ? ensureContrast(customColor_, backdrop) : customColor_;
+        const Color own = colorRole_ == fbx::xkit::ThemeRole::None ? customColor_ : theme.get(colorRole_);
+        return adapt::active() ? ensureContrast(own, backdrop) : own;
     }
     void setFontWeight(fbx::xrender::FontWeight w)   noexcept { font_weight_ = w; }
     void setFontStyle(fbx::xrender::FontStyle   s)   noexcept { font_style_  = s; }
@@ -876,6 +889,7 @@ private:
     std::string text_;
     float       fontSize_;
     Color       customColor_{1, 1, 1, 1};
+    fbx::xkit::ThemeRole colorRole_{fbx::xkit::ThemeRole::None};
     bool        hasCustomColor_{false};
     fbx::xrender::FontWeight font_weight_{fbx::xrender::FontWeight::Regular};
     fbx::xrender::FontStyle  font_style_ {fbx::xrender::FontStyle::Normal};
@@ -952,8 +966,8 @@ public:
         if (hasBackground_) {
             fbx::shared::RectData bg = {
                 .x_ = go.x_, .y_ = go.y_, .width_ = size_.width_, .height_ = size_.height_,
-                .r_ = backgroundColor_.r, .g_ = backgroundColor_.g,
-                .b_ = backgroundColor_.b, .a_ = backgroundColor_.a,
+                .r_ = background().r, .g_ = background().g,
+                .b_ = background().b, .a_ = background().a,
                 .border_radius_ = borderRadius_, .shadow_blur_ = 0.0f, .shadow_alpha_ = 0.0f
             };
             displayList.addCommand(fbx::shared::CommandType::DrawRect,
@@ -1303,7 +1317,7 @@ public:
         if (hasBackground_) {
             fbx::shared::RectData rect = {
                 .x_ = globalOffset.x_, .y_ = globalOffset.y_, .width_ = size_.width_, .height_ = size_.height_,
-                .r_ = backgroundColor_.r, .g_ = backgroundColor_.g, .b_ = backgroundColor_.b, .a_ = backgroundColor_.a,
+                .r_ = background().r, .g_ = background().g, .b_ = background().b, .a_ = background().a,
                 .border_radius_ = borderRadius_, .shadow_blur_ = 0.0f, .shadow_alpha_ = 0.0f
             };
             displayList.addCommand(fbx::shared::CommandType::DrawRect, {reinterpret_cast<const uint8_t*>(&rect), sizeof(rect)});
@@ -1367,7 +1381,7 @@ public:
         if (hasBackground_) {
             fbx::shared::RectData rect = {
                 .x_ = globalOffset.x_, .y_ = globalOffset.y_, .width_ = size_.width_, .height_ = size_.height_,
-                .r_ = backgroundColor_.r, .g_ = backgroundColor_.g, .b_ = backgroundColor_.b, .a_ = backgroundColor_.a,
+                .r_ = background().r, .g_ = background().g, .b_ = background().b, .a_ = background().a,
                 .border_radius_ = borderRadius_, .shadow_blur_ = 0.0f, .shadow_alpha_ = 0.0f
             };
             displayList.addCommand(fbx::shared::CommandType::DrawRect, {reinterpret_cast<const uint8_t*>(&rect), sizeof(rect)});

@@ -102,7 +102,12 @@ void Element::syncState() noexcept {
 }
 
 void apply_widget_props(std::shared_ptr<RenderNode> node, std::shared_ptr<Widget> widget) {
-    if (widget->hasBackground()) node->setBackgroundColor(widget->backgroundColor());
+    if (widget->hasBackground()) {
+        if (widget->backgroundRole() != ThemeRole::None)
+            node->setBackgroundRole(widget->backgroundRole(), widget->backgroundRoleAlpha());
+        else
+            node->setBackgroundColor(widget->backgroundColor());
+    }
     node->setBorderRadius(widget->borderRadius());
     node->setPadding(widget->padding());
     if (widget->hasFixedSize()) node->setFixedSize(widget->fixedWidth(), widget->fixedHeight());

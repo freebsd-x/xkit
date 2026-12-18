@@ -1,9 +1,13 @@
 // The theme's colour roles (docs/DESIGN.md, "Colour"): every text-like role
 // reads on every surface, in both themes and with each accent.
 #include "xkit/theme.h"
+#include "xkit/widget.h"
+#include "xkit/render_node.h"
 #include <gtest/gtest.h>
 #include <cmath>
 #include <string>
+#include <functional>
+#include <memory>
 
 namespace fbx::xkit::testing {
 namespace {
@@ -11,12 +15,12 @@ namespace {
 double linear(float c) {
     return c <= 0.03928f ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
 }
-double luminance(Color c) {
+double wcagLuminance(Color c) {
     return 0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b);
 }
 // WCAG contrast ratio, 1 to 21.
 double contrast(Color a, Color b) {
-    const double la = luminance(a), lb = luminance(b);
+    const double la = wcagLuminance(a), lb = wcagLuminance(b);
     return (std::max(la, lb) + 0.05) / (std::min(la, lb) + 0.05);
 }
 
@@ -79,6 +83,22 @@ TEST_F(ThemeTest, WithAlphaKeepsTheColour) {
     EXPECT_FLOAT_EQ(c.a, 0.5f);
 }
 
+// With each accent, its text reads on every surface, and a selection
+// (accentSubtle) carries ordinary text.
+TEST_F(ThemeTest, AccentTextAndSelectionReadWithEachAccent) {
+    for (int i = 0; i < 3; ++i) {
+        tm.setAccentIndex(i);
+        for (bool dark : {true, false}) {
+            const Theme& t = tm.theme(dark);
+            const char* mode = dark ? "dark" : "light";
+            for (Color back : {t.background, t.surface, t.surfaceRaised})
+                EXPECT_GE(contrast(t.accentText, back), 4.5) << mode << " accent " << i;
+            EXPECT_GE(contrast(t.text, t.accentSubtle), 4.5) << mode << " accent " << i;
+        }
+        EXPECT_GE(contrast(tm.theme(true).accentText, tm.windowBackground()), 4.5) << "accent " << i;
+    }
+}
+
 // The plain accents can't carry white text: that's why accentFill exists.
 TEST_F(ThemeTest, BlueAndPurpleAreTooLightForWhiteText) {
     EXPECT_LT(contrast(rgb(0xFFFFFF), kAccentPresets[0]), 4.5);
@@ -104,6 +124,47 @@ TEST_F(ThemeTest, ATheme_ByName_IsTheSameWhicheverModeIsCurrent) {
     EXPECT_LT(tm.getCurrentTheme().text.r, 0.5f);    // while the light one is current
     tm.setDarkMode(true);
     EXPECT_EQ(&tm.theme(true), &tm.getCurrentTheme());
+}
+
+// A colour given by role follows the accent as it changes, with no rebuild:
+// the shell builds its panels before it learns the user's accent.
+TEST_F(ThemeTest, ARoleFollowsTheAccentWithoutARebuild) {
+    tm.setAccentIndex(0);
+    auto label = std::make_shared<TextWidget>("Link", 13.0f);
+    label->setColor(ThemeRole::AccentText);
+    auto box = std::make_shared<ContainerWidget>(label);
+    box->setBackgroundColor(ThemeRole::AccentSubtle, 0.5f);
+    auto el = box->createElement();
+    el->mount(nullptr);
+    auto node = el->getRenderNode();
+    const RenderText* text = nullptr;
+    std::function<void(const RenderNode&)> find = [&](const RenderNode& n) {
+        if (!text) text = dynamic_cast<const RenderText*>(&n);
+        for (const auto& c : n.children()) find(*c);
+    };
+    find(*node);
+    ASSERT_NE(text, nullptr);
+    const Color behind{0, 0, 0, 1};
+
+    EXPECT_FLOAT_EQ(node->background().b, kAccentSubtleDark[0].b);
+    EXPECT_FLOAT_EQ(node->background().a, 0.5f);
+    EXPECT_FLOAT_EQ(text->effectiveColor(tm.getCurrentTheme(), behind).b, kAccentTextDark[0].b);
+
+    tm.setAccentIndex(2);   // as when the server's answer arrives, or the user picks Orange
+    EXPECT_FLOAT_EQ(node->background().r, kAccentSubtleDark[2].r);
+    EXPECT_FLOAT_EQ(text->effectiveColor(tm.getCurrentTheme(), behind).g, kAccentTextDark[2].g);
+    EXPECT_FLOAT_EQ(label->color().g, kAccentTextDark[2].g);
+
+    label->setColor(Color{1, 0, 0, 1});   // a plain colour again drops the role
+    EXPECT_EQ(label->colorRole(), ThemeRole::None);
+}
+
+TEST_F(ThemeTest, EveryRoleHasItsColour) {
+    const Theme& t = tm.theme(true);
+    EXPECT_FLOAT_EQ(t.get(ThemeRole::TextSecondary).r, t.textSecondary.r);
+    EXPECT_FLOAT_EQ(t.get(ThemeRole::DangerFill).r, t.dangerFill.r);
+    EXPECT_FLOAT_EQ(t.get(ThemeRole::AccentSubtle).b, t.accentSubtle.b);
+    EXPECT_FLOAT_EQ(t.get(ThemeRole::None).a, 0.0f);
 }
 
 TEST_F(ThemeTest, BordersAreFaint) {

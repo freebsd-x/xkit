@@ -76,9 +76,11 @@ private:
             seg->setFixedSize(w->segmentWidth(), 28.0f);
             seg->setFontSize(13.0f);
             if (active) {
-                seg->setBackgroundColor(th.accent);
+                // The accent's button fill and the text made for it: white on
+                // the raw accent is unreadable with Orange (2.1:1).
+                seg->setBackgroundColor(th.accentFill);
                 seg->setBorderRadius(6.0f);
-                seg->setColor(1.0f, 1.0f, 1.0f, 1.0f);   // light text on accent
+                seg->setColor(th.onAccent);
             }   // inactive: unstyled, so it follows the theme
             auto el = seg->createElement();
             el->mount(self);

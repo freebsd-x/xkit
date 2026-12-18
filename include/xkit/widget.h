@@ -27,8 +27,17 @@ public:
     void setPadding(float p) noexcept { padding_ = p; }
     [[nodiscard]] float padding() const noexcept { return padding_; }
 
-    void setBackgroundColor(Color c) noexcept { backgroundColor_ = c; hasBackground_ = true; }
-    [[nodiscard]] Color backgroundColor() const noexcept { return backgroundColor_; }
+    void setBackgroundColor(Color c) noexcept { backgroundColor_ = c; hasBackground_ = true; bgRole_ = ThemeRole::None; }
+    // A fill by its role (docs/DESIGN.md): it follows the theme and accent as they change.
+    void setBackgroundColor(ThemeRole role, float alpha = 1.0f) noexcept {
+        bgRole_ = role; bgAlpha_ = alpha; hasBackground_ = role != ThemeRole::None;
+    }
+    [[nodiscard]] Color backgroundColor() const noexcept {
+        return bgRole_ == ThemeRole::None ? backgroundColor_
+                                          : withAlpha(ThemeManager::getInstance().colorOf(bgRole_), bgAlpha_);
+    }
+    [[nodiscard]] ThemeRole backgroundRole() const noexcept { return bgRole_; }
+    [[nodiscard]] float backgroundRoleAlpha() const noexcept { return bgAlpha_; }
     [[nodiscard]] bool hasBackground() const noexcept { return hasBackground_; }
     // Keep this widget's (and its children's) colours exactly as set in the
     // light theme — for media surfaces (video, image canvas, camera, map),
@@ -118,6 +127,8 @@ protected:
     float padding_{0};
     Color backgroundColor_{0,0,0,0};
     bool hasBackground_{false};
+    ThemeRole bgRole_{ThemeRole::None};
+    float bgAlpha_{1.0f};
     bool keepColors_{false};
     float borderRadius_{0};
     float fixedWidth_{0}, fixedHeight_{0};
@@ -429,8 +440,11 @@ public:
     void setText(std::string text) noexcept { text_ = std::move(text); }
     // Alias matching getText() convention used in some call sites
     [[nodiscard]] const std::string& getText() const noexcept { return text_; }
-    void setColor(Color c) noexcept { color_ = c; hasColor_ = true; }
+    void setColor(Color c) noexcept { color_ = c; hasColor_ = true; colorRole_ = ThemeRole::None; }
     void setColor(float r, float g, float b, float a) noexcept { setColor(Color{r,g,b,a}); }
+    // A colour by its role (docs/DESIGN.md): it follows the theme and accent as they change.
+    void setColor(ThemeRole role) noexcept { colorRole_ = role; hasColor_ = role != ThemeRole::None; }
+    [[nodiscard]] ThemeRole colorRole() const noexcept { return colorRole_; }
     void setFontSize(float sz) noexcept { font_size_ = sz; }
     // Font selection — propagated to TextData.font_family_/font_weight_/font_style_
     void setFontFamily(std::string family) noexcept { font_family_ = std::move(family); }
@@ -438,7 +452,9 @@ public:
     void setFontStyle(uint8_t style) noexcept { font_style_ = style; }     // 0=Normal, 1=Italic
     [[nodiscard]] const std::string& text() const noexcept { return text_; }
     [[nodiscard]] constexpr float font_size() const noexcept { return font_size_; }
-    [[nodiscard]] Color color() const noexcept { return color_; }
+    [[nodiscard]] Color color() const noexcept {
+        return colorRole_ == ThemeRole::None ? color_ : ThemeManager::getInstance().colorOf(colorRole_);
+    }
     [[nodiscard]] bool hasColor() const noexcept { return hasColor_; }
     [[nodiscard]] const std::string& fontFamily() const noexcept { return font_family_; }
     [[nodiscard]] uint16_t fontWeight() const noexcept { return font_weight_; }
@@ -448,6 +464,7 @@ private:
     float font_size_;
     Color color_{1,1,1,1};
     bool hasColor_{false};
+    ThemeRole colorRole_{ThemeRole::None};
     std::string font_family_;   // empty = default UI font
     uint16_t    font_weight_{0}; // 0 = inherit default (400)
     uint8_t     font_style_{0};  // 0 = Normal
@@ -494,6 +511,9 @@ public:
     }
     void setColor(Color c) noexcept {
         if (auto* tw = dynamic_cast<TextWidget*>(child_.get())) tw->setColor(c);
+    }
+    void setColor(ThemeRole role) noexcept {
+        if (auto* tw = dynamic_cast<TextWidget*>(child_.get())) tw->setColor(role);
     }
     void onClick(OnPressedCallback cb) noexcept { onPressed_ = std::move(cb); }
     void click() { if (onPressed_) onPressed_(); }   // what a press does, from code

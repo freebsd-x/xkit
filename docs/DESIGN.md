@@ -30,17 +30,23 @@ Colours come from the theme and follow dark mode and the accent the user
 picks in Settings. Each role below is a field of `Theme` (`xkit/theme.h`):
 
 ```cpp
-const Theme& t = ThemeManager::getInstance().getCurrentTheme();
-label->setColor(t.textSecondary);
+label->setColor(ThemeRole::TextSecondary);
+row->setBackgroundColor(ThemeRole::AccentSubtle);
+panel->setBackgroundColor(ThemeRole::Background, 0.96f);   // see-through
 ```
 
-A colour taken this way is a copy: if the user switches dark mode or the
-accent while the app runs, xkit's own controls follow (they read the theme as
-they paint) but a colour the app set stays as it was, until the app builds
-that screen again. **Planned:** a way to set a role rather than a copy, so
-that it follows by itself (with roadmap item 9, an app's `build()` runs again
-on a theme change). `rgb(0x0060DF)` turns a hex code into a `Color`, for the
-theme's own tables; an app shouldn't need it.
+Given by role, a colour is looked up each time it paints, so it follows the
+user switching dark mode or the accent, and the accent the app learns from the
+desktop just after it has built its screen. (That arrives late: a colour
+*copied* from the theme while building is the default, Blue, for good.)
+
+To read a role's colour for your own drawing,
+`ThemeManager::getInstance().colorOf(ThemeRole::Accent)`, at the time you
+draw. UI drawn dark in both modes (the shell) calls
+`ThemeManager::getInstance().keepDark()` once at start: its roles then come
+from the dark theme whatever the mode, while the accent still follows.
+`rgb(0x0060DF)` turns a hex code into a `Color`, for the theme's own tables; an
+app shouldn't need it.
 
 | Role | What it's for | Dark | Light |
 |---|---|---|---|
@@ -58,6 +64,8 @@ theme's own tables; an app shouldn't need it.
 | `danger` | errors, deleting, battery low | `#EB7A7A` | `#C62828` |
 | `dangerFill` | a destructive button's fill (Remove, Kill, Log Out) | `#9E3030` | `#C62828` |
 | `onDanger` | text and icons on `dangerFill` | `#FFFFFF` | `#FFFFFF` |
+| `accentText` | the accent as text: a link, today's date, a highlighted value | Blue's `#409FFF` | Blue's `#086BCF` |
+| `accentSubtle` | a selected row or day, with `text` on it (not `accentText`: 3.5:1) | Blue's `#1B4578` | Blue's `#D8EBFF` |
 
 The dark theme is navy rather than neutral grey: it is FreeBSD-X's own look,
 the shell's panels and the window behind every app were navy already, and
@@ -83,7 +91,9 @@ scenario checks what's on screen.
 - type a colour into an app. If no role fits, the role is missing: add it
   to the theme rather than to the app;
 - show state by colour alone: a red field also says what's wrong;
-- use the accent for anything that isn't interactive or selected.
+- use the accent for anything that isn't interactive or selected, nor for a
+  category (a file type, a protocol, a chart's series): those keep their own
+  colours, or they'd all turn the user's accent.
 
 ## Space
 

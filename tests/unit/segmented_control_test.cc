@@ -7,6 +7,7 @@
 #include "shared/protocol.h"
 #include <gtest/gtest.h>
 #include <memory>
+#include <functional>
 
 using namespace fbx::xkit;
 namespace shared = fbx::shared;
@@ -70,4 +71,31 @@ TEST(SegmentedControl, TapOutsideAllSegmentsDoesNothing) {
     EXPECT_FALSE(el->handleEvent(press(1000, 14)));   // far past the last segment
     EXPECT_EQ(chosen, -1);
     EXPECT_EQ(sc->selected(), 0);
+}
+
+// The selected segment is the accent's button fill with the text made for it,
+// readable with every accent (white on the raw Orange was 2.1:1).
+TEST(SegmentedControl, SelectedSegmentUsesAccentFillAndOnAccent) {
+    auto& tm = ThemeManager::getInstance();
+    tm.setAccentIndex(2);   // Orange: dark text on it
+    auto sc = std::make_shared<SegmentedControlWidget>(std::vector<std::string>{"A", "B"}, 1);
+    auto el = sc->createElement();
+    el->mount(nullptr);
+    (void)el->getRenderNode()->layout(Constraints{0, 500, 0, 100});
+    const Theme& th = tm.getCurrentTheme();
+    const auto& segs = el->getRenderNode()->children();
+    ASSERT_EQ(segs.size(), 2u);
+    Color fill{};
+    ASSERT_TRUE(segs[1]->fillColor(th, fill));
+    EXPECT_FLOAT_EQ(fill.g, th.accentFill.g);
+    // Its label: the first text node under it.
+    const RenderText* label = nullptr;
+    std::function<void(const RenderNode&)> find = [&](const RenderNode& n) {
+        if (!label) label = dynamic_cast<const RenderText*>(&n);
+        for (const auto& c : n.children()) find(*c);
+    };
+    find(*segs[1]);
+    ASSERT_NE(label, nullptr);
+    EXPECT_FLOAT_EQ(label->effectiveColor(th, fill).r, th.onAccent.r);
+    tm.setAccentIndex(0);
 }

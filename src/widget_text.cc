@@ -12,7 +12,7 @@ public:
         widget_ = std::move(widget);
         auto text_widget = std::static_pointer_cast<TextWidget>(widget_);
         auto node = std::make_shared<RenderText>(text_widget->text(), text_widget->font_size());
-        if (text_widget->hasColor()) node->setColor(text_widget->color());
+        if (text_widget->hasColor()) applyColor(*node, *text_widget);
         applyFont(*node, *text_widget);
         renderNode_ = node;
         apply_widget_props(renderNode_, widget_);
@@ -23,7 +23,7 @@ public:
         auto text_widget = std::static_pointer_cast<TextWidget>(widget_);
         auto text_node = std::static_pointer_cast<RenderText>(renderNode_);
         text_node->setText(text_widget->text());
-        if (text_widget->hasColor()) text_node->setColor(text_widget->color());
+        if (text_widget->hasColor()) applyColor(*text_node, *text_widget);
         apply_widget_props(renderNode_, widget_);
     }
     void unmount() noexcept override { parent_.reset(); }
@@ -36,8 +36,14 @@ public:
         auto text_widget = std::static_pointer_cast<TextWidget>(widget_);
         auto text_node = std::static_pointer_cast<RenderText>(renderNode_);
         if (text_node->text() != text_widget->text()) text_node->setText(text_widget->text());
-        if (text_widget->hasColor()) text_node->setColor(text_widget->color());
+        if (text_widget->hasColor()) applyColor(*text_node, *text_widget);
         applyFont(*text_node, *text_widget);
+    }
+
+    // Its own colour, or its role, which the node resolves as it paints.
+    static void applyColor(RenderText& node, const TextWidget& w) noexcept {
+        if (w.colorRole() != ThemeRole::None) node.setColorRole(w.colorRole());
+        else node.setColor(w.color());
     }
 
     // setFontFamily / setFontWeight / setFontStyle never reached the renderer

@@ -111,6 +111,7 @@ if gtest_dep.found()
     ['xkit_lent_buffers',  'tests/unit/lent_buffers_test.cc',  'xkit LentBuffers'],
     ['xkit_theme',         'tests/unit/theme_test.cc',         'xkit Theme'],
     ['xkit_time_stretch',  'tests/unit/time_stretch_test.cc',  'xkit TimeStretch'],
+    ['xkit_theme_keep_dark','tests/unit/theme_keep_dark_test.cc','xkit ThemeKeepDark'],
   ]
     test(t[2],
       executable(t[0], t[1],
