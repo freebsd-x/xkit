@@ -17,6 +17,9 @@ public:
         // unwrapped text), if anything does.
         if (event.type_ == shared::InputEventType::MouseWheel && (event.modifiers_ & 1) &&
             child_element_ && child_element_->handleEvent(event)) return true;
+        // Ctrl+wheel is zoom: for what inside zooms (the Browser's page), if anything does.
+        if (event.type_ == shared::InputEventType::MouseWheel && (event.modifiers_ & 2) &&
+            child_element_ && child_element_->handleEvent(event)) return true;
         if (event.type_ == shared::InputEventType::MouseWheel) {
             // An impulse; it runs down by the time gone by (momentum), each frame and,
             // while something keeps the UI thread, in XApplication::breathe.
