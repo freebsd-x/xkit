@@ -1,3 +1,4 @@
+#include <cstdio>
 #include "xrender/font_manager.h"
 #include "xkit/app_settings.h"
 #include "xkit/application.h"
@@ -1726,6 +1727,23 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
             }
         }
 
+        // FBX_LOOP_TIMING=<ms>: a pass that takes longer says where the time went (what
+        // keeps typed keys waiting).
+        static const double timing_ms = [] { const char* e = std::getenv("FBX_LOOP_TIMING"); return e ? std::atof(e) : 0.0; }();
+        using Clock = std::chrono::steady_clock;
+        const auto since = [](Clock::time_point a, Clock::time_point b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
+        const Clock::time_point t_input = Clock::now();
+        Clock::time_point t_posted = t_input, t_frame = t_input, t_layout = t_input;
+        const auto report = [&](const char* how) {
+            if (timing_ms <= 0) return;
+            const Clock::time_point end = Clock::now();
+            if (since(frame_start, end) < timing_ms) return;
+            timespec wall{};
+            clock_gettime(CLOCK_REALTIME, &wall);
+            std::fprintf(stderr, "[loop-timing] at %.3f %.1f ms (%s): input %.1f (%d messages), posted %.1f, frame %.1f, layout %.1f, draw %.1f\n",
+                         static_cast<double>(wall.tv_sec % 100000) + wall.tv_nsec / 1e9, since(frame_start, end), how, since(frame_start, t_input), messages, since(t_input, t_posted),
+                         since(t_posted, t_frame), since(t_frame, t_layout), since(t_layout, end));
+        };
         const bool resized = new_w != window_w || new_h != window_h || new_scale != renderer.scale();
         if (resized) {
             if (renderer.resize(new_w, new_h, new_scale)) {
@@ -1749,11 +1767,14 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
             { std::lock_guard<std::mutex> lk(g_post_mu); posted.swap(g_posted); }
             for (auto& fn : posted) if (fn) fn();
         }
+        t_posted = Clock::now();
         if (g_frame_cb) g_frame_cb();   // before this frame's sync and layout
+        t_frame = t_layout = Clock::now();
         const bool wanted = std::exchange(g_frame_wanted, false);
         if (g_window_hidden) {   // no one sees it: nothing laid out or drawn
             if (wanted) g_frame_wanted = false;
             drew = false;
+            report("hidden");
             continue;
         }
         // (Nor, for an app that says when it must draw, for what changes nothing drawn: the
@@ -1765,6 +1786,7 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
         if (quiet && !wanted && g_draw_needed && !g_draw_needed() &&
             std::chrono::steady_clock::now() - last_draw < std::chrono::milliseconds(kIdleFrameMs)) {
             drew = false;
+            report("not drawn");
             continue;
         }
         drew = true;
@@ -1774,6 +1796,7 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
         g_root_node = root_node;
         root_element->syncState();
         (void)root_node->layout(c);
+        t_layout = Clock::now();
 
         {
             static const bool audit = [] { const char* e = std::getenv("FBX_LAYOUT_AUDIT"); return e && (*e == '1' || *e == '2'); }();
@@ -1847,6 +1870,7 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
         if (g_title_buttons > 0.0f) tellTitleBar(*shared_socket, *root_node, static_cast<float>(window_w));
 
         present(root_node);
+        report("drawn");
 
         // Pacing is handled by the poll() at the top of the loop — no fixed
         // trailing sleep, so input is serviced as soon as it arrives.
