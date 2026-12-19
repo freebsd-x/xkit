@@ -41,6 +41,9 @@ struct WebFetchResult {
     std::string         content_type;
     std::string         body;
     std::vector<std::pair<std::string, std::string>> headers;   // a script's request only (lower-case names)
+    // status Download (fetchPageBlocking): the file's size if it said (else 0) and the name it gives.
+    uint64_t            download_size = 0;
+    std::string         download_name;
     [[nodiscard]] bool ok() const noexcept { return status == shared::FetchStatus::Ok; }
 };
 WebFetchResult fetchWebBlocking(const std::string& url,
@@ -53,6 +56,27 @@ WebFetchResult fetchWebBlocking(const std::string& url, bool cookies,
 // multipart/form-data or text/plain). The answer is followed like any page's.
 WebFetchResult postWebBlocking(const std::string& url, const std::string& content_type, const std::string& body,
                                std::chrono::milliseconds timeout = std::chrono::seconds(60)) noexcept;
+// A page gone to (fetchWebBlocking's, with kFetchNavigate): one that's a file to keep (an
+// attachment, or a type the engine doesn't show) comes back as status Download, with its
+// final_url, content_type, download_size and download_name, and nothing more is fetched.
+WebFetchResult fetchPageBlocking(const std::string& url, bool cookies,
+                                 std::chrono::milliseconds timeout = std::chrono::seconds(60)) noexcept;
+
+// The Browser's downloads, which the compositor keeps (FetchOpcode::Download): a file in
+// ~/Downloads, however big. UI thread; `done` is called on it.
+struct DownloadInfo {
+    uint32_t             id = 0;
+    shared::DownloadState state = shared::DownloadState::Active;
+    uint64_t             received = 0, total = 0;   // total 0: not known
+    std::string          name;                      // the file's, in the folder
+};
+// Started (nothing if it couldn't be): `name` is the one suggested ("" for the address's).
+void startDownload(const std::string& url, const std::string& name, bool cookies,
+                   std::function<void(std::optional<DownloadInfo>)> done) noexcept;
+void listDownloads(std::function<void(std::vector<DownloadInfo>)> done) noexcept;
+void cancelDownload(uint32_t id) noexcept;
+// The finished file opened with its app (`file`), or the Downloads folder in Files.
+void openDownload(uint32_t id, bool file) noexcept;
 // The same, choosing whether cookies go with it (a page's script posting to another site: not).
 WebFetchResult postWebBlocking(const std::string& url, const std::string& content_type, const std::string& body, bool cookies,
                                std::chrono::milliseconds timeout = std::chrono::seconds(60)) noexcept;

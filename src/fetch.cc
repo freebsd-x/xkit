@@ -94,7 +94,7 @@ FetchResult resultOf(const shared::XBusMessage& m, const xserver::UniqueFd& fd) 
     r.status = static_cast<shared::FetchStatus>(rep.status_);
     r.http_status = rep.http_status_;
     r.from_cache = rep.from_cache_ != 0;
-    if (r.ok()) {
+    if (r.ok() || r.status == shared::FetchStatus::Download) {
         if (fd) r.body = readBody(fd.get(), rep.size_);
         else r.status = shared::FetchStatus::NetworkError;   // ok without a body
     }
@@ -222,7 +222,7 @@ void fetch(const std::string& url, std::function<void(FetchResult)> done) noexce
 namespace {
 
 WebFetchResult webBlocking(const std::string& url, std::optional<std::string> post, std::chrono::milliseconds timeout, bool cookies = false,
-                           bool script = false) noexcept {
+                           bool script = false, bool navigate = false) noexcept {
     WebFetchResult out;
     // On the UI thread only through the channel, answered on a thread of its own (the
     // window's connection would be waiting on this thread).
@@ -230,7 +230,8 @@ WebFetchResult webBlocking(const std::string& url, std::optional<std::string> po
     if (ui && !g_channel.load()) return out;
     auto promise = std::make_shared<std::promise<FetchResult>>();
     auto future = promise->get_future();
-    const uint32_t flags = shared::kFetchWeb | (cookies ? shared::kFetchCookies : 0u) | (script ? shared::kFetchScript : 0u);
+    const uint32_t flags = shared::kFetchWeb | (cookies ? shared::kFetchCookies : 0u) | (script ? shared::kFetchScript : 0u) |
+                           (navigate ? shared::kFetchNavigate : 0u);
     bool sent = false;
     if (FetchChannel* channel = g_channel.load()) {
         shared::FetchRequest req{};
@@ -250,6 +251,25 @@ WebFetchResult webBlocking(const std::string& url, std::optional<std::string> po
     FetchResult r = future.get();
     out.status = r.status;
     out.http_status = r.http_status;
+    if (r.status == shared::FetchStatus::Download) {
+        // "<final url>\n<content type>\n<size, or empty>\n<file name, or empty>\n"
+        std::vector<std::string> lines;
+        for (size_t at = 0; at < r.body.size();) {
+            const size_t eol = r.body.find('\n', at);
+            if (eol == std::string::npos) break;
+            lines.push_back(r.body.substr(at, eol - at));
+            at = eol + 1;
+        }
+        if (lines.size() < 4) {
+            out.status = shared::FetchStatus::NetworkError;
+            return out;
+        }
+        out.final_url = lines[0];
+        out.content_type = lines[1];
+        out.download_size = std::strtoull(lines[2].c_str(), nullptr, 10);
+        out.download_name = lines[3];
+        return out;
+    }
     if (!r.ok()) return out;
     // "<final url>\n<content type>\n<body>"
     const size_t first = r.body.find('\n');
@@ -321,6 +341,108 @@ WebFetchResult fetchWebBlocking(const std::string& url, std::chrono::millisecond
 
 WebFetchResult fetchWebBlocking(const std::string& url, bool cookies, std::chrono::milliseconds timeout) noexcept {
     return webBlocking(url, std::nullopt, timeout, cookies);
+}
+
+WebFetchResult fetchPageBlocking(const std::string& url, bool cookies, std::chrono::milliseconds timeout) noexcept {
+    return webBlocking(url, std::nullopt, timeout, cookies, false, true);
+}
+
+namespace {
+
+// A text in an anonymous memory object, to go with a request.
+xserver::UniqueFd textObject(const std::string& text) {
+    xserver::UniqueFd fd(shm_open(SHM_ANON, O_RDWR | O_CLOEXEC, 0600));
+    if (!fd || ::ftruncate(fd.get(), static_cast<off_t>(text.size())) != 0) return {};
+    void* map = ::mmap(nullptr, text.size(), PROT_WRITE, MAP_SHARED, fd.get(), 0);
+    if (map == MAP_FAILED) return {};
+    std::memcpy(map, text.data(), text.size());
+    ::munmap(map, text.size());
+    return fd;
+}
+
+void downloadCall(shared::FetchOpcode op, const shared::FetchRequest& req, std::optional<xserver::UniqueFd> fd,
+                  std::function<void(FetchResult)> done) {
+    XBusClient* bus = XApplication::getBus();
+    if (!bus) {
+        if (done) done({});
+        return;
+    }
+    bus->Call("com.freebsdx.Fetch", static_cast<uint32_t>(op), {reinterpret_cast<const uint8_t*>(&req), sizeof(req)},
+              [bus, done = std::move(done)](const shared::XBusMessage& m) {
+                  const xserver::UniqueFd got = bus->takeIncomingFd();
+                  FetchResult r = resultOf(m, got);
+                  if (done) done(std::move(r));
+              },
+              std::move(fd));
+}
+
+}  // namespace
+
+void startDownload(const std::string& url, const std::string& name, bool cookies,
+                   std::function<void(std::optional<DownloadInfo>)> done) noexcept {
+    if (url.find('\n') != std::string::npos || name.find('\n') != std::string::npos) {
+        if (done) done(std::nullopt);
+        return;
+    }
+    xserver::UniqueFd asked = textObject(url + "\n" + name + "\n");
+    if (!asked) {
+        if (done) done(std::nullopt);
+        return;
+    }
+    shared::FetchRequest req{};
+    req.flags_ = cookies ? shared::kFetchCookies : 0u;
+    downloadCall(shared::FetchOpcode::Download, req, std::move(asked), [done = std::move(done)](FetchResult r) {
+        // "<id>\n<file name>\n"
+        const size_t eol = r.body.find('\n');
+        if (!r.ok() || eol == std::string::npos) {
+            if (done) done(std::nullopt);
+            return;
+        }
+        DownloadInfo d;
+        d.id = static_cast<uint32_t>(std::strtoul(r.body.c_str(), nullptr, 10));
+        d.name = r.body.substr(eol + 1);
+        if (!d.name.empty() && d.name.back() == '\n') d.name.pop_back();
+        if (done) done(d);
+    });
+}
+
+void listDownloads(std::function<void(std::vector<DownloadInfo>)> done) noexcept {
+    downloadCall(shared::FetchOpcode::DownloadList, {}, std::nullopt, [done = std::move(done)](FetchResult r) {
+        std::vector<DownloadInfo> out;
+        // "<id>\t<state>\t<received>\t<total>\t<file name>\n" each
+        for (size_t at = 0; r.ok() && at < r.body.size();) {
+            size_t eol = r.body.find('\n', at);
+            if (eol == std::string::npos) eol = r.body.size();
+            const std::string line = r.body.substr(at, eol - at);
+            at = eol + 1;
+            std::vector<std::string> f;
+            for (size_t p = 0, tab; f.size() < 4 && (tab = line.find('\t', p)) != std::string::npos; p = tab + 1) f.push_back(line.substr(p, tab - p));
+            if (f.size() < 4) continue;
+            size_t name_at = 0;
+            for (int i = 0; i < 4; ++i) name_at = line.find('\t', name_at) + 1;
+            DownloadInfo d;
+            d.id = static_cast<uint32_t>(std::strtoul(f[0].c_str(), nullptr, 10));
+            d.state = static_cast<shared::DownloadState>(std::strtoul(f[1].c_str(), nullptr, 10));
+            d.received = std::strtoull(f[2].c_str(), nullptr, 10);
+            d.total = std::strtoull(f[3].c_str(), nullptr, 10);
+            d.name = line.substr(name_at);
+            out.push_back(std::move(d));
+        }
+        if (done) done(std::move(out));
+    });
+}
+
+void cancelDownload(uint32_t id) noexcept {
+    shared::FetchRequest req{};
+    req.flags_ = id;
+    downloadCall(shared::FetchOpcode::DownloadCancel, req, std::nullopt, nullptr);
+}
+
+void openDownload(uint32_t id, bool file) noexcept {
+    shared::FetchRequest req{};
+    req.flags_ = id;
+    req.url_[0] = file ? shared::kDownloadOpenFile : '\0';
+    downloadCall(shared::FetchOpcode::DownloadOpen, req, std::nullopt, nullptr);
 }
 
 WebFetchResult postWebBlocking(const std::string& url, const std::string& content_type, const std::string& body,
