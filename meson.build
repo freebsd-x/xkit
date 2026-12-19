@@ -21,6 +21,7 @@ xkit_srcs = files(
   'src/application.cc',
   'src/xbus_client.cc',
   'src/fetch.cc',
+  'src/web_data.cc',
   'src/clipboard.cc',
   'src/app_settings.cc',
   'src/print.cc',
