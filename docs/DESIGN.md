@@ -149,18 +149,50 @@ the display scale; never shrink text to make it fit, let it wrap or elide.
 
 ## Icons
 
-**Today:** the shell and apps use emoji (🔊 🖥 🔆 🔋). They come from the
-emoji font, so they don't follow the theme or the accent; they look
-different on every machine, and they vanish where the font is missing
-(as in the headless test pictures).
+FreeBSD-X has its own icons: 168 one-colour symbols, each a line of
+coordinates in `sdk/xrender/icons/icons.txt`, built into a font that's part
+of every program. In code an icon is a name in a string
+(`ICON_BELL " Alerts"`, from `shared/icons.h`), drawn like text: in the
+text's colour, at the text's size, on any theme. They aren't copied from
+anyone's set, and none may be: draw new ones here.
 
-**Planned:** one monochrome ("symbolic") icon set drawn on a 16-pixel grid
-with 1.5-pixel strokes, shipped with the SDK and drawn by xkit in any theme
-colour. Icons are 16 in lists and buttons, 20 in the taskbar, 32 and up only
-for app icons. An icon-only button has an accessible name (the screen reader
-says it) and a tooltip.
+**Weight.** An icon is as heavy as the text it's in. There are four weights,
+and the renderer picks one from the text's own:
 
-Until then, prefer a word to an emoji where the meaning matters.
+| Text | Icon's line (of a 24-unit grid) |
+|---|---|
+| Light (300 and under) | 1.2 |
+| Regular, Medium | 2.0 |
+| Semibold (600) | 2.4 |
+| Bold (700 and up) | 2.9 |
+
+So a bold heading's icon is bold with nothing asked for. Don't put a regular
+icon beside bold text by giving it a label of its own.
+
+A heavier line can close an icon's holes (a document's lines, the rain under
+a cloud). The builder checks each icon at each weight against how it was
+drawn, and gives one that would lose a hole, or have two parts join, the
+heaviest line that keeps them. `icon_font --weight=2.9 --kept icons.txt`
+lists what each ended with.
+
+**Place.** An icon's middle is on the middle of the text's capitals, whatever
+the font: write the icon and the label in one string, with a space between,
+and they line up. Don't nudge an icon by hand.
+
+**Size.** An icon's box is 1.2 times the text's size. Use the text sizes:
+13 in lists and buttons, 16 in the taskbar and toolbars, 22 and up for an
+empty state's picture. Full-colour pictures (app icons, 32 and up) are
+image files, not these.
+
+**Drawing one.** On the 24 x 24 grid, keep 2 units clear at the edges; lines
+(`p`, `c`, `a`, `r`) for the shape, fills (`F`, `d`, `R`) only for small
+solid parts; leave 2.4 units between lines that mustn't join, so that the
+bold has room. Add it at the end of `icons.txt` (an icon's number is its
+place), then `icon_font --header`. The test `xrender icons` checks every
+icon in every weight.
+
+An icon-only button has an accessible name (the screen reader says it) and a
+tooltip. Where the meaning matters and there's room, add the word.
 
 ## Components
 
