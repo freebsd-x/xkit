@@ -152,7 +152,9 @@ public:
         }, 40, &eye_);
         arrow = roundButton(ICON_ARROW_RIGHT, "Sign in", [this] { submit(); }, 40);
         arrow->setBackgroundColor(kAccent);
-        auto row = std::make_shared<FlexRow>(Widgets{field, show, arrow});
+        // An empty space on the left as wide as the two buttons on the right, so the box
+        // itself is in the middle, under the picture and the name (not the three together).
+        auto row = std::make_shared<FlexRow>(Widgets{std::make_shared<Spacer>(40 + 6 + 40, 1), field, show, arrow});
         row->setGap(6);
         row->setCrossAxisAlignment(CrossAxisAlignment::Center);
         caps = text("", 13, kWarn);
