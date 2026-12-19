@@ -1,4 +1,5 @@
 #include "xkit/video_surface.h"
+#include "clocked_ring.h"
 #include "xkit/application.h"
 #include <cerrno>
 #include <poll.h>
@@ -12,6 +13,7 @@
 #include <chrono>
 #include <vector>
 #include <memory>
+#include <optional>
 #include <atomic>
 #include <mutex>
 
@@ -104,11 +106,14 @@ struct XVideoSurface::FfCtx {
     int              aud_stream{-1};
     double           vid_tb{0.0};
 
-    // Audio SHM ring buffer (write side — fed into AudioService)
+    // Sound: a clocked ring for the audio service (clocked_ring.h), which silences
+    // what it has played. (It was an unclocked ring, which the service plays round
+    // and round: after a pause or the end, the last seconds again and again, for as
+    // long as the surface was open.)
     void*    shm_ptr{nullptr};
     size_t   shm_size{0};
     int      shm_fd{-1};
-    uint32_t shm_write_off{0};
+    std::optional<ClockedRing> sound;
     uint32_t audio_stream_id{0};
 
     ~FfCtx() noexcept {
@@ -238,6 +243,7 @@ bool XVideoSurface::attach(std::unique_ptr<FfCtx> ff, const std::string& path) n
                     ff->shm_ptr = nullptr;
                 } else {
                     ff->shm_size = kAudioShmSize;
+                    ff->sound.emplace(ff->shm_ptr, kAudioShmSize);
                     // Register stream with AudioService via XBus
                     if (xbus_) {
                         shared::AudioStreamRequest req{};
@@ -245,6 +251,7 @@ bool XVideoSurface::attach(std::unique_ptr<FfCtx> ff, const std::string& path) n
                         req.channels_     = 2;
                         req.bit_depth_    = 16;
                         req.buffer_size_  = static_cast<uint32_t>(kAudioShmSize);
+                        req.flags_        = shared::kAudioStreamClocked;
                         xserver::UniqueFd dup_fd(::dup(ff->shm_fd));
                         xbus_->Call("com.freebsdx.Audio",
                             static_cast<uint32_t>(shared::AudioOpcode::OpenStream),
@@ -405,6 +412,9 @@ void XVideoSurface::decodeLoop() noexcept {
     auto wall_start   = steady_clock::now();
     double pts_start  = position_.load();
     uint32_t report_n = 0;
+    bool paused = false;
+    // Sound starts this far (samples) ahead of what the service is playing.
+    constexpr uint64_t kLead = 44100 * 2 / 10;
 
     while (running_.load()) {
         // Seek
@@ -415,18 +425,23 @@ void XVideoSurface::decodeLoop() noexcept {
             av_seek_frame(f.fmt_ctx, f.vid_stream, ts, AVSEEK_FLAG_BACKWARD);
             avcodec_flush_buffers(f.vid_ctx);
             if (f.aud_ctx) avcodec_flush_buffers(f.aud_ctx);
+            if (f.sound) f.sound->silenceAhead();
             pts_start = target;
             position_.store(target);
             wall_start = steady_clock::now();
         }
 
-        // Pause idle
+        // Pause idle (what was written ahead, unheard)
         if (!playing_.load()) {
+            if (!paused && f.sound) { f.sound->silenceAhead(); }
+            paused = true;
             pts_start  = position_.load();
             wall_start = steady_clock::now();
             std::this_thread::sleep_for(milliseconds(16));
             continue;
         }
+
+        paused = false;
 
         // Read packet
         if (av_read_frame(f.fmt_ctx, f.pkt) < 0) {
@@ -485,17 +500,8 @@ void XVideoSurface::decodeLoop() noexcept {
                     int got = swr_convert(f.swr, out_ptrs, kMaxOut,
                                           const_cast<const uint8_t**>(f.aud_frame->data),
                                           f.aud_frame->nb_samples);
-                    if (got > 0 && f.shm_ptr) {
-                        float vol = volume_.load();
-                        auto* dst = static_cast<int16_t*>(f.shm_ptr);
-                        const size_t total_s = f.shm_size / sizeof(int16_t);
-                        for (int i = 0; i < got * 2; ++i) {
-                            dst[(f.shm_write_off + static_cast<uint32_t>(i)) % total_s] =
-                                static_cast<int16_t>(pcm[i] * vol);
-                        }
-                        f.shm_write_off = static_cast<uint32_t>(
-                            (f.shm_write_off + static_cast<uint32_t>(got) * 2) % total_s);
-                    }
+                    if (got > 0 && f.sound)
+                        (void)f.sound->write(pcm, static_cast<size_t>(got) * 2, volume_.load(), kLead);
                 }
             }
         }
