@@ -91,14 +91,21 @@ std::shared_ptr<Element> TextWidget::createElement() noexcept { return std::make
 class RenderTextFieldBox : public RenderFlexRow {
 public:
     explicit RenderTextFieldBox(std::shared_ptr<RenderTextField> field) noexcept : field_(std::move(field)) {}
+    // Room kept each side of the text when the app gave the field no padding of its own.
+    void setInset(float inset) noexcept { inset_ = inset; }
     [[nodiscard]] Size performLayout(const Constraints& c) noexcept override {
         const Size size = RenderFlexRow::performLayout(c);
         const Offset at = field_->getOffset();
-        field_->setOffset({at.x_ - field_->scrollInto(size.width_ - 2.0f * padding()), at.y_});
+        // The text in the middle of the box's height, and in from its left edge; the
+        // box itself is no bigger for it (a field in a fixed-size panel still fits).
+        const float y = (size.height_ - field_->fontSize()) * 0.5f;
+        const float room = std::max(1.0f, size.width_ - 2.0f * (padding() + inset_));
+        field_->setOffset({at.x_ + inset_ - field_->scrollInto(room), y});
         return size;
     }
 private:
     std::shared_ptr<RenderTextField> field_;
+    float inset_ = 0.0f;
 };
 
 class TextInputElement : public Element {
@@ -111,13 +118,7 @@ public:
         renderNode_ = std::make_shared<RenderTextFieldBox>(field_node_);
         renderNode_->addChild(field_node_);
         renderNode_->setCursor(CursorShape::Text);
-        // Vertically centre the text within the field's box and give it a small
-        // inset, so a fixed-height input (e.g. a 40px login field) doesn't jam
-        // its text against the top-left corner.
-        std::static_pointer_cast<RenderFlexRow>(renderNode_)
-            ->setCrossAxisAlignment(CrossAxisAlignment::Center);
-        std::static_pointer_cast<RenderFlexRow>(renderNode_)->setPadding(10.0f);
-        apply_widget_props(renderNode_, widget_);
+        applyProps();
         refreshField(/*force=*/true);
     }
     void syncState() noexcept override {
@@ -178,8 +179,18 @@ public:
         text_widget->setFocusHook([weak]() {
             if (auto e = weak.lock()) XApplication::requestFocus(e);
         });
-        apply_widget_props(renderNode_, widget_);
+        applyProps();
         refreshField(/*force=*/true);
+    }
+    // The widget's own, then the field's: a small inset on the left (unless the app
+    // gave it a padding), with the text in the middle of the box's height (the box's
+    // layout does that), so a fixed-height field (the 40 px one signing in) doesn't
+    // jam its text into the top-left corner. After them: apply_widget_props sets a
+    // padding of its own, which a padding set first was lost to.
+    void applyProps() noexcept {
+        apply_widget_props(renderNode_, widget_);
+        constexpr float kInset = 10.0f;
+        std::static_pointer_cast<RenderTextFieldBox>(renderNode_)->setInset(widget_->padding() > 0.0f ? 0.0f : kInset);
     }
     void onFocused() noexcept override { sendImeActivate(); }
     void unmount() noexcept override {
@@ -351,16 +362,39 @@ private:
     }
     void sendImeDeactivate() noexcept { imeLeave(this); }
 
-    // The rendered form of the buffer (masked per byte in password mode).
-    [[nodiscard]] std::string displayString() const {
+    // The rendered form of the buffer: in password mode a dot for each character, as
+    // Windows has it (an asterisk sits near the top of the line, not in its middle).
+    static constexpr const char* kDot = "\u2022";
+    static constexpr std::size_t kDotBytes = 3;
+    [[nodiscard]] bool masked() const {
         auto tw = std::static_pointer_cast<TextInputWidget>(widget_);
-        return (tw && tw->passwordMode()) ? std::string(edit_.text.size(), '*') : edit_.text;
+        return tw && tw->passwordMode();
+    }
+    [[nodiscard]] std::string displayString() const {
+        if (!masked()) return edit_.text;
+        std::string dots;
+        for (std::size_t i = 0; i < edit_.text.size(); i = cpNext(edit_.text, i)) dots += kDot;
+        return dots;
+    }
+    // A byte index into the text, as one into what's shown (the same but for passwords).
+    [[nodiscard]] std::size_t toDisplay(std::size_t at) const {
+        if (!masked()) return at;
+        std::size_t n = 0;
+        for (std::size_t i = 0; i < edit_.text.size() && i < at; i = cpNext(edit_.text, i)) ++n;
+        return n * kDotBytes;
+    }
+    // And back: the dot at `shown` is the character it stands for.
+    [[nodiscard]] std::size_t fromDisplay(std::size_t shown) const {
+        if (!masked()) return shown;
+        std::size_t i = 0;
+        for (std::size_t n = shown / kDotBytes; n > 0 && i < edit_.text.size(); --n) i = cpNext(edit_.text, i);
+        return i;
     }
     // Map a window-space x to a caret byte index (the text node is persistent, so
     // its offset is always valid).
     [[nodiscard]] std::size_t indexAtX(float win_x) const {
-        return indexFromX(displayString(), win_x - field_node_->getAbsoluteOffset().x_,
-                          widgetFontSize());
+        return fromDisplay(indexFromX(displayString(), win_x - field_node_->getAbsoluteOffset().x_,
+                                      widgetFontSize()));
     }
     // Returns the consecutive-click count (1/2/3+) for a press at byte index `idx`:
     // increments while presses land at the same spot within the double-click window,
@@ -411,8 +445,8 @@ private:
             disp = tw->placeholder(); ph = true; cur = 0; sb = se = 0;
         } else {
             disp = displayString();
+            if (password) { cur = toDisplay(cur); sb = toDisplay(sb); se = toDisplay(se); }
         }
-        (void)password;
         std::string sig = disp + '\x01' + std::to_string(cur) + ':' + std::to_string(sb) + ':'
                         + std::to_string(se) + (focused ? "F" : "f") + (ph ? "P" : "p") + preedit_;
         if (!force && sig == sig_) return;
