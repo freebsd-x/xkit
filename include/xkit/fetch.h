@@ -112,6 +112,15 @@ void openTab(const std::string& state, std::function<void(bool opened)> done, bo
 void showTab(uint32_t index, std::function<void(bool shown)> done) noexcept;
 void moveTab(uint32_t from, uint32_t to, std::function<void(bool moved)> done) noexcept;
 void listTabs(std::function<void(std::optional<std::pair<size_t, std::vector<std::string>>>)> done) noexcept;
+// Tabs kept for later, by the compositor: this tab's state as each page is shown (the
+// open ones come back on the next start); this tab being closed (Ctrl+W), so it can be
+// opened again; the tab closed last (Ctrl+Shift+T), nothing if none; and, for a Browser
+// started on its own, the tabs open when it last ended (none if other tabs are open).
+// UI thread.
+void saveTabState(const std::string& state) noexcept;
+void tabClosing(std::function<void()> done) noexcept;
+void reopenClosedTab(std::function<void(std::optional<std::string>)> done) noexcept;
+void restoreSession(std::function<void(std::vector<std::string>)> done) noexcept;
 
 // Web fetches (fetchWebBlocking and the rest) over a connection of the app's own, sent
 // and answered off the UI thread, which a busy page's had to wait for. Asked for before

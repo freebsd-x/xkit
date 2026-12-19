@@ -546,6 +546,62 @@ void listTabs(std::function<void(std::optional<std::pair<size_t, std::vector<std
               });
 }
 
+void saveTabState(const std::string& state) noexcept {
+    sendBrowsing(shared::FetchOpcode::TabState, state, nullptr);
+}
+
+void tabClosing(std::function<void()> done) noexcept {
+    XBusClient* bus = XApplication::getBus();
+    if (!bus) {
+        if (done) done();
+        return;
+    }
+    shared::FetchRequest req{};
+    bus->Call("com.freebsdx.Fetch", static_cast<uint32_t>(shared::FetchOpcode::TabClosed), {reinterpret_cast<const uint8_t*>(&req), sizeof(req)},
+              [done = std::move(done)](const shared::XBusMessage&) { if (done) done(); });
+}
+
+// A request whose answer is text attached (nothing if it says no).
+static void askText(shared::FetchOpcode op, std::function<void(std::optional<std::string>)> done) noexcept {
+    XBusClient* bus = XApplication::getBus();
+    if (!bus) {
+        if (done) done(std::nullopt);
+        return;
+    }
+    shared::FetchRequest req{};
+    bus->Call("com.freebsdx.Fetch", static_cast<uint32_t>(op), {reinterpret_cast<const uint8_t*>(&req), sizeof(req)},
+              [bus, done = std::move(done)](const shared::XBusMessage& m) {
+                  shared::FetchReply rep{};
+                  std::memcpy(&rep, m.payload_, sizeof(rep));
+                  auto fd = bus->takeIncomingFd();
+                  std::optional<std::string> text;
+                  if (rep.status_ == static_cast<int32_t>(shared::FetchStatus::Ok) && fd) text = readBody(fd.get(), rep.size_);
+                  if (done) done(std::move(text));
+              });
+}
+
+void reopenClosedTab(std::function<void(std::optional<std::string>)> done) noexcept {
+    askText(shared::FetchOpcode::TabReopen, std::move(done));
+}
+
+void restoreSession(std::function<void(std::vector<std::string>)> done) noexcept {
+    askText(shared::FetchOpcode::SessionRestore, [done = std::move(done)](std::optional<std::string> text) {
+        // "<length>\n<state>" each (as xserver/tab_session.h packs them).
+        std::vector<std::string> states;
+        std::string_view rest = text ? std::string_view(*text) : std::string_view{};
+        while (!rest.empty() && states.size() < 100) {
+            const size_t eol = rest.find('\n');
+            if (eol == std::string_view::npos || eol == 0 || eol > 7) break;
+            const size_t n = std::strtoul(std::string(rest.substr(0, eol)).c_str(), nullptr, 10);
+            rest.remove_prefix(eol + 1);
+            if (n == 0 || n > rest.size()) break;
+            states.emplace_back(rest.substr(0, n));
+            rest.remove_prefix(n);
+        }
+        if (done) done(std::move(states));
+    });
+}
+
 static void sendBrowsing(shared::FetchOpcode op, const std::string& state, std::function<void(bool)> done, uint32_t flags) noexcept {
     XBusClient* bus = XApplication::getBus();
     xserver::UniqueFd fd(bus && !state.empty() ? shm_open(SHM_ANON, O_RDWR | O_CLOEXEC, 0600) : -1);
