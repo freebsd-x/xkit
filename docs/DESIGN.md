@@ -196,6 +196,13 @@ with the orange accent. Use colour for what a thing *is* (a folder, a
 drive); keep icons of actions (close, delete, share) in the text's colour.
 The font carries the layers as OpenType COLR and CPAL tables.
 
+**Values.** Wi-Fi, volume and battery show how much: `iconAt(ICON_WIFI, 0.6)`
+(0 to 1) gives the icon with its parts lit up to there and the rest drawn
+faint, as Apple's variable symbols do. In `icons.txt`, `@0.5` before the
+steps that light up at 0.5; each level is a glyph of its own, so it's drawn
+like any other icon. Use it for a level that changes; don't spell the level
+out in signs (▁▃▅).
+
 **Drawing one.** On the 24 x 24 grid, keep 2 units clear at the edges; lines
 (`p`, `c`, `a`, `r`) for the shape, fills (`F`, `d`, `R`) only for small
 solid parts; leave 2.4 units between lines that mustn't join, so that the
