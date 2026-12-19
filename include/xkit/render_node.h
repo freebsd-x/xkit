@@ -237,6 +237,9 @@ public:
     virtual void paintSelf(fbx::xrender::DisplayList& displayList, Offset globalOffset) noexcept = 0;
 
     [[nodiscard]] virtual std::shared_ptr<RenderNode> hitTest(Offset localPosition) noexcept {
+        // A hidden node keeps the size it last had: it's under no point. (A hidden full-screen
+        // overlay, the screenshot area's, was found under the taskbar, and its + was the cursor.)
+        if (!visible_) return nullptr;
         if (localPosition.x_ < 0 || localPosition.x_ > size_.width_ ||
             localPosition.y_ < 0 || localPosition.y_ > size_.height_) {
             return nullptr;
