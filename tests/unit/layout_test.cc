@@ -226,6 +226,30 @@ TEST(FlexLayout, WidestIsNoWiderThanItsWidest) {
     EXPECT_FLOAT_EQ(120, inner->getSize().width_);
 }
 
+TEST(FlexLayout, AHiddenChildTakesNoRoomNorAGap) {
+    auto col = std::make_shared<fbx::xkit::RenderFlexColumn>();
+    col->setGap(10);
+    auto card = sized(100, 68), page = sized(100, 300);
+    col->addChild(card);
+    col->addChild(page);
+    card->setVisibility(false);
+    auto s = col->layout({0, 800, 0, 600});
+    EXPECT_FLOAT_EQ(300, s.height_);                       // not 68 + 10 + 300
+    EXPECT_FLOAT_EQ(0, page->getOffset().y_);              // at the top, no band above it
+    card->setVisibility(true);
+    s = col->layout({0, 800, 0, 600});
+    EXPECT_FLOAT_EQ(378, s.height_);
+    EXPECT_FLOAT_EQ(78, page->getOffset().y_);
+    auto row = std::make_shared<fbx::xkit::RenderFlexRow>();   // the same across
+    auto a = sized(40, 20), b = sized(60, 20), c = sized(80, 20);
+    for (const auto& n : {a, b, c}) row->addChild(n);
+    row->setGap(8);
+    b->setVisibility(false);
+    s = row->layout({0, 800, 0, 600});
+    EXPECT_FLOAT_EQ(128, s.width_);
+    EXPECT_FLOAT_EQ(48, c->getOffset().x_);
+}
+
 TEST(FlexLayout, GrowingChildrenShareWhatTheirBasesLeave) {
     auto row = std::make_shared<fbx::xkit::RenderFlexRow>();
     auto a = sized(0, 20), b = sized(0, 20), c = sized(100, 20);

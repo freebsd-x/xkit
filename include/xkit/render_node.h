@@ -474,6 +474,17 @@ protected:
         MainAxisAlignment  main_align,
         CrossAxisAlignment cross_align
     ) noexcept {
+        // A hidden child takes no room, nor a gap: the row or column is laid out as
+        // if it weren't there (it was laid out at its size, so hiding a card left an
+        // empty band where it had been). It keeps the size it had; shown, it's laid
+        // out again.
+        if (std::any_of(children.begin(), children.end(), [](const auto& c) { return !c->isVisible(); })) {
+            std::vector<std::shared_ptr<RenderNode>> shown;
+            shown.reserve(children.size());
+            for (const auto& c : children) if (c->isVisible()) shown.push_back(c);
+            return flexLayout(shown, constraints, axis, padding, gap, main_align, cross_align);
+        }
+
         float max_main  = axis == 0 ? constraints.max_width_  : constraints.max_height_;
         float max_cross = axis == 0 ? constraints.max_height_ : constraints.max_width_;
         float avail_main  = max_main  - padding * 2.0f;
