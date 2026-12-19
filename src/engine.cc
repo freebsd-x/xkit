@@ -12,6 +12,7 @@
 #include FT_MULTIPLE_MASTERS_H
 #include "xkit/widget.h"
 #include "xkit/render_node.h"
+#include "xkit/theme.h"
 #include "shared/gpu_order.h"
 #include "shared/logger.h"
 #include "xrender/image_decoder.h"
@@ -719,6 +720,8 @@ RenderResult VulkanEngine::paint(std::shared_ptr<RenderNode> root) {
                 for (const auto& [face, text] : runs)
                     if (face && face->face_id_ == face_id) { ft = face->ft_face_; break; }
                 if (!ft && emoji && emoji->face_id_ == face_id) ft = emoji->ft_face_;
+                if (!ft)                                         // the icons' (a colour icon's layers)
+                    if (xrender::FontFace* f = xrender::FontManager::faceForId(face_id, nullptr)) ft = f->ft_face_;
                 if (ft) font_atlas_->addGlyphs(ft, face_id, ids);
             }
         }
@@ -901,9 +904,17 @@ RenderResult VulkanEngine::paint(std::shared_ptr<RenderNode> root) {
                     //   color(4) pos(2) size(2) screen_size(2) uv_pos(2) uv_size(2)
                     // color is first so its vec4 is 16-byte aligned with no std430
                     // padding shifting the rest (see the shaders' comment).
+                    // A colour icon's layer: in its role's colour of the theme (the text's
+                    // alpha, so a faded label's icon fades too).
+                    float cr = td->r_, cg = td->g_, cb = td->b_, ca = td->a_;
+                    if (glyph.role_ == xrender::ShapedGlyph::kSoftRole) ca *= 0.45f;
+                    else if (glyph.role_ != 0) {
+                        const Color c = ThemeManager::getInstance().colorOf(static_cast<ThemeRole>(glyph.role_));
+                        cr = c.r; cg = c.g; cb = c.b; ca *= c.a;
+                    }
                     float pc[14] = {
-                        td->r_, td->g_, td->b_,
-                        metric->colour_ ? -td->a_ : td->a_,   // (below 0: a picture, in its own colours)
+                        cr, cg, cb,
+                        metric->colour_ ? -ca : ca,   // (below 0: a picture, in its own colours)
                         gx, gy, gw, gh,
                         (float)w, (float)h,
                         uv_x, uv_y, uv_w, uv_h

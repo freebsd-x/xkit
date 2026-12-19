@@ -216,41 +216,25 @@ private:
         if (alpha < 1.0f) dl.scaleAlphaFrom(from, alpha);
     }
 
+    // A row's picture: a colour icon of the font (icons/icons.txt, "folder-color" and on),
+    // in the theme's colours. (They were rectangles drawn here, in colours of their own.)
     static void icon(fbx::xrender::DisplayList& dl, ListRow::Icon kind, float x, float mid, float alpha) {
-        const size_t from = dl.commandCount();
+        const char* glyph = nullptr;
         switch (kind) {
-            case ListRow::Icon::None: break;
-            case ListRow::Icon::Folder:
-                rect(dl, x, mid - 8, 10, 6, {0.27f, 0.56f, 0.86f, 1}, 2);
-                rect(dl, x, mid - 5, 22, 14, {0.38f, 0.67f, 0.95f, 1}, 2.5f);
-                break;
-            case ListRow::Icon::File:
-                rect(dl, x + 3, mid - 9, 16, 19, {0.66f, 0.68f, 0.72f, 1}, 2.5f);
-                for (int i = 0; i < 3; ++i) rect(dl, x + 6, mid - 4 + 4.0f * static_cast<float>(i), i == 2 ? 6 : 10, 1.5f, {0.50f, 0.52f, 0.57f, 1});
-                break;
-            case ListRow::Icon::Home:
-                // (The roof a pixel of the screen at a time: in five steps it was a staircase.)
-                for (float d = 1.0f / std::max(1.0f, displayScale()), y = 0; y < 10; y += d)
-                    rect(dl, x + 10 - y, mid - 9 + y, 2 + 2 * y, d, {0.38f, 0.67f, 0.95f, 1});
-                rect(dl, x + 3, mid + 1, 16, 8, {0.27f, 0.56f, 0.86f, 1}, 1.5f);
-                rect(dl, x + 9, mid + 4, 4, 5, {0.12f, 0.17f, 0.27f, 1});
-                break;
-            case ListRow::Icon::Trash:
-                rect(dl, x + 8, mid - 10, 6, 2, {0.66f, 0.68f, 0.72f, 1}, 1);
-                rect(dl, x + 3, mid - 8, 16, 2.5f, {0.66f, 0.68f, 0.72f, 1}, 1);
-                rect(dl, x + 5, mid - 4.5f, 12, 13.5f, {0.66f, 0.68f, 0.72f, 1}, 2);
-                for (int i = 0; i < 3; ++i) rect(dl, x + 7.5f + 3.0f * static_cast<float>(i), mid - 2, 1, 8.5f, {0.36f, 0.38f, 0.43f, 1});
-                break;
-            case ListRow::Icon::Past:                            // one behind the other
-                rect(dl, x + 6, mid - 9, 15, 11, {0.36f, 0.50f, 0.66f, 1}, 2);
-                rect(dl, x + 3, mid - 5, 15, 11, {0.46f, 0.62f, 0.80f, 1}, 2);
-                rect(dl, x, mid - 1, 15, 11, {0.62f, 0.78f, 0.95f, 1}, 2);
-                break;
-            case ListRow::Icon::Drive:
-                rect(dl, x, mid - 7, 22, 14, {0.66f, 0.68f, 0.72f, 1}, 3);
-                rect(dl, x + 16, mid + 1, 3, 3, {0.20f, 0.65f, 0.35f, 1}, 1.5f);
-                break;
+            case ListRow::Icon::None: return;
+            case ListRow::Icon::Folder: glyph = ICON_FOLDER_COLOR; break;
+            case ListRow::Icon::File: glyph = ICON_FILE_COLOR; break;
+            case ListRow::Icon::Home: glyph = ICON_HOME_COLOR; break;
+            case ListRow::Icon::Trash: glyph = ICON_TRASH_COLOR; break;
+            case ListRow::Icon::Past: glyph = ICON_SNAPSHOTS_COLOR; break;
+            case ListRow::Icon::Drive: glyph = ICON_DRIVE_COLOR; break;
         }
+        // 22 wide (an icon's box is 1.2 times its size), its middle on `mid`: the text's
+        // baseline is 0.8 of the size down, and an icon's middle 0.365 above that.
+        constexpr float kSize = 18.0f;
+        const size_t from = dl.commandCount();
+        RenderText t(glyph, kSize);
+        t.paintSelf(dl, {x, mid - kSize * (0.8f - 0.365f)});
         if (alpha < 1.0f) dl.scaleAlphaFrom(from, alpha);
     }
 

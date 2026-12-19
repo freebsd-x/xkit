@@ -184,6 +184,18 @@ and they line up. Don't nudge an icon by hand.
 empty state's picture. Full-colour pictures (app icons, 32 and up) are
 image files, not these.
 
+**Colour.** Most icons are one colour, the text's. Some are in layers, each
+in a colour of the theme: Files' folders, documents, home, trash, snapshots
+and drives (`folder-color` and the others). In `icons.txt`, `~accent`
+before some steps puts them in a layer of that colour; the layers are drawn
+in order, each over those before. The colours are the theme's roles
+(`accent`, `accent-text`, `accent-fill`, `accent-subtle`, `secondary`,
+`soft` for the text's own colour fainter, `success`, `warning`, `danger`),
+so a coloured icon follows dark and light and the accent: orange folders
+with the orange accent. Use colour for what a thing *is* (a folder, a
+drive); keep icons of actions (close, delete, share) in the text's colour.
+The font carries the layers as OpenType COLR and CPAL tables.
+
 **Drawing one.** On the 24 x 24 grid, keep 2 units clear at the edges; lines
 (`p`, `c`, `a`, `r`) for the shape, fills (`F`, `d`, `R`) only for small
 solid parts; leave 2.4 units between lines that mustn't join, so that the
