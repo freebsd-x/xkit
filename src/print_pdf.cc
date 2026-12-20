@@ -203,6 +203,16 @@ int PdfWriter::pages() const noexcept { return static_cast<int>(impl_->pages.siz
 void PdfWriter::newPage(float width, float height) { impl_->pages.push_back({width, height, {}}); }
 
 float PdfWriter::text(float x, float y, float size, const std::string& utf8, FontFace* face, float grey) {
+    return text(x, y, size, utf8, face, PdfColor{grey, grey, grey});
+}
+
+void PdfWriter::rect(float x, float y, float w, float h, PdfColor color) {
+    if (impl_->pages.empty() || w <= 0 || h <= 0) return;
+    auto& page = impl_->pages.back();
+    page.body += num(color.r) + " " + num(color.g) + " " + num(color.b) + " rg " + num(x) + " " + num(page.h - y - h) + " " + num(w) + " " + num(h) + " re f\n";
+}
+
+float PdfWriter::text(float x, float y, float size, const std::string& utf8, FontFace* face, PdfColor color) {
     if (impl_->pages.empty() || !face) return 0;
     const std::string s = cleaned(utf8);
     if (s.empty()) return 0;
@@ -214,7 +224,7 @@ float PdfWriter::text(float x, float y, float size, const std::string& utf8, Fon
 
     auto& page = impl_->pages.back();
     std::string& out = page.body;
-    out += "BT " + num(grey) + " g\n";
+    out += "BT " + (color.r == color.g && color.g == color.b ? num(color.r) + " g\n" : num(color.r) + " " + num(color.g) + " " + num(color.b) + " rg\n");
     const double to_pt = size / GlyphCache::kRefSize;
     double pen = x, drawn_to = -1e9;
     int font = -1;

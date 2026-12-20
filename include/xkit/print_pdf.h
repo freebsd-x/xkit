@@ -18,6 +18,9 @@ enum class Paper : uint32_t { Letter = 0, A4 = 1, Legal = 2, A3 = 3 };   // shar
 struct PaperSize { float width, height; };
 [[nodiscard]] PaperSize paperSize(Paper paper) noexcept;   // upright
 
+// A colour, each part 0 to 1.
+struct PdfColor { float r = 0, g = 0, b = 0; };
+
 class PdfWriter {
 public:
     PdfWriter();
@@ -28,6 +31,9 @@ public:
     void newPage(float width, float height);
     // One line, its baseline at y. Returns how wide it is.
     float text(float x, float y, float size, const std::string& utf8, xrender::FontFace* face, float grey = 0.0f);
+    float text(float x, float y, float size, const std::string& utf8, xrender::FontFace* face, PdfColor color);
+    // A rectangle filled with a colour (a line, a border).
+    void rect(float x, float y, float w, float h, PdfColor color);
     // RGBA; what's see-through shows white.
     void picture(float x, float y, float w, float h, const uint8_t* rgba, uint32_t pixel_w, uint32_t pixel_h);
     [[nodiscard]] int pages() const noexcept;
