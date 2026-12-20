@@ -252,7 +252,8 @@ WebFetchResult webBlocking(const std::string& url, std::optional<std::string> po
     out.status = r.status;
     out.http_status = r.http_status;
     if (r.status == shared::FetchStatus::Download) {
-        // "<final url>\n<content type>\n<size, or empty>\n<file name, or empty>\n"
+        // "<final url>\n<content type>\n<size, or empty>\n<file name, or empty>\n", then
+        // "attachment\n" if it said it's one (an older compositor: nothing).
         std::vector<std::string> lines;
         for (size_t at = 0; at < r.body.size();) {
             const size_t eol = r.body.find('\n', at);
@@ -268,6 +269,7 @@ WebFetchResult webBlocking(const std::string& url, std::optional<std::string> po
         out.content_type = lines[1];
         out.download_size = std::strtoull(lines[2].c_str(), nullptr, 10);
         out.download_name = lines[3];
+        out.download_attachment = lines.size() > 4 && lines[4] == "attachment";
         return out;
     }
     if (!r.ok()) return out;

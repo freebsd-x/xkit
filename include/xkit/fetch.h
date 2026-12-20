@@ -44,6 +44,7 @@ struct WebFetchResult {
     // status Download (fetchPageBlocking): the file's size if it said (else 0) and the name it gives.
     uint64_t            download_size = 0;
     std::string         download_name;
+    bool                download_attachment = false;   // it said it's one (Content-Disposition)
     [[nodiscard]] bool ok() const noexcept { return status == shared::FetchStatus::Ok; }
 };
 WebFetchResult fetchWebBlocking(const std::string& url,
