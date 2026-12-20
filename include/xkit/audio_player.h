@@ -24,8 +24,13 @@ public:
     // Each sound plays once; starting one closes the one before.
     std::expected<void, std::error_code> playChime() noexcept;
 
-private:
+    // Plays a sound made elsewhere (speech, say): 44.1 kHz, 16-bit, left and
+    // right interleaved. Like the others it plays once, and the one before stops.
     std::expected<void, std::error_code> play(const std::vector<int16_t>& stereo) noexcept;
+    // Stops the sound playing, if there is one.
+    void stop() noexcept { closeStream(); }
+
+private:
     void closeStream() noexcept;
 
     XBusClient& xbus_;
