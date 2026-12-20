@@ -94,7 +94,12 @@ public:
     // Room kept each side of the text when the app gave the field no padding of its own.
     void setInset(float inset) noexcept { inset_ = inset; }
     [[nodiscard]] Size performLayout(const Constraints& c) noexcept override {
-        const Size size = RenderFlexRow::performLayout(c);
+        Size size = RenderFlexRow::performLayout(c);
+        // Sized to its text (no width given): the inset each side is part of it, or the
+        // text would be wider than its room and scrolled.
+        const float wanted = field_->getSize().width_ + 2.0f * (padding() + inset_);
+        if (inset_ > 0.0f && c.max_width_ > c.min_width_ && size.width_ < wanted)
+            size.width_ = std::max(c.min_width_, std::min(c.max_width_, wanted));
         const Offset at = field_->getOffset();
         // The text in the middle of the box's height, and in from its left edge; the
         // box itself is no bigger for it (a field in a fixed-size panel still fits).
