@@ -72,8 +72,12 @@ struct DownloadInfo {
     std::string          name;                      // the file's, in the folder
 };
 // Started (nothing if it couldn't be): `name` is the one suggested ("" for the address's).
+// `ask`: the user picks where it goes (the shell's save dialog) first; not picked, `done`
+// gets one with id 0 and state Cancelled.
 void startDownload(const std::string& url, const std::string& name, bool cookies,
-                   std::function<void(std::optional<DownloadInfo>)> done) noexcept;
+                   std::function<void(std::optional<DownloadInfo>)> done, bool ask = false) noexcept;
+// Every site's cookies forgotten (the Browser's settings). `done(ok)` on the UI thread.
+void clearCookies(std::function<void(bool)> done) noexcept;
 void listDownloads(std::function<void(std::vector<DownloadInfo>)> done) noexcept;
 void cancelDownload(uint32_t id) noexcept;
 // The finished file opened with its app (`file`), or the Downloads folder in Files.

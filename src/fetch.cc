@@ -381,7 +381,7 @@ void downloadCall(shared::FetchOpcode op, const shared::FetchRequest& req, std::
 }  // namespace
 
 void startDownload(const std::string& url, const std::string& name, bool cookies,
-                   std::function<void(std::optional<DownloadInfo>)> done) noexcept {
+                   std::function<void(std::optional<DownloadInfo>)> done, bool ask) noexcept {
     if (url.find('\n') != std::string::npos || name.find('\n') != std::string::npos) {
         if (done) done(std::nullopt);
         return;
@@ -392,8 +392,14 @@ void startDownload(const std::string& url, const std::string& name, bool cookies
         return;
     }
     shared::FetchRequest req{};
-    req.flags_ = cookies ? shared::kFetchCookies : 0u;
+    req.flags_ = (cookies ? shared::kFetchCookies : 0u) | (ask ? shared::kDownloadAskWhere : 0u);
     downloadCall(shared::FetchOpcode::Download, req, std::move(asked), [done = std::move(done)](FetchResult r) {
+        if (r.status == shared::FetchStatus::Cancelled) {
+            DownloadInfo none;
+            none.state = shared::DownloadState::Cancelled;
+            if (done) done(none);
+            return;
+        }
         // "<id>\n<file name>\n"
         const size_t eol = r.body.find('\n');
         if (!r.ok() || eol == std::string::npos) {
@@ -431,6 +437,12 @@ void listDownloads(std::function<void(std::vector<DownloadInfo>)> done) noexcept
             out.push_back(std::move(d));
         }
         if (done) done(std::move(out));
+    });
+}
+
+void clearCookies(std::function<void(bool)> done) noexcept {
+    downloadCall(shared::FetchOpcode::ClearCookies, {}, std::nullopt, [done = std::move(done)](FetchResult r) {
+        if (done) done(r.ok());
     });
 }
 
