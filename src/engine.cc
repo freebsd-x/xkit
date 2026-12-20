@@ -765,8 +765,13 @@ RenderResult VulkanEngine::paint(std::shared_ptr<RenderNode> root) {
 
     const std::vector<bool> hidden = partly ? findHidden(drawn, dl.getDataBuffer().data(), region) : std::vector<bool>();
 
+    // The first frame (tests wait for it: "it has drawn"), then (FBX_LOG_FRAMES=1)
+    // every 60th: frame by frame, these were most of the log.
+    static const bool every_frame_logged = [] { const char* e = std::getenv("FBX_LOG_FRAMES"); return e && *e == '1'; }();
     static int client_loop_count = 0;
-    if (client_loop_count++ % 60 == 0) std::cout << "[xkit] Painting frame with " << dl.getCommands().size() << " commands.\n" << std::flush;
+    if (client_loop_count == 0 || (every_frame_logged && client_loop_count % 60 == 0))
+        std::cout << "[xkit] Painting frame with " << dl.getCommands().size() << " commands.\n" << std::flush;
+    ++client_loop_count;
     vkResetCommandBuffer(command_buffer_, 0);
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,0,VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,0}; 
     vkBeginCommandBuffer(command_buffer_, &bi);
