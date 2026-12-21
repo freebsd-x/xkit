@@ -44,7 +44,7 @@ socket when it isn't.
 The script copies the binary into `Hello.xapp/bin/` and runs `xpkg install`,
 which puts the bundle in `~/.local/share/freebsdx/apps/`. The shell looks for
 apps when it starts, so restart the desktop to see the app:
-`fbx-session restart`.
+`xsession restart`.
 
 `xpkg list` shows what is installed; `xpkg uninstall org.example.hello`
 removes it. As root, `xpkg install` installs for everyone, into
