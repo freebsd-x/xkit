@@ -432,7 +432,11 @@ bool VideoDecoder::open(Source read, int64_t total, const std::string& name) noe
     else if (ff->fmt->duration != AV_NOPTS_VALUE) duration_ = static_cast<double>(ff->fmt->duration) / AV_TIME_BASE;
     else if (st->duration != AV_NOPTS_VALUE) duration_ = static_cast<double>(st->duration) * ff->tb;
     ff->st = st;
-    if (!ff->scaleFrom(ff->codec->width, ff->codec->height, ff->codec->pix_fmt)) return false;
+    // (A stream's first frame may not have come within the little that's read to find what
+    // it is: its pixel format then isn't known yet. The usual one meanwhile; each frame's own
+    // is taken as it's decoded.)
+    const int pix_fmt = ff->codec->pix_fmt != AV_PIX_FMT_NONE ? ff->codec->pix_fmt : AV_PIX_FMT_YUV420P;
+    if (!ff->scaleFrom(ff->codec->width, ff->codec->height, pix_fmt)) return false;
     // (Taken sideways, by a phone: how to turn it, to show it.)
     if (const AVPacketSideData* side = av_packet_side_data_get(st->codecpar->coded_side_data, st->codecpar->nb_coded_side_data, AV_PKT_DATA_DISPLAYMATRIX);
         side && side->size >= sizeof ff->matrix) {
