@@ -673,6 +673,42 @@ FetchResult fetchBlocking(const std::string& url, std::chrono::milliseconds time
     return future.get();
 }
 
+WebSocketResult openWebSocketBlocking(const std::string& url, const std::string& origin, const std::string& protocols, bool cookies,
+                                      std::chrono::milliseconds timeout) noexcept {
+    WebSocketResult failed;
+    if (XApplication::onUiThread() || (url + origin + protocols).find('\n') != std::string::npos) return failed;
+    const std::string asked = url + "\n" + origin + "\n" + protocols + "\n";
+    xserver::UniqueFd fd(shm_open(SHM_ANON, O_RDWR | O_CLOEXEC, 0600));
+    void* map = MAP_FAILED;
+    if (fd && ::ftruncate(fd.get(), static_cast<off_t>(asked.size())) == 0)
+        map = ::mmap(nullptr, asked.size(), PROT_WRITE, MAP_SHARED, fd.get(), 0);
+    if (map == MAP_FAILED) return failed;
+    std::memcpy(map, asked.data(), asked.size());
+    ::munmap(map, asked.size());
+    shared::FetchRequest req{};
+    req.flags_ = cookies ? shared::kFetchCookies : 0;
+    auto promise = std::make_shared<std::promise<WebSocketResult>>();
+    auto future = promise->get_future();
+    auto shared_fd = std::make_shared<xserver::UniqueFd>(std::move(fd));
+    XApplication::post([req, promise, shared_fd] {
+        XBusClient* bus = XApplication::getBus();
+        if (!bus) { promise->set_value({}); return; }
+        bus->Call("com.freebsdx.Fetch", static_cast<uint32_t>(shared::FetchOpcode::WebSocket),
+                  {reinterpret_cast<const uint8_t*>(&req), sizeof(req)},
+                  [bus, promise](const shared::XBusMessage& m) {
+                      shared::FetchReply rep{};
+                      std::memcpy(&rep, m.payload_, sizeof(rep));
+                      WebSocketResult r;
+                      r.status = static_cast<shared::FetchStatus>(rep.status_);
+                      r.stream = bus->takeIncomingFd();
+                      promise->set_value(std::move(r));
+                  },
+                  std::move(*shared_fd));
+    });
+    if (future.wait_for(timeout) != std::future_status::ready) return failed;
+    return future.get();
+}
+
 ConnectResult connectBlocking(const std::string& host, uint16_t port, std::chrono::milliseconds timeout) noexcept {
     ConnectResult failed;
     shared::NetConnectRequest req{};

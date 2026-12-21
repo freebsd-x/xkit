@@ -137,6 +137,19 @@ namespace detail {
 int openFetchChannel(const std::string& socket_path) noexcept;
 }  // namespace detail
 
+// A page's WebSocket (ws: or wss:), the Browser's: xfetch connects and speaks the protocol,
+// and `stream` carries the connection's messages (shared/web_socket_stream.h), the first
+// saying whether it opened. `origin` goes in the handshake; `protocols` are the page's,
+// comma-separated; `cookies`: the page's site's, if it's this process's. Blocking, for
+// worker threads only.
+struct WebSocketResult {
+    shared::FetchStatus status = shared::FetchStatus::Unavailable;
+    xserver::UniqueFd   stream;
+    [[nodiscard]] bool ok() const noexcept { return status == shared::FetchStatus::Ok && stream; }
+};
+WebSocketResult openWebSocketBlocking(const std::string& url, const std::string& origin, const std::string& protocols, bool cookies,
+                                      std::chrono::milliseconds timeout = std::chrono::seconds(20)) noexcept;
+
 // A TCP connection, for what fetch can't carry (Mail's IMAP and SMTP). The app's
 // sandbox can't open sockets, so the compositor connects, if policy allows that
 // port for this app, and hands over the socket. Blocking, for worker threads only.
