@@ -15,6 +15,9 @@ constexpr const char* kService = "com.freebsdx.AppSettings";
 constexpr int kSoonMs = 400;
 
 std::map<std::string, std::string> g_unsent;
+// What this app saved since it started, sent or not: its own newest value is the
+// answer, whatever the service still had when it was asked.
+std::map<std::string, std::string> g_saved;
 std::chrono::steady_clock::time_point g_due;
 
 bool fits(const std::string& name, const std::string& value) {
@@ -39,8 +42,13 @@ void AppSettings::load(const std::string& name, std::function<void(const std::st
     call(shared::AppSettingsOpcode::Get, name, "", [name, got = std::move(got)](const shared::XBusMessage& m) {
         shared::AppSetting s{};
         std::memcpy(&s, m.payload_, sizeof(s));
-        // (Changed since it was asked for: the user's newer choice stands.)
-        if (s.found_ == 1 && !g_unsent.contains(name)) got(std::string(s.value_, ::strnlen(s.value_, sizeof(s.value_))));
+        // Saved here meanwhile, or not yet sent: that value stands (the service's could
+        // be older; it was dropped, and nothing given, before). "" is none.
+        if (const auto it = g_saved.find(name); it != g_saved.end()) {
+            if (!it->second.empty()) got(it->second);
+        } else if (s.found_ == 1) {
+            got(std::string(s.value_, ::strnlen(s.value_, sizeof(s.value_))));
+        }
     });
 }
 
@@ -51,6 +59,7 @@ void AppSettings::save(const std::string& name, const std::string& value) noexce
         XApplication::wakeIn(kSoonMs);
     }
     g_unsent[name] = value;
+    g_saved[name] = value;
 }
 
 void AppSettings::tick() noexcept {
