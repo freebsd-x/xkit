@@ -1478,16 +1478,24 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
                         followClock(*xm);
                         requestFrame();
                     }
-                    // LocaleChanged: repoint the Translator live. Strings created
-                    // afterwards are localized; existing widgets keep their text
-                    // until rebuilt (full live re-translate needs an onLocaleChanged
-                    // element hook — a follow-up).
+                    // LocaleChanged: repoint the Translator. Strings made afterwards
+                    // are in the new language; an app's widgets keep theirs until it
+                    // opens again. The shell, whose words are all made as it starts,
+                    // ends to be started again in it (kShellExitForLanguage).
                     if (xm->magic_ == shared::XBUS_MAGIC &&
                         std::strcmp(xm->service_name_, "com.freebsdx.Locale") == 0 &&
                         xm->opcode_ == static_cast<uint32_t>(shared::LocaleOpcode::LocaleChanged)) {
                         shared::LocaleState ls{};
                         std::memcpy(&ls, xm->payload_, sizeof(ls));
+                        ls.locale_[sizeof(ls.locale_) - 1] = '\0';
+                        const std::string was = Translator::global().language();
                         Translator::global().setLocale(ls.locale_);
+                        if (is_shell && shell_surface_id == shared::kShellSurfaceId &&
+                            Translator::global().language() != was) {
+                            LOG_INFO("The desktop's language is now {}: starting again in it", ls.locale_);
+                            AppSettings::flush();
+                            return shared::kShellExitForLanguage;
+                        }
                         continue;
                     }
                 }

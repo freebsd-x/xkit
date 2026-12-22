@@ -27,6 +27,7 @@ xkit_srcs = files(
   'src/print.cc',
   'src/print_pdf.cc',
   'src/translator.cc',
+  'src/local_time.cc',
   'src/a11y_phrasing.cc',
   'src/dialog.cc',
   'src/menu.cc',

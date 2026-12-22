@@ -2,6 +2,7 @@
 #include <atomic>
 
 #include "xkit/layout.h"
+#include "xkit/translator.h"
 #include "xkit/theme.h"
 #include "xkit/cursor.h"
 #include "xkit/overlay_layout.h"
@@ -867,10 +868,16 @@ public:
     [[nodiscard]] float drawnWidth() const noexcept {
         return fbx::xrender::FontManager::measureText(text_, fontSize_ * textScale(), font_family_, font_weight_, font_style_);
     }
+        // Hangul fills the whole em square, where Latin letters leave room above and below:
+    // a line with Korean in it is a quarter taller, the text in its middle, or it touches
+    // the line under it. (Latin lines stay as they were.)
+    [[nodiscard]] float koreanRoom() const noexcept {
+        return fbx::xrender::FontManager::hasHangul(text_) ? fontSize_ * textScale() * 0.25f : 0.0f;
+    }
     [[nodiscard]] Size performLayout(const Constraints& constraints) noexcept override {
         const float fs = fontSize_ * textScale();
         float textWidth = drawnWidth();
-        return constraints.clamp({textWidth + padding_ * 2.0f, fs + padding_ * 2.0f});
+        return constraints.clamp({textWidth + padding_ * 2.0f, fs + koreanRoom() + padding_ * 2.0f});
     }
 
     // ── Paint ─────────────────────────────────────────────────────────────
@@ -880,7 +887,7 @@ public:
 
         fbx::shared::TextData td{};
         td.x_             = globalOffset.x_ + padding_;
-        td.y_             = globalOffset.y_ + padding_;
+                td.y_             = globalOffset.y_ + padding_ + koreanRoom() * 0.5f;
         td.font_size_     = fontSize_ * textScale();
         td.r_             = c.r;  td.g_ = c.g;  td.b_ = c.b;  td.a_ = c.a;
         td.string_length_ = static_cast<uint32_t>(text_.size());

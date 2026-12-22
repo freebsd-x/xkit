@@ -8,6 +8,7 @@
 // Header-only: both are their own programs.
 
 #include "xkit/widget.h"
+#include "xkit/translator.h"
 #include "xkit/application.h"
 #include "shared/icons.h"
 #include "shared/protocol.h"
@@ -88,7 +89,7 @@ inline std::shared_ptr<Widget> face(const std::string& login, const std::string&
             img->setFitMode(ImageFitMode::Cover);
             img->setFixedSize(size, size);
             img->setBorderRadius(size / 2);
-            img->setAccessibilityLabel(name + "'s picture");
+            img->setAccessibilityLabel(trf("{0}'s picture", {name}));
             return img;
         }
         return picture(name, size);
@@ -98,7 +99,7 @@ inline std::shared_ptr<Widget> face(const std::string& login, const std::string&
         img->setFitMode(ImageFitMode::Cover);
         img->setFixedSize(size, size);
         img->setBorderRadius(size / 2);
-        img->setAccessibilityLabel(name + "'s picture");
+        img->setAccessibilityLabel(trf("{0}'s picture", {name}));
         return img;
     }
     return picture(name, size);
@@ -139,18 +140,18 @@ public:
         field = std::make_shared<TextInputWidget>("");
         field->setFixedSize(236, 40);
         field->setFontSize(17);
-        field->setPlaceholder("Password");
+        field->setPlaceholder(tr("Password"));
         field->setPasswordMode(true);
         field->setAutofocus(true);
         field->setOnSubmit([this](const std::string&) { submit(); });
-        show = roundButton(ICON_EYE, "Show the password", [this] {
+        show = roundButton(ICON_EYE, tr("Show the password"), [this] {
             field->setPasswordMode(!field->passwordMode());
             eye_->setText(field->passwordMode() ? ICON_EYE : ICON_EYE_OFF);
-            show->setAccessibilityLabel(field->passwordMode() ? "Show the password" : "Hide the password");
+            show->setAccessibilityLabel(tr(field->passwordMode() ? "Show the password" : "Hide the password"));
             field->focus();
             XApplication::requestFrame();
         }, 40, &eye_);
-        arrow = roundButton(ICON_ARROW_RIGHT, "Sign in", [this] { submit(); }, 40);
+        arrow = roundButton(ICON_ARROW_RIGHT, tr("Sign in"), [this] { submit(); }, 40);
         arrow->setBackgroundColor(kAccent);
         // An empty space on the left as wide as the two buttons on the right, so the box
         // itself is in the middle, under the picture and the name (not the three together).
@@ -214,12 +215,12 @@ private:
         caps_known_ = true;
         if (on == caps_on_ && !caps->text().empty() == on) return;
         caps_on_ = on;
-        caps->setText(on ? std::string(ICON_CAPS_LOCK) + " Caps Lock is on" : "");
+        caps->setText(on ? std::string(ICON_CAPS_LOCK) + " " + tr("Caps Lock is on") : std::string());
         XApplication::requestFrame();
     }
     void tell() {
-        says->setText(wait_ > 0 ? why_ + (why_.empty() ? "" : ". ") + "Try again in " + std::to_string(wait_) +
-                                      (wait_ == 1 ? " second" : " seconds")
+                says->setText(wait_ > 0 ? why_ + (why_.empty() ? "" : ". ") +
+                                      (wait_ == 1 ? tr("Try again in 1 second") : trf("Try again in {0} seconds", {std::to_string(wait_)}))
                                 : why_);
         XApplication::requestFrame();
     }

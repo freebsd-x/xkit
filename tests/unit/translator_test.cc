@@ -1,6 +1,10 @@
 // Unit tests for the i18n message-catalog Translator (pure logic).
 
 #include "xkit/translator.h"
+#include "xkit/local_time.h"
+#include <cstdlib>
+#include <set>
+#include <sstream>
 #include <gtest/gtest.h>
 #include <fstream>
 #include <cstdio>
@@ -101,4 +105,88 @@ TEST(TranslatorTest, LoadsCatalogFromDir) {
     t.setLocale("zz_ZZ.UTF-8", dir);
     EXPECT_EQ(t.tr("hello", "Hello"), "ZZ-HELLO");
     ::remove(path.c_str());
+}
+
+// ── The desktop's words ───────────────────────────────────────────────────────
+
+TEST(TranslatorTest, EnglishWordsAreTheirOwnKeys) {
+    Translator t;
+    t.loadFromText("Settings=설정\nOn until {0}={0}까지 켜짐\nTwo\\nlines=두\\n줄\n");
+    EXPECT_EQ(t.tr("Settings"), "설정");
+    EXPECT_EQ(t.tr("Wi-Fi"), "Wi-Fi");                       // not there: English
+    EXPECT_EQ(t.tr("Two\nlines"), "두\n줄");
+}
+
+TEST(TranslatorTest, AnEqualsSignInAKey) {
+    auto m = Translator::parseCatalog("a \\= b=가 = 나\n");
+    EXPECT_EQ(m.at("a = b"), "가 = 나");
+}
+
+TEST(TranslatorTest, FillPutsValuesInTheirPlaces) {
+    EXPECT_EQ(Translator::fill("In {0} minutes", {"5"}), "In 5 minutes");
+    EXPECT_EQ(Translator::fill("{1}의 {0}", {"배터리", "마우스"}), "마우스의 배터리");
+    EXPECT_EQ(Translator::fill("{} of {}", {"3", "7"}), "3 of 7");
+    EXPECT_EQ(Translator::fill("{5} {x} {", {"a"}), "{5} {x} {");   // nothing to put: left
+}
+
+TEST(TranslatorTest, TheDesktopsCatalogIsFound) {
+    // As a program in a build folder of the workspace finds it.
+    const char* dir = std::getenv("FBX_XKIT_LOCALE_SRC");
+    if (!dir) GTEST_SKIP() << "FBX_XKIT_LOCALE_SRC not set";
+    Translator t;
+    t.setLocale("ko_KR.UTF-8", dir);
+    EXPECT_EQ(t.language(), "ko");
+    EXPECT_EQ(t.tr("Settings"), "설정");
+}
+
+TEST(TranslatorTest, EveryTranslationKeepsItsPlaces) {
+    // Each {0}, {1} of a key is in its translation, and nothing else of the kind.
+    const char* dir = std::getenv("FBX_XKIT_LOCALE_SRC");
+    if (!dir) GTEST_SKIP() << "FBX_XKIT_LOCALE_SRC not set";
+    std::ifstream f(std::string(dir) + "/ko.lang");
+    ASSERT_TRUE(f.is_open());
+    std::stringstream s;
+    s << f.rdbuf();
+    const auto places = [](const std::string& x) {
+        std::multiset<std::string> p;
+        for (size_t i = x.find('{'); i != std::string::npos; i = x.find('{', i + 1))
+            if (const size_t c = x.find('}', i); c != std::string::npos && c - i <= 3) p.insert(x.substr(i, c - i + 1));
+        return p;
+    };
+    const auto all = Translator::parseCatalog(s.str());
+    EXPECT_GT(all.size(), 50u);
+    for (const auto& [key, ko] : all) {
+        EXPECT_EQ(places(key), places(ko)) << key << " = " << ko;
+        EXPECT_FALSE(ko.empty()) << key;
+    }
+}
+
+// ── Times and days ────────────────────────────────────────────────────────────
+
+TEST(LocalTimeTest, EnglishAsEachPlaceHadItKoreanInKoreanOrder) {
+    std::tm tm{};
+    tm.tm_year = 2026 - 1900, tm.tm_mon = 11, tm.tm_mday = 22, tm.tm_wday = 2, tm.tm_hour = 18, tm.tm_min = 5;
+    using namespace fbx::xkit;
+    EXPECT_EQ(localTimeIn(false, tm, "%I:%M %p", kClock, true), "06:05 PM");
+    EXPECT_EQ(localTimeIn(true, tm, "%I:%M %p", kClock, true), "오후 6:05");
+    EXPECT_EQ(localTimeIn(true, tm, "%H:%M", kClock, false), "18:05");
+    EXPECT_EQ(localTimeIn(false, tm, "%A, %B %-d, %Y", kYear | kMonthDay | kWeekday, true), "Tuesday, December 22, 2026");
+    EXPECT_EQ(localTimeIn(true, tm, "%A, %B %-d, %Y", kYear | kMonthDay | kWeekday, true), "2026년 12월 22일 화요일");
+    EXPECT_EQ(localTimeIn(true, tm, "", kMonthDay | kShortDay | kClock, true), "12월 22일 (화) 오후 6:05");
+    tm.tm_hour = 0;
+    EXPECT_EQ(localTimeIn(true, tm, "", kClock, true), "오전 12:05");
+    tm.tm_hour = 12;
+    EXPECT_EQ(localTimeIn(true, tm, "", kClock, true), "오후 12:05");
+}
+
+TEST(TranslatorTest, TheSameLanguageAgainKeepsTheCatalog) {
+    // (A sandboxed app is told its language again, and can't open the file then.)
+    const char* dir = std::getenv("FBX_XKIT_LOCALE_SRC");
+    if (!dir) GTEST_SKIP() << "FBX_XKIT_LOCALE_SRC not set";
+    Translator t;
+    t.setLocale("ko_KR.UTF-8", dir);
+    ::setenv("FBX_LOCALE_DIR", "/nonexistent", 1);
+    t.setLocale("ko_KR.UTF-8");
+    ::unsetenv("FBX_LOCALE_DIR");
+    EXPECT_EQ(t.tr("Settings"), "설정");
 }

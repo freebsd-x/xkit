@@ -1,4 +1,5 @@
 #include "xkit/dialog.h"
+#include "xkit/translator.h"
 #include "xkit/overlay.h"
 #include "xkit/widget.h"
 #include "xkit/render_node.h"
@@ -91,7 +92,7 @@ uint64_t Dialog::confirm(const std::string& title, const std::string& message,
                          std::function<void()> on_confirm,
                          std::function<void()> on_cancel) noexcept {
     std::vector<DialogAction> actions;
-    actions.push_back({"Cancel", std::move(on_cancel), false});
+        actions.push_back({tr("Cancel"), std::move(on_cancel), false});
     actions.push_back({confirm_label, std::move(on_confirm), true});
     return show(title, message, std::move(actions));
 }
@@ -99,7 +100,7 @@ uint64_t Dialog::confirm(const std::string& title, const std::string& message,
 uint64_t Dialog::alert(const std::string& title, const std::string& message,
                        std::function<void()> on_ok) noexcept {
     std::vector<DialogAction> actions;
-    actions.push_back({"OK", std::move(on_ok), true});
+        actions.push_back({tr("OK"), std::move(on_ok), true});
     return show(title, message, std::move(actions));
 }
 
