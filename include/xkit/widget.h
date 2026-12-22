@@ -418,6 +418,10 @@ public:
     [[nodiscard]] std::shared_ptr<Widget> child() const noexcept { return child_; }
     [[nodiscard]] const std::string& text() const noexcept { return text_; }
     [[nodiscard]] int delayMs() const noexcept { return delay_ms_; }
+    // Words worked out when it shows (a battery's charge, today's date), in
+    // place of the fixed text; nothing is shown when they come back empty.
+    void setTextFrom(std::function<std::string()> from) noexcept { text_from_ = std::move(from); }
+    [[nodiscard]] std::string textNow() const { return text_from_ ? text_from_() : text_; }
 
     // Pure show decision, exposed for testing: show once the pointer has hovered
     // continuously past the delay, and only while not already shown or suppressed
@@ -431,6 +435,7 @@ private:
     std::shared_ptr<Widget> child_;
     std::string             text_;
     int                     delay_ms_;
+    std::function<std::string()> text_from_;
 };
 
 class TextWidget : public Widget {

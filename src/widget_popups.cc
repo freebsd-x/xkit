@@ -519,7 +519,10 @@ private:
     void show(fbx::xkit::Offset abs, Size sz) noexcept {
         const Theme& th = ThemeManager::getInstance().getCurrentTheme();
         auto w = std::static_pointer_cast<TooltipWidget>(widget_);
-        auto label = std::make_shared<TextWidget>(w->text(), 12.0f);
+        std::string says;
+        try { says = w->textNow(); } catch (...) {}
+        if (says.empty()) return;
+        auto label = std::make_shared<TextWidget>(std::move(says), 12.0f);
         auto bubble = std::make_shared<FlexColumn>(std::vector<std::shared_ptr<Widget>>{label});
         bubble->setPadding(6.0f);
         bubble->setBackgroundColor(th.surface);
