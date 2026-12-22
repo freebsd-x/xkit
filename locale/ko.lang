@@ -939,7 +939,8 @@ Full-screen screenshot=전체 화면 스크린샷
 Region screenshot=영역 스크린샷
 Switch windows (forward)=창 전환 (앞으로)
 Switch windows (backward)=창 전환 (뒤로)
-Force-quit focused app=선택한 앱 강제 종료
+Lock, switch user, sign out=잠금, 사용자 전환, 로그아웃
+Force quit the desktop=데스크톱 강제 종료
 Toggle compositor debug HUD=컴포지터 디버그 HUD 켜기/끄기
 Media=미디어
 Adjust system volume=시스템 음량 조절
@@ -1334,3 +1335,11 @@ archive=압축 파일
 text document=텍스트 문서
 file=파일
 New folder=새 폴더
+
+# ── Ctrl+Alt+Del and Ctrl+Alt+Esc (shell_secure.cc) ──
+Sign out?=로그아웃할까요?
+Save your work first: apps that are open close.=먼저 작업을 저장하세요. 열려 있는 앱이 닫힙니다.
+Lock, switch user, sign out or Task Manager=잠금, 사용자 전환, 로그아웃 또는 작업 관리자
+Force quit your desktop?=데스크톱을 강제 종료할까요?
+Every app you have open closes, and work that isn't saved is lost. Pressing Ctrl+Alt+Esc again does it too.=열려 있는 앱이 모두 닫히고 저장하지 않은 작업은 사라집니다. Ctrl+Alt+Esc를 한 번 더 눌러도 종료됩니다.
+Force quit=강제 종료
