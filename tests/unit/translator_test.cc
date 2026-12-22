@@ -7,6 +7,7 @@
 #include <sstream>
 #include <gtest/gtest.h>
 #include <fstream>
+#include <map>
 #include <cstdio>
 
 using fbx::xkit::Translator;
@@ -159,6 +160,22 @@ TEST(TranslatorTest, EveryTranslationKeepsItsPlaces) {
         EXPECT_EQ(places(key), places(ko)) << key << " = " << ko;
         EXPECT_FALSE(ko.empty()) << key;
     }
+}
+
+TEST(TranslatorTest, EachWordIsInTheCatalogOnce) {
+    // A key twice: only one of its translations would be used, and which isn't clear.
+    const char* dir = std::getenv("FBX_XKIT_LOCALE_SRC");
+    if (!dir) GTEST_SKIP() << "FBX_XKIT_LOCALE_SRC not set";
+    std::ifstream f(std::string(dir) + "/ko.lang");
+    ASSERT_TRUE(f.is_open());
+    std::map<std::string, int> seen;
+    for (std::string line; std::getline(f, line);) {
+        if (line.empty() || line[0] == '#') continue;
+        size_t eq = 0;
+        while ((eq = line.find('=', eq)) != std::string::npos && eq > 0 && line[eq - 1] == '\\') ++eq;
+        if (eq != std::string::npos) ++seen[line.substr(0, eq)];
+    }
+    for (const auto& [key, n] : seen) EXPECT_EQ(n, 1) << key;
 }
 
 // ── Times and days ────────────────────────────────────────────────────────────
