@@ -2,6 +2,7 @@
 #include "xkit/overlay.h"
 #include "xkit/widget.h"
 #include "xkit/theme.h"
+#include "xkit/translator.h"
 
 #include <chrono>
 #include <memory>
@@ -12,7 +13,7 @@ namespace fbx::xkit {
 uint64_t Toast::show(const std::string& message, int duration_ms) noexcept {
     const Theme& th = ThemeManager::getInstance().getCurrentTheme();
 
-    auto label = std::make_shared<TextWidget>(message, 13.0f);
+    auto label = std::make_shared<TextWidget>(tr(message), 13.0f);   // (in the desktop's language)
     auto pill = std::make_shared<FlexColumn>(std::vector<std::shared_ptr<Widget>>{label});
     pill->setPadding(12.0f);
     pill->setBackgroundColor(th.surface);

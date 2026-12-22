@@ -50,15 +50,16 @@ uint64_t Dialog::show(const std::string& title, const std::string& message,
     auto id_holder = std::make_shared<uint64_t>(0);
 
     const float width = 440.0f * std::max(1.0f, textScale()), inside = width - 40.0f;
-    auto title_w = lines(title, 17.0f, inside);
-    auto msg_w = lines(message, 13.0f, inside);
+    // (In the desktop's language: what the catalog has is shown in it; the rest as it is.)
+    auto title_w = lines(tr(title), 17.0f, inside);
+    auto msg_w = lines(tr(message), 13.0f, inside);
 
     // Action buttons, right-aligned along the bottom.
     std::vector<std::shared_ptr<Widget>> btns;
     btns.reserve(actions.size());
     for (auto& a : actions) {
         auto cb = a.on_tap;
-        auto btn = std::make_shared<ButtonWidget>(a.label, [cb, id_holder]() {
+        auto btn = std::make_shared<ButtonWidget>(tr(a.label), [cb, id_holder]() {
             if (cb) cb();
             OverlayManager::instance().dismiss(*id_holder);
         });

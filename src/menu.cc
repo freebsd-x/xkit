@@ -2,6 +2,7 @@
 #include "xkit/overlay.h"
 #include "xkit/widget.h"
 #include "xkit/theme.h"
+#include "xkit/translator.h"
 
 #include <memory>
 #include <utility>
@@ -22,7 +23,8 @@ uint64_t showMenu(overlay::Rect anchor, std::vector<MenuItem> items) noexcept {
             continue;
         }
         auto cb = it.on_tap;
-        auto btn = std::make_shared<ButtonWidget>(it.label, [cb, id_holder]() {
+        // (In the desktop's language: a label the catalog has is shown in it; others as they are.)
+        auto btn = std::make_shared<ButtonWidget>(tr(it.label), [cb, id_holder]() {
             if (cb) cb();
             OverlayManager::instance().dismiss(*id_holder);
         });
