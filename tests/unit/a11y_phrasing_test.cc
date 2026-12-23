@@ -1,6 +1,9 @@
 // Unit tests for screen-reader phrasing (pure logic).
 
 #include "xkit/a11y_phrasing.h"
+#include "xkit/translator.h"
+#include <cctype>
+#include <cstdlib>
 #include <gtest/gtest.h>
 
 using fbx::xkit::a11y::NodeDesc;
@@ -125,4 +128,58 @@ TEST(A11yPhrasing, EverythingTogether) {
     EXPECT_EQ(describe({.role = "Switch", .label = "Bluetooth", .checked = 0,
                         .disabled = true, .pos = 2, .setsize = 4}),
               "Bluetooth, switch, off, dimmed, 2 of 4");
+}
+
+// ── In Korean ─────────────────────────────────────────────────────────────────
+
+// The role and state words are the desktop's language too, from the real
+// catalog: a Korean label followed by "button" in English is half a sentence.
+struct A11yPhrasingKorean : ::testing::Test {
+    void SetUp() override {
+        const char* dir = std::getenv("FBX_XKIT_LOCALE_SRC");
+        ASSERT_NE(dir, nullptr);
+        fbx::xkit::Translator::global().setLocale("ko_KR.UTF-8", dir);
+        ASSERT_EQ(fbx::xkit::Translator::global().language(), "ko");
+    }
+    void TearDown() override { fbx::xkit::Translator::global().setLocale("C"); }
+};
+
+TEST_F(A11yPhrasingKorean, RoleWordsAreKorean) {
+    EXPECT_EQ(describe({.role = "Button", .label = "저장"}), "저장, 버튼");
+    EXPECT_EQ(describe({.role = "TextInput", .label = "받는 사람"}), "받는 사람, 텍스트 필드, 비어 있음");
+    EXPECT_EQ(describe({.role = "Checkbox", .label = "기억", .checked = 1}), "기억, 체크박스, 선택됨");
+    EXPECT_EQ(describe({.role = "Radio", .label = "밝게", .checked = 0}), "밝게, 라디오 버튼, 선택 안 됨");
+}
+
+TEST_F(A11yPhrasingKorean, StateAndPositionAreKorean) {
+    EXPECT_EQ(describe({.role = "Switch", .label = "블루투스", .checked = 0,
+                        .disabled = true, .pos = 2, .setsize = 4}),
+              "블루투스, 스위치, 꺼짐, 흐리게 표시됨, 4 중 2");
+}
+
+TEST_F(A11yPhrasingKorean, EveryRoleHasAKoreanWord) {
+    for (const char* role : {"Button", "TextInput", "TextArea", "Checkbox", "Switch",
+                             "Slider", "Radio", "Image", "ListItem"}) {
+        const std::string w = roleWord(role);
+        EXPECT_FALSE(w.empty()) << role;
+        for (unsigned char c : w) EXPECT_FALSE(c < 0x80 && std::isalpha(c)) << role << ": " << w;
+    }
+}
+
+TEST(A11yPhrasing, AnIconInTheMiddleGoesUnsaid) {
+    // (U+10F824, one of the private-use icons: the eject mark after a size)
+    EXPECT_EQ(describe({.role = "Button", .label = "da0, 0 B \xF4\x8F\xA0\xA4, SD Card Reader"}),
+              "da0, 0 B, SD Card Reader, button");
+    EXPECT_EQ(describe({.role = "Button", .label = "Eject \xEE\x80\x81"}), "Eject, button");
+}
+
+TEST(A11yPhrasing, ADropdownNamedByItsChoiceSaysItOnce) {
+    EXPECT_EQ(describe({.role = "Dropdown", .label = "Fit width", .value = "Fit width"}),
+              "Fit width, dropdown");
+    EXPECT_EQ(describe({.role = "Dropdown", .label = "Zoom", .value = "Fit width"}),
+              "Zoom, dropdown, Fit width");
+}
+
+TEST(A11yPhrasing, StaticTextIsSpokenBare) {
+    EXPECT_EQ(describe({.role = "StaticText", .label = "Assistant"}), "Assistant");
 }

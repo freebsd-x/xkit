@@ -2,6 +2,7 @@
 // wrap, tabs, stack, adaptive, flexible, spacer) and helpers the rest share.
 // The other widgets are in widget_*.cc.
 #include "widget_internal.h"
+#include "xkit/translator.h"
 
 namespace fbx::xkit {
 
@@ -346,7 +347,7 @@ std::shared_ptr<Element> TabBarWidget::createElement() noexcept {
             auto close = std::make_shared<ButtonWidget>(
                 std::string("×"), [cb = on_close_, i]() { if (cb) cb(i); });  // ×
             close->setFontSize(13.0f);
-            close->setAccessibilityLabel("Close tab");
+            close->setAccessibilityLabel(tr("Close tab"));
             parts.push_back(std::move(close));
         }
 

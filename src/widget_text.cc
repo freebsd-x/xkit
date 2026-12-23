@@ -351,8 +351,8 @@ public:
         if (secure) {
             size_t chars = 0;
             for (unsigned char c : edit_.text) if ((c & 0xC0) != 0x80) ++chars;   // UTF-8 code points
-            value = chars ? std::to_string(chars) + (chars == 1 ? " character" : " characters") : "";
-            lbl += ", secure";
+            value = chars ? trf(chars == 1 ? "{0} character" : "{0} characters", {std::to_string(chars)}) : "";
+            lbl = trf("{0}, secure", {lbl});
         }
         return SemanticNode{
             .id = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(this) & 0xFFFFFFFF),
