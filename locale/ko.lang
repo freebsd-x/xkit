@@ -2566,3 +2566,7 @@ The voice helper=음성 도우미
 {0} couldn't be read: {1}.={0}을(를) 읽을 수 없었어요: {1}.
 {0} is empty.={0}이(가) 비어 있어요.
 {0} isn't text (it may be a PDF, a picture or a program): only text files can be read.={0}은(는) 텍스트가 아니에요(PDF, 그림 또는 프로그램일 수 있어요). 텍스트 파일만 읽을 수 있어요.
+
+# ── Settings: Bluetooth devices ──
+Paired=페어링됨
+No devices=기기 없음
