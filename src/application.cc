@@ -1096,6 +1096,8 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
         // measured the right one: text came out clipped or overlapping.
         {
             std::vector<std::string> roots = {"/usr/local/share/fonts", "/usr/share/fonts"};
+            if (const std::string& own = fbx::xrender::FontManager::bundledFontDir(); !own.empty())
+                roots.push_back(own);   // the desktop's own (NanumGothic)
             if (const char* home = std::getenv("HOME"); home && *home) {
                 roots.push_back(std::string(home) + "/.local/share/fonts");
                 roots.push_back(std::string(home) + "/.fonts");
