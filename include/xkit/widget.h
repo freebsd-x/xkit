@@ -455,6 +455,10 @@ public:
     void setFontFamily(std::string family) noexcept { font_family_ = std::move(family); }
     void setFontWeight(uint16_t weight) noexcept { font_weight_ = weight; } // CSS weight: 400=Regular, 700=Bold
     void setFontStyle(uint8_t style) noexcept { font_style_ = style; }     // 0=Normal, 1=Italic
+    // Lines broken to fit the width it's given (a hint, an explanation), not one line
+    // running on past its place. Off by default: a label stays one line.
+    void setWrap(bool b) noexcept { wrap_ = b; }
+    [[nodiscard]] bool wraps() const noexcept { return wrap_; }
     [[nodiscard]] const std::string& text() const noexcept { return text_; }
     [[nodiscard]] constexpr float font_size() const noexcept { return font_size_; }
     [[nodiscard]] Color color() const noexcept {
@@ -473,6 +477,7 @@ private:
     std::string font_family_;   // empty = default UI font
     uint16_t    font_weight_{0}; // 0 = inherit default (400)
     uint8_t     font_style_{0};  // 0 = Normal
+    bool        wrap_{false};
 };
 
 class ButtonWidget : public Widget {

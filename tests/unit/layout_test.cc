@@ -277,3 +277,78 @@ TEST(ListTile, AWideControlAtTheEndGetsItsRoom) {
     (void)tile->layout({0, 800, 0, 600});
     EXPECT_FLOAT_EQ(744, end->getOffset().x_);
 }
+
+// ── Wrapping text (TextWidget::setWrap): a sentence on more lines, not past its place ──
+namespace {
+std::string joined(const std::vector<std::string>& lines, const char* between) {
+    std::string all;
+    for (const auto& l : lines) all += (all.empty() ? "" : between) + l;
+    return all;
+}
+bool wholeUtf8(const std::string& s) {
+    return s.empty() || ((static_cast<unsigned char>(s[0]) & 0xC0) != 0x80);
+}
+}  // namespace
+
+TEST(TextLayout, AWrappingSentenceFitsItsWidth) {
+    const std::string sentence = "Choose the folder your music is in, and all its songs are here.";
+    fbx::xkit::RenderText one(sentence, 14.0f), wrapped(sentence, 14.0f);
+    wrapped.setWrap(true);
+    (void)one.layout({0, 200, 0, 600});
+    (void)wrapped.layout({0, 200, 0, 600});
+    EXPECT_TRUE(one.lines().empty());                 // (not asked to: one line, past its box)
+    EXPECT_GT(one.drawnWidth(), 200);
+    ASSERT_GE(wrapped.lines().size(), 2u);
+    EXPECT_LE(wrapped.drawnWidth(), 200);
+    EXPECT_EQ(sentence, joined(wrapped.lines(), " "));   // every word, in order, broken at spaces
+    EXPECT_GT(wrapped.getSize().height_, one.getSize().height_ * 1.9f);
+}
+
+TEST(TextLayout, KoreanWrapsAtItsSpaces) {
+    const std::string sentence = "음악이 있는 폴더를 고르면 모든 노래가 여기에 나옵니다. 이 앱은 그 폴더를 읽기만 합니다.";
+    fbx::xkit::RenderText t(sentence, 14.0f);
+    t.setWrap(true);
+    (void)t.layout({0, 180, 0, 600});
+    ASSERT_GE(t.lines().size(), 2u);
+    EXPECT_LE(t.drawnWidth(), 180);
+    EXPECT_EQ(sentence, joined(t.lines(), " "));
+}
+
+TEST(TextLayout, WhatFitsStaysOneLine) {
+    fbx::xkit::RenderText plain("Select a message", 14.0f), wrapped("Select a message", 14.0f);
+    wrapped.setWrap(true);
+    (void)plain.layout({0, 800, 0, 600});
+    (void)wrapped.layout({0, 800, 0, 600});
+    EXPECT_TRUE(wrapped.lines().empty());
+    EXPECT_FLOAT_EQ(plain.getSize().width_, wrapped.getSize().width_);
+    EXPECT_FLOAT_EQ(plain.getSize().height_, wrapped.getSize().height_);
+    (void)wrapped.layout({0, 1.0e9f, 0, 600});       // with no bound at all, too
+    EXPECT_TRUE(wrapped.lines().empty());
+}
+
+TEST(TextLayout, AWordWiderThanTheLineIsCutBetweenLetters) {
+    const std::string word = "가나다라마바사아자차카타파하가나다라마바사아자차카타파하";   // no spaces
+    fbx::xkit::RenderText t(word, 14.0f);
+    t.setWrap(true);
+    (void)t.layout({0, 100, 0, 600});
+    ASSERT_GE(t.lines().size(), 2u);
+    EXPECT_LE(t.drawnWidth(), 100);
+    EXPECT_EQ(word, joined(t.lines(), ""));
+    for (const auto& l : t.lines()) EXPECT_TRUE(wholeUtf8(l)) << l;   // never inside a letter
+}
+
+TEST(TextLayout, InAColumnItWrapsToTheColumn) {
+    auto col = std::make_shared<fbx::xkit::RenderFlexColumn>();
+    col->setCrossAxisAlignment(fbx::xkit::CrossAxisAlignment::Stretch);
+    auto t = std::make_shared<fbx::xkit::RenderText>("Choose the folder your videos are in to see them here.", 12.0f);
+    t->setPadding(12);
+    t->setWrap(true);
+    col->addChild(t);
+    (void)col->layout({0, 220, 0, 600});
+    ASSERT_GE(t->lines().size(), 2u);
+    EXPECT_LE(t->drawnWidth() + 24, 220);
+    EXPECT_LE(t->getSize().width_, 220);
+    // Wider again: back to one line.
+    (void)col->layout({0, 900, 0, 600});
+    EXPECT_TRUE(t->lines().empty());
+}

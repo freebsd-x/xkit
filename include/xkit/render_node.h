@@ -9,6 +9,7 @@
 #include "xrender/display_list.h"
 #include "xrender/font_manager.h"
 #include "shared/protocol.h"
+#include <string_view>
 #include <vector>
 #include <memory>
 #include <optional>
@@ -863,10 +864,18 @@ public:
     void setFontStyle(fbx::xrender::FontStyle   s)   noexcept { font_style_  = s; }
     void setFontFamily(std::string family)            noexcept { font_family_ = std::move(family); }
 
+    // Broken into lines that fit the width it's given (at spaces; a word longer than a
+    // line, between its letters), not one line running past its box. Off by default.
+    void setWrap(bool b) noexcept { wrap_ = b; }
+    [[nodiscard]] bool wraps() const noexcept { return wrap_; }
+    // The lines it's drawn in: one, unless it wraps and doesn't fit.
+    [[nodiscard]] const std::vector<std::string>& lines() const noexcept { return lines_; }
+
     // ── Layout ────────────────────────────────────────────────────────────
-    // As wide as it is drawn; its box can be narrower.
+    // As wide as it is drawn (its widest line); its box can be narrower.
     [[nodiscard]] float drawnWidth() const noexcept {
-        return fbx::xrender::FontManager::measureText(text_, fontSize_ * textScale(), font_family_, font_weight_, font_style_);
+        if (lines_.size() > 1) return widest_;
+        return measure(text_);
     }
         // Hangul fills the whole em square, where Latin letters leave room above and below:
     // a line with Korean in it is a quarter taller, the text in its middle, or it touches
@@ -876,8 +885,11 @@ public:
     }
     [[nodiscard]] Size performLayout(const Constraints& constraints) noexcept override {
         const float fs = fontSize_ * textScale();
-        float textWidth = drawnWidth();
-        return constraints.clamp({textWidth + padding_ * 2.0f, fs + koreanRoom() + padding_ * 2.0f});
+        breakLines(constraints.max_width_ - padding_ * 2.0f);
+        const float textWidth = drawnWidth();
+        const float lines = static_cast<float>(std::max<size_t>(1, lines_.size()));   // (none kept: the one line)
+        return constraints.clamp({textWidth + padding_ * 2.0f,
+                                  fs + koreanRoom() + (lines - 1.0f) * lineStep() + padding_ * 2.0f});
     }
 
     // ── Paint ─────────────────────────────────────────────────────────────
@@ -900,15 +912,87 @@ public:
             td.font_family_[n] = '\0';
         }
 
-        std::vector<uint8_t> payload(sizeof(td) + td.string_length_);
-        std::memcpy(payload.data(), &td, sizeof(td));
-        std::memcpy(payload.data() + sizeof(td), text_.data(), td.string_length_);
-        displayList.addCommand(fbx::shared::CommandType::DrawText, payload);
+        const float top = td.y_;
+        for (size_t i = 0; i < lines_.size() || i == 0; ++i) {
+            const std::string& line = lines_.size() > 1 ? lines_[i] : text_;
+            td.y_ = top + static_cast<float>(i) * lineStep();
+            td.string_length_ = static_cast<uint32_t>(line.size());
+            std::vector<uint8_t> payload(sizeof(td) + td.string_length_);
+            std::memcpy(payload.data(), &td, sizeof(td));
+            std::memcpy(payload.data() + sizeof(td), line.data(), td.string_length_);
+            displayList.addCommand(fbx::shared::CommandType::DrawText, payload);
+            if (lines_.size() <= 1) break;
+        }
     }
 
 private:
+    [[nodiscard]] float measure(std::string_view s) const noexcept {
+        return fbx::xrender::FontManager::measureText(std::string(s), fontSize_ * textScale(), font_family_, font_weight_, font_style_);
+    }
+    // From one line's top to the next's.
+    [[nodiscard]] float lineStep() const noexcept { return fontSize_ * textScale() * 1.35f + koreanRoom(); }
+
+    // lines_ for a line `room` wide: greedy, at spaces (Korean too: it spaces its words);
+    // a word that alone is wider, cut between letters. Kept while text, size and room are.
+    void breakLines(float room) noexcept {
+        const float fs = fontSize_ * textScale();
+        if (!wrap_ || room <= fs || room >= 1.0e6f) {
+            lines_.clear();
+            return;
+        }
+        if (text_ == broken_text_ && room == broken_room_ && fs == broken_size_) return;
+        broken_text_ = text_;
+        broken_room_ = room;
+        broken_size_ = fs;
+        lines_.clear();
+        widest_ = 0.0f;
+        if (measure(text_) <= room) return;
+        const auto put = [&](std::string line) {
+            widest_ = std::max(widest_, measure(line));
+            lines_.push_back(std::move(line));
+        };
+        std::string line;
+        size_t at = 0;
+        while (at < text_.size()) {
+            size_t end = text_.find(' ', at);
+            if (end == std::string::npos) end = text_.size();
+            std::string word = text_.substr(at, end - at);
+            at = end + 1;
+            const std::string tried = line.empty() ? word : line + " " + word;
+            if (measure(tried) <= room) {
+                line = tried;
+                continue;
+            }
+            if (!line.empty()) put(std::move(line));
+            line.clear();
+            // Alone too wide: as many letters as fit (whole UTF-8 sequences), and on.
+            while (!word.empty() && measure(word) > room) {
+                size_t cut = 0;
+                for (size_t i = 1; i <= word.size(); ++i) {
+                    if (i < word.size() && (static_cast<unsigned char>(word[i]) & 0xC0) == 0x80) continue;
+                    if (measure(std::string_view(word).substr(0, i)) > room) break;
+                    cut = i;
+                }
+                if (cut == 0) {   // not even one letter: it goes on a line of its own
+                    cut = 1;
+                    while (cut < word.size() && (static_cast<unsigned char>(word[cut]) & 0xC0) == 0x80) ++cut;
+                }
+                put(word.substr(0, cut));
+                word.erase(0, cut);
+            }
+            line = std::move(word);
+        }
+        if (!line.empty()) put(std::move(line));
+        if (lines_.size() <= 1) lines_.clear();
+    }
+
     std::string text_;
     float       fontSize_;
+    bool        wrap_{false};
+    std::vector<std::string> lines_;   // (empty: the one line, text_)
+    float       widest_{0.0f};
+    std::string broken_text_;
+    float       broken_room_{-1.0f}, broken_size_{-1.0f};
     Color       customColor_{1, 1, 1, 1};
     fbx::xkit::ThemeRole colorRole_{fbx::xkit::ThemeRole::None};
     bool        hasCustomColor_{false};

@@ -24,6 +24,7 @@ public:
         auto text_node = std::static_pointer_cast<RenderText>(renderNode_);
         text_node->setText(text_widget->text());
         if (text_widget->hasColor()) applyColor(*text_node, *text_widget);
+        text_node->setWrap(text_widget->wraps());
         apply_widget_props(renderNode_, widget_);
     }
     void unmount() noexcept override { parent_.reset(); }
@@ -59,6 +60,7 @@ public:
                          : wt < 650 ? fbx::xrender::FontWeight::SemiBold
                                     : fbx::xrender::FontWeight::Bold);
         node.setFontStyle(w.fontStyle() ? fbx::xrender::FontStyle::Italic : fbx::xrender::FontStyle::Normal);
+        node.setWrap(w.wraps());
     }
 
     void onThemeChanged(const Theme& theme) noexcept override {
