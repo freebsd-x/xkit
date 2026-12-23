@@ -2570,3 +2570,9 @@ The voice helper=음성 도우미
 # ── Settings: Bluetooth devices ──
 Paired=페어링됨
 No devices=기기 없음
+
+# ── Assistant: moving and snoozing reminders ──
+move the reminder “{0}” to {1} at {2}=“{0}” 알림을 {1} {2}(으)로 옮겨도 될까요
+remind you “{0}” again at {1}=“{0}”을(를) {1}에 다시 알려 드려도 될까요
+moving a reminder=미리 알림 옮기는 중
+snoozing a reminder=미리 알림 미루는 중
