@@ -2528,3 +2528,13 @@ Haiku 5.5 — fastest, cheapest, the default ($0.10 / $0.50)=Haiku 5.5 — 가�
 Sonnet 5.5 — balanced ($2 / $10)=Sonnet 5.5 — 균형 ($2 / $10)
 Opus 5.5 — smart ($4 / $20)=Opus 5.5 — 똑똑함 ($4 / $20)
 Fable 5.2 — most capable ($8 / $40)=Fable 5.2 — 가장 뛰어남 ($8 / $40)
+
+# ── Login ──
+Login=로그인
+Signed in=로그인됨
+{0}, signed in={0}, 로그인됨
+{0}, signed in, chosen={0}, 로그인됨, 선택됨
+Signing in…=로그인하는 중…
+As many people are signed in as can be. Ask someone to sign out.=더 로그인할 수 있는 사용자가 없습니다. 다른 사용자에게 로그아웃을 요청하세요.
+High contrast=고대비
+Bigger text=더 큰 텍스트
