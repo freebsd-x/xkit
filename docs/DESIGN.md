@@ -66,11 +66,15 @@ app shouldn't need it.
 | `onDanger` | text and icons on `dangerFill` | `#FFFFFF` | `#FFFFFF` |
 | `accentText` | the accent as text: a link, today's date, a highlighted value | Blue's `#409FFF` | Blue's `#086BCF` |
 | `accentSubtle` | a selected row or day, with `text` on it (not `accentText`: 3.5:1) | Blue's `#1B4578` | Blue's `#D8EBFF` |
+| `hover` | laid over a control under the pointer; a quiet button's fill | white at 8% | black at 6% |
+| `pressed` | laid over a control held down, or a chosen one (a tab, an emoji) | white at 14% | black at 10% |
 
 The dark theme is navy rather than neutral grey: it is FreeBSD-X's own look,
 the shell's panels and the window behind every app were navy already, and
 neutral grey cards sat oddly on them. `withAlpha(role, 0.96f)` makes a role
-see-through, for panels over the desktop.
+see-through, for panels over the desktop. Given as a background, `setBackgroundColor(ThemeRole::Hover)`,
+a see-through role keeps its own faintness (the alpha given multiplies it);
+`kTransparent` is no colour at all.
 
 The three status colours are the ones the shell already types in most often
 (green 0.35/0.85/0.45, amber 0.95/0.72/0.20, red 0.85/0.35/0.35), made to

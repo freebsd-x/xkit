@@ -34,7 +34,7 @@ public:
     }
     [[nodiscard]] Color backgroundColor() const noexcept {
         return bgRole_ == ThemeRole::None ? backgroundColor_
-                                          : withAlpha(ThemeManager::getInstance().colorOf(bgRole_), bgAlpha_);
+                                          : tinted(ThemeManager::getInstance().colorOf(bgRole_), bgAlpha_);
     }
     [[nodiscard]] ThemeRole backgroundRole() const noexcept { return bgRole_; }
     [[nodiscard]] float backgroundRoleAlpha() const noexcept { return bgAlpha_; }

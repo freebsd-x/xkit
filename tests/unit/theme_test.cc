@@ -165,6 +165,15 @@ TEST_F(ThemeTest, EveryRoleHasItsColour) {
     EXPECT_FLOAT_EQ(t.get(ThemeRole::DangerFill).r, t.dangerFill.r);
     EXPECT_FLOAT_EQ(t.get(ThemeRole::AccentSubtle).b, t.accentSubtle.b);
     EXPECT_FLOAT_EQ(t.get(ThemeRole::None).a, 0.0f);
+    EXPECT_FLOAT_EQ(t.get(ThemeRole::Hover).a, t.hover.a);
+    EXPECT_FLOAT_EQ(t.get(ThemeRole::Pressed).a, t.pressed.a);
+    // Hover and pressed are laid over what's there: see-through, pressed the stronger.
+    for (bool dark : {true, false}) {
+        const Theme& m = ThemeManager::getInstance().theme(dark);
+        EXPECT_GT(m.hover.a, 0.0f);
+        EXPECT_LT(m.hover.a, m.pressed.a);
+        EXPECT_LT(m.pressed.a, 0.25f);
+    }
 }
 
 TEST_F(ThemeTest, BordersAreFaint) {
@@ -174,6 +183,24 @@ TEST_F(ThemeTest, BordersAreFaint) {
         EXPECT_GT(b.a, 0.0f);
         EXPECT_LE(b.a, 0.15f);
     }
+}
+
+// A see-through role as a background stays as faint as it is: hover is a tint laid
+// over a control, not a white box; an opaque role takes the alpha given.
+TEST(ThemeRoles, ASeeThroughRoleStaysFaintAsABackground) {
+    const Theme& t = ThemeManager::getInstance().getCurrentTheme();
+    auto quiet = std::make_shared<ContainerWidget>();
+    quiet->setBackgroundColor(ThemeRole::Hover);
+    EXPECT_FLOAT_EQ(quiet->backgroundColor().a, t.hover.a);
+    auto el = quiet->createElement();
+    el->mount(nullptr);
+    EXPECT_FLOAT_EQ(el->getRenderNode()->background().a, t.hover.a);
+
+    auto panel = std::make_shared<ContainerWidget>();
+    panel->setBackgroundColor(ThemeRole::Background, 0.97f);
+    EXPECT_FLOAT_EQ(panel->backgroundColor().a, 0.97f);
+    EXPECT_FLOAT_EQ(panel->backgroundColor().r, t.background.r);
+    EXPECT_FLOAT_EQ(tinted(t.border, 0.5f).a, t.border.a * 0.5f);
 }
 
 }  // namespace

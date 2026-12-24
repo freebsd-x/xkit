@@ -23,6 +23,15 @@ struct Color {
     return {c.r, c.g, c.b, alpha};
 }
 
+// A role's colour at `alpha` of its own: a see-through role (border, hover) stays as
+// faint as it is, an opaque one becomes `alpha` (a panel at 0.97 over the desktop).
+[[nodiscard]] constexpr Color tinted(Color c, float alpha) noexcept {
+    return {c.r, c.g, c.b, c.a * alpha};
+}
+
+// Nothing drawn: a background taken away, a button that's only its label.
+inline constexpr Color kTransparent{0.0f, 0.0f, 0.0f, 0.0f};
+
 // A colour by its role rather than its value: a widget given one
 // (setColor(ThemeRole::TextSecondary), setBackgroundColor(ThemeRole::Surface))
 // takes the theme's colour each time it paints, so it follows a switch of
@@ -30,6 +39,7 @@ struct Color {
 enum class ThemeRole : uint8_t {
     None, Background, Surface, Text, Accent, SurfaceRaised, Border, TextSecondary,
     AccentFill, OnAccent, Success, Warning, Danger, DangerFill, OnDanger, AccentText, AccentSubtle,
+    Hover, Pressed,
 };
 
 // The colour roles of docs/DESIGN.md ("Colour"). Pick a colour by what it is
@@ -52,6 +62,8 @@ struct Theme {
     Color onDanger;        // text and icons on dangerFill
     Color accentText;      // the accent as text (links, a highlighted word): readable where accent isn't
     Color accentSubtle;    // a selected row or day: a quiet accent, with `text` on it
+    Color hover;           // laid over a control under the pointer, or a quiet button's fill
+    Color pressed;         // laid over a control held down, or a chosen one (a tab, an emoji)
 
     [[nodiscard]] constexpr Color get(ThemeRole role) const noexcept;
 };
@@ -74,6 +86,8 @@ constexpr Color Theme::get(ThemeRole role) const noexcept {
     case ThemeRole::OnDanger:      return onDanger;
     case ThemeRole::AccentText:    return accentText;
     case ThemeRole::AccentSubtle:  return accentSubtle;
+    case ThemeRole::Hover:         return hover;
+    case ThemeRole::Pressed:       return pressed;
     case ThemeRole::None:          break;
     }
     return {0, 0, 0, 0};
@@ -182,6 +196,8 @@ private:
         .onDanger      = rgb(0xFFFFFF),
         .accentText    = kAccentTextLight[0],
         .accentSubtle  = kAccentSubtleLight[0],
+        .hover         = {0.0f, 0.0f, 0.0f, 0.06f},
+        .pressed       = {0.0f, 0.0f, 0.0f, 0.10f},
     };
 
     Theme dark_theme_ = {
@@ -203,6 +219,8 @@ private:
         .onDanger      = rgb(0xFFFFFF),
         .accentText    = kAccentTextDark[0],
         .accentSubtle  = kAccentSubtleDark[0],
+        .hover         = {1.0f, 1.0f, 1.0f, 0.08f},
+        .pressed       = {1.0f, 1.0f, 1.0f, 0.14f},
     };
 };
 

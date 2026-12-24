@@ -342,7 +342,7 @@ public:
     // The fill: its role's colour in the current theme, or the colour it was given.
     [[nodiscard]] Color background() const noexcept {
         if (bgRole_ == fbx::xkit::ThemeRole::None) return backgroundColor_;
-        return fbx::xkit::withAlpha(fbx::xkit::ThemeManager::getInstance().colorOf(bgRole_), bgAlpha_);
+        return fbx::xkit::tinted(fbx::xkit::ThemeManager::getInstance().colorOf(bgRole_), bgAlpha_);
     }
     void setFixedSize(float w, float h) noexcept { fixedWidth_ = w; fixedHeight_ = h; hasFixedSize_ = true; }
     // The size to use given a node's `natural` (content) size: the fixed size,
