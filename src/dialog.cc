@@ -63,7 +63,7 @@ uint64_t Dialog::show(const std::string& title, const std::string& message,
             if (cb) cb();
             OverlayManager::instance().dismiss(*id_holder);
         });
-        btn->setFontSize(13.0f);
+        btn->setFontSize(textSize(TextRole::Body));
         btn->setColor(a.primary ? th.accent : th.text);
         btns.push_back(std::move(btn));
     }
@@ -77,7 +77,7 @@ uint64_t Dialog::show(const std::string& title, const std::string& message,
     card->setGap(12.0f);
     card->setPadding(20.0f);
     card->setBackgroundColor(th.surface);
-    card->setBorderRadius(12.0f);
+    card->setBorderRadius(radius::card);
     card->setCrossAxisAlignment(CrossAxisAlignment::Stretch);  // so End-aligned row spans the card
 
     OverlaySpec spec;

@@ -28,7 +28,7 @@ uint64_t showMenu(overlay::Rect anchor, std::vector<MenuItem> items) noexcept {
             if (cb) cb();
             OverlayManager::instance().dismiss(*id_holder);
         });
-        btn->setFontSize(13.0f);
+        btn->setFontSize(textSize(TextRole::Body));
         if (it.disabled) btn->setDisabled(true);   // dimmed, swallows the press
         rows.push_back(std::move(btn));
     }
@@ -37,7 +37,7 @@ uint64_t showMenu(overlay::Rect anchor, std::vector<MenuItem> items) noexcept {
     card->setGap(2.0f);
     card->setPadding(6.0f);
     card->setBackgroundColor(th.surface);
-    card->setBorderRadius(8.0f);
+    card->setBorderRadius(radius::card);
     card->setCrossAxisAlignment(CrossAxisAlignment::Widest);
 
     OverlaySpec spec;

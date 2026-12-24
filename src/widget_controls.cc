@@ -61,7 +61,7 @@ private:
         auto w = std::static_pointer_cast<SegmentedControlWidget>(widget_);
         const Theme& th = ThemeManager::getInstance().getCurrentTheme();
         renderNode_->setBackgroundColor(th.surface);
-        renderNode_->setBorderRadius(8.0f);
+        renderNode_->setBorderRadius(radius::control);
 
         auto self = shared_from_this();
         for (int i = 0; i < static_cast<int>(w->segments().size()); ++i) {
@@ -74,12 +74,12 @@ private:
                     if (on_change) on_change(i);
                 });
             seg->setFixedSize(w->segmentWidth(), 28.0f);
-            seg->setFontSize(13.0f);
+            seg->setFontSize(textSize(TextRole::Body));
             if (active) {
                 // The accent's button fill and the text made for it: white on
                 // the raw accent is unreadable with Orange (2.1:1).
                 seg->setBackgroundColor(th.accentFill);
-                seg->setBorderRadius(6.0f);
+                seg->setBorderRadius(radius::control);
                 seg->setColor(th.onAccent);
             }   // inactive: unstyled, so it follows the theme
             auto el = seg->createElement();
@@ -528,7 +528,7 @@ public:
             return b;
         };
         auto minusBtn = makeBtn("\xE2\x88\x92");          // U+2212 minus sign
-        auto valueTxt = std::make_shared<TextWidget>(w->formatValue(), 14.0f);
+        auto valueTxt = std::make_shared<TextWidget>(w->formatValue(), textSize(TextRole::Subtitle));
         auto plusBtn  = makeBtn("+");
 
         for (auto& cw : {std::static_pointer_cast<Widget>(minusBtn),

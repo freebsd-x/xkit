@@ -493,7 +493,7 @@ public:
 
     // Convenience: string label shorthand — creates an internal TextWidget
     explicit ButtonWidget(std::string label, OnPressedCallback onPressed = nullptr) noexcept
-        : child_(std::make_shared<TextWidget>(std::move(label), 13.0f)),
+        : child_(std::make_shared<TextWidget>(std::move(label), textSize(TextRole::Body))),
           onPressed_(std::move(onPressed)) {}
 
     [[nodiscard]] std::shared_ptr<Element> createElement() noexcept override;
@@ -1070,7 +1070,7 @@ public:
     ExpanderWidget(std::string title,
                    std::shared_ptr<Widget> content,
                    bool expanded = false) noexcept
-        : header_(std::make_shared<TextWidget>(std::move(title), 14.0f)),
+        : header_(std::make_shared<TextWidget>(std::move(title), textSize(TextRole::Subtitle))),
           content_(std::move(content)), expanded_(expanded) {}
 
     [[nodiscard]] std::shared_ptr<Element> createElement() noexcept override;

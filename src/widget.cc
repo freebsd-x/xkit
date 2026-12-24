@@ -337,7 +337,7 @@ std::shared_ptr<Element> TabBarWidget::createElement() noexcept {
 
         auto label = std::make_shared<ButtonWidget>(
             titles_[i], [cb = on_select_, i]() { if (cb) cb(i); });
-        label->setFontSize(13.0f);
+        label->setFontSize(textSize(TextRole::Body));
         label->setColor(is_active ? th.accent : th.text);
         label->setAccessibilityRole("Tab");
         label->setAccessibilityLabel(titles_[i]);
@@ -346,7 +346,7 @@ std::shared_ptr<Element> TabBarWidget::createElement() noexcept {
         if (closable_) {
             auto close = std::make_shared<ButtonWidget>(
                 std::string("×"), [cb = on_close_, i]() { if (cb) cb(i); });  // ×
-            close->setFontSize(13.0f);
+            close->setFontSize(textSize(TextRole::Body));
             close->setAccessibilityLabel(tr("Close tab"));
             parts.push_back(std::move(close));
         }
@@ -354,7 +354,7 @@ std::shared_ptr<Element> TabBarWidget::createElement() noexcept {
         auto header = std::make_shared<FlexRow>(std::move(parts));
         header->setGap(4.0f);
         header->setPadding(6.0f);
-        header->setBorderRadius(6.0f);
+        header->setBorderRadius(radius::control);
         header->setCrossAxisAlignment(CrossAxisAlignment::Center);
         if (is_active) header->setBackgroundColor(th.surface);
         row->addChild(std::move(header));

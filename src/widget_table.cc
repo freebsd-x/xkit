@@ -77,7 +77,7 @@ private:
     static std::shared_ptr<Widget> cell(const std::string& text, const TableColumn& col,
                                         float height, Color color) {
         const CellAlign align = col.align;
-        auto t = std::make_shared<TextWidget>(text, 13.0f);
+        auto t = std::make_shared<TextWidget>(text, textSize(TextRole::Body));
         t->setColor(color);
         auto box = std::make_shared<FlexRow>(std::vector<std::shared_ptr<Widget>>{t});
         box->setFixedSize(col.grow > 0.0f ? 0.0f : col.width, height);
@@ -121,7 +121,7 @@ private:
         for (int c = 0; c < static_cast<int>(cols.size()); ++c) {
             std::string title = cols[static_cast<size_t>(c)].title;
             if (w->sortable() && w->sortCol() == c) title += w->ascending() ? "  ^" : "  v";
-            auto label = std::make_shared<TextWidget>(title, 13.0f);
+            auto label = std::make_shared<TextWidget>(title, textSize(TextRole::Body));
             label->setColor(th.accent);
             auto box = std::make_shared<FlexRow>(std::vector<std::shared_ptr<Widget>>{label});
             const TableColumn& col = cols[static_cast<size_t>(c)];

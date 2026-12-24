@@ -1721,7 +1721,8 @@ public:
         fbx::shared::RectData bg = {
             .x_ = track_left, .y_ = track_y,
             .width_ = track_width, .height_ = 4.0f,
-            .r_ = 0.8f, .g_ = 0.8f, .b_ = 0.8f, .a_ = 1.0f,
+            // The track: the theme's text, faint (light grey on dark, darker on light).
+            .r_ = theme.text.r, .g_ = theme.text.g, .b_ = theme.text.b, .a_ = 0.22f,
             .border_radius_ = 2.0f, .shadow_blur_ = 0.0f, .shadow_alpha_ = 0.0f
         };
         dl.addCommand(fbx::shared::CommandType::DrawRect, {reinterpret_cast<const uint8_t*>(&bg), sizeof(bg)});
@@ -1777,7 +1778,7 @@ public:
         fbx::shared::RectData bg = {
             .x_ = go.x_, .y_ = go.y_,
             .width_ = w, .height_ = 6.0f,
-            .r_ = 0.8f, .g_ = 0.8f, .b_ = 0.8f, .a_ = 1.0f,
+            .r_ = theme.text.r, .g_ = theme.text.g, .b_ = theme.text.b, .a_ = 0.22f,
             .border_radius_ = 3.0f, .shadow_blur_ = 0.0f, .shadow_alpha_ = 0.0f
         };
         dl.addCommand(fbx::shared::CommandType::DrawRect, {reinterpret_cast<const uint8_t*>(&bg), sizeof(bg)});
@@ -2063,10 +2064,11 @@ public:
     }
     void paintSelf(fbx::xrender::DisplayList& dl, Offset go) noexcept override {
         if (pressed_) {
+            const Color p = fbx::xkit::ThemeManager::getInstance().getCurrentTheme().pressed;
             fbx::shared::RectData highlight = {
                 .x_ = go.x_, .y_ = go.y_,
                 .width_ = size_.width_, .height_ = size_.height_,
-                .r_ = 0.5f, .g_ = 0.5f, .b_ = 0.5f, .a_ = 0.1f,
+                .r_ = p.r, .g_ = p.g, .b_ = p.b, .a_ = p.a,
                 .border_radius_ = 0.0f, .shadow_blur_ = 0.0f, .shadow_alpha_ = 0.0f
             };
             dl.addCommand(fbx::shared::CommandType::DrawRect, {reinterpret_cast<const uint8_t*>(&highlight), sizeof(highlight)});

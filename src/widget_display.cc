@@ -249,7 +249,7 @@ private:
         auto caret = std::make_shared<TextWidget>(
             w->expanded() ? std::string(ICON_SMALL_DOWN)   // ▾
                           : std::string(ICON_SMALL_RIGHT),   // ▸
-            12.0f);
+            textSize(TextRole::Body));
         std::vector<std::shared_ptr<Widget>> row_children{caret};
         if (w->header()) row_children.push_back(w->header());
         auto headerRow = std::make_shared<FlexRow>(std::move(row_children));

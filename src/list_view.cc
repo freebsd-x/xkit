@@ -113,8 +113,8 @@ public:
         const float h = rowHeight();
         each(o, [&](size_t i, float y) {
             const ListRow& row = list->rows()[i];
-            if (list->picked(i)) rect(dl, o.x_ + 4, y + 1, size_.width_ - 8, h - 2, {theme.accent.r, theme.accent.g, theme.accent.b, 0.30f}, 6.0f);
-            else if (i == hover) rect(dl, o.x_ + 4, y + 1, size_.width_ - 8, h - 2, {0.5f, 0.5f, 0.5f, 0.14f}, 6.0f);
+            if (list->picked(i)) rect(dl, o.x_ + 4, y + 1, size_.width_ - 8, h - 2, {theme.accent.r, theme.accent.g, theme.accent.b, 0.30f}, radius::control);
+            else if (i == hover) rect(dl, o.x_ + 4, y + 1, size_.width_ - 8, h - 2, theme.hover, radius::control);
             if (i == list->current()) rect(dl, o.x_ + 4, y + 10, 3, h - 20, theme.accent, 1.5f);
             icon(dl, row.icon, o.x_ + kSide, y + h / 2, row.dim ? 0.45f : 1.0f);
             if (!row.glyph.empty()) text(dl, row.glyph, 16.0f, o.x_ + kSide, y, h, 0.85f);

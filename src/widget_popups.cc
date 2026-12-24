@@ -207,7 +207,7 @@ public:
 private:
     void style(const Theme& th) noexcept {
         renderNode_->setBackgroundColor(th.surface);
-        renderNode_->setBorderRadius(8.0f);
+        renderNode_->setBorderRadius(radius::control);
         renderNode_->setPadding(8.0f);
     }
     void buildTrigger() noexcept {
@@ -216,7 +216,7 @@ private:
         const Theme& th = ThemeManager::getInstance().getCurrentTheme();
         style(th);
         shown_label_ = w->selectedLabel();
-        auto text = std::make_shared<TextWidget>(shown_label_ + "   " ICON_SMALL_DOWN, 13.0f);  // ▾
+        auto text = std::make_shared<TextWidget>(shown_label_ + "   " ICON_SMALL_DOWN, textSize(TextRole::Body));  // ▾
         trigger_element_ = text->createElement();
         trigger_element_->mount(shared_from_this());
         renderNode_->addChild(trigger_element_->getRenderNode());
@@ -239,14 +239,14 @@ private:
                     if (on_change) on_change(i);
                     OverlayManager::instance().dismiss(*id_holder);
                 });
-            opt->setFontSize(13.0f);
+            opt->setFontSize(textSize(TextRole::Body));
             rows.push_back(std::move(opt));
         }
         auto col = std::make_shared<FlexColumn>(std::move(rows));
         col->setGap(2.0f);
         col->setPadding(6.0f);
         col->setBackgroundColor(th.surface);
-        col->setBorderRadius(8.0f);
+        col->setBorderRadius(radius::card);
         col->setCrossAxisAlignment(CrossAxisAlignment::Widest);
 
         OverlaySpec spec;
@@ -340,7 +340,7 @@ public:
 private:
     void style(const Theme& th) noexcept {
         renderNode_->setBackgroundColor(th.surface);
-        renderNode_->setBorderRadius(8.0f);
+        renderNode_->setBorderRadius(radius::control);
         renderNode_->setPadding(8.0f);
     }
     void buildTrigger() noexcept {
@@ -349,7 +349,7 @@ private:
         const Theme& th = ThemeManager::getInstance().getCurrentTheme();
         style(th);
         shown_label_ = w->formatValue();
-        auto text = std::make_shared<TextWidget>(shown_label_ + "   " ICON_SMALL_DOWN, 13.0f);  // ▾
+        auto text = std::make_shared<TextWidget>(shown_label_ + "   " ICON_SMALL_DOWN, textSize(TextRole::Body));  // ▾
         trigger_element_ = text->createElement();
         trigger_element_->mount(shared_from_this());
         renderNode_->addChild(trigger_element_->getRenderNode());
@@ -368,13 +368,13 @@ private:
                 if (pid) OverlayManager::instance().dismiss(*pid);
             });
         btn->setFixedSize(kCellW, kCellH);
-        btn->setFontSize(12.0f);
+        btn->setFontSize(textSize(TextRole::Body));
         // Highlight the currently-selected day.
         Date cur = w->value();
         if (cur.year == vy && cur.month == vm && cur.day == d) {
             Color a = th.accent; a.a = 0.30f;
             btn->setBackgroundColor(a);
-            btn->setBorderRadius(6.0f);
+            btn->setBorderRadius(radius::control);
         }
         return btn;
     }
@@ -404,8 +404,8 @@ private:
         static const char* kWd[7] = {"Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"};
         std::vector<std::shared_ptr<Widget>> wd;
         for (int i = 0; i < 7; ++i) {
-            auto t = std::make_shared<TextWidget>(kWd[i], 11.0f);
-            t->setColor({0.55f, 0.55f, 0.6f, 1.0f});
+            auto t = std::make_shared<TextWidget>(kWd[i], textSize(TextRole::Caption));
+            t->setColor(ThemeRole::TextSecondary);
             t->setFixedSize(kCellW, 16.0f);
             t->setAlignment(Alignment::Center);
             wd.push_back(std::move(t));
@@ -438,7 +438,7 @@ private:
         card->setGap(kGap);
         card->setPadding(8.0f);
         card->setBackgroundColor(th.surface);
-        card->setBorderRadius(10.0f);
+        card->setBorderRadius(radius::card);
 
         auto abs = renderNode_->getAbsoluteOffset();
         auto sz  = renderNode_->getSize();
@@ -531,11 +531,11 @@ private:
         std::string says;
         try { says = w->textNow(); } catch (...) {}
         if (says.empty()) return;
-        auto label = std::make_shared<TextWidget>(std::move(says), 12.0f);
+        auto label = std::make_shared<TextWidget>(std::move(says), textSize(TextRole::Body));
         auto bubble = std::make_shared<FlexColumn>(std::vector<std::shared_ptr<Widget>>{label});
         bubble->setPadding(6.0f);
         bubble->setBackgroundColor(th.surface);
-        bubble->setBorderRadius(6.0f);
+        bubble->setBorderRadius(radius::control);
 
         OverlaySpec spec;
         spec.content     = std::move(bubble);

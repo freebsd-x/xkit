@@ -124,7 +124,7 @@ inline std::shared_ptr<ButtonWidget> wideButton(const char* sign, const std::str
     row->setGap(8);
     row->setCrossAxisAlignment(CrossAxisAlignment::Center);
     auto b = std::make_shared<ButtonWidget>(row, std::move(pressed));
-    b->setBorderRadius(8);
+    b->setBorderRadius(radius::control);
     b->setPadding(10);
     b->setBackgroundColor(kGlass);
     b->setAccessibilityLabel(word);
