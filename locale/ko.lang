@@ -2600,6 +2600,9 @@ skipping a reminder=미리 알림 건너뛰는 중
 # ── Assistant: "What did I miss?" (notifications) ──
 looking at your notifications=알림 확인하는 중
 clearing notifications=알림 지우는 중
+
+# ── Assistant: the morning summary ──
+looking at your day=하루 일정 확인하는 중
 let {0} read your notifications={0}이(가) 알림을 읽어도 될까요
 clear the notification “{0}” from {1}={1}의 알림 “{0}”을(를) 지워도 될까요
 clear {0} notifications from {1}={1} 알림 {0}개를 지워도 될까요
