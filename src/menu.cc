@@ -29,6 +29,9 @@ uint64_t showMenu(overlay::Rect anchor, std::vector<MenuItem> items) noexcept {
             OverlayManager::instance().dismiss(*id_holder);
         });
         btn->setFontSize(textSize(TextRole::Body));
+        btn->setBackgroundColor(kTransparent);       // a row, flat on the card; lit under the pointer
+        btn->setBorderRadius(radius::control);
+        btn->setPadding(8.0f);   // (a see-through button gets no side room of its own)
         if (it.disabled) btn->setDisabled(true);   // dimmed, swallows the press
         rows.push_back(std::move(btn));
     }

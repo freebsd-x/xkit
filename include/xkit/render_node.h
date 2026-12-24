@@ -722,6 +722,11 @@ public:
     // "transparent" toolbar button doesn't leave a shadow-pill behind).
     void setButtonLayout(bool b) noexcept { button_layout_ = b; }
     [[nodiscard]] bool isButton() const noexcept { return button_layout_; }
+    // Under the pointer: the theme's hover laid over it (application.cc follows the
+    // pointer). A dimmed (disabled) button doesn't light up.
+    [[nodiscard]] bool hoverable() const noexcept { return button_layout_ && opacity_ >= 1.0f; }
+    void setHovered(bool h) noexcept { hovered_ = h; }
+    [[nodiscard]] bool hovered() const noexcept { return hovered_; }
     [[nodiscard]] Size performLayout(const Constraints& constraints) noexcept override {
         if (button_layout_) {
             // A plain label in a button you can see keeps off its edges, whether or not
@@ -787,16 +792,27 @@ public:
         if (!button_layout_ && !hasBackground_) return;
         auto theme = fbx::xkit::ThemeManager::getInstance().getCurrentTheme();
         Color c = hasBackground_ ? background() : theme.surface;
+        float radius = borderRadius_ > 0.0f ? borderRadius_ : 12.0f;
         // A transparent button paints nothing — no fill and, crucially, no shadow
         // (the shadow was the source of the empty "pill" behind toolbar icons).
-        if (button_layout_ && c.a <= 0.001f) return;
-        float radius = borderRadius_ > 0.0f ? borderRadius_ : 12.0f;
-        fbx::shared::RectData rect = {
-            .x_ = globalOffset.x_, .y_ = globalOffset.y_, .width_ = size_.width_, .height_ = size_.height_,
-            .r_ = c.r, .g_ = c.g, .b_ = c.b, .a_ = c.a,
-            .border_radius_ = radius, .shadow_blur_ = 8.0f, .shadow_alpha_ = 0.18f   // a soft lift, not a halo
-        };
-        displayList.addCommand(fbx::shared::CommandType::DrawRect, {reinterpret_cast<const uint8_t*>(&rect), sizeof(rect)});
+        if (!(button_layout_ && c.a <= 0.001f)) {
+            fbx::shared::RectData rect = {
+                .x_ = globalOffset.x_, .y_ = globalOffset.y_, .width_ = size_.width_, .height_ = size_.height_,
+                .r_ = c.r, .g_ = c.g, .b_ = c.b, .a_ = c.a,
+                .border_radius_ = radius, .shadow_blur_ = 8.0f, .shadow_alpha_ = 0.18f   // a soft lift, not a halo
+            };
+            displayList.addCommand(fbx::shared::CommandType::DrawRect, {reinterpret_cast<const uint8_t*>(&rect), sizeof(rect)});
+        }
+        // Under the pointer: the theme's hover over it, a transparent one's only fill.
+        if (button_layout_ && hovered_) {
+            const Color h = theme.hover;
+            fbx::shared::RectData over = {
+                .x_ = globalOffset.x_, .y_ = globalOffset.y_, .width_ = size_.width_, .height_ = size_.height_,
+                .r_ = h.r, .g_ = h.g, .b_ = h.b, .a_ = h.a,
+                .border_radius_ = radius, .shadow_blur_ = 0.0f, .shadow_alpha_ = 0.0f
+            };
+            displayList.addCommand(fbx::shared::CommandType::DrawRect, {reinterpret_cast<const uint8_t*>(&over), sizeof(over)});
+        }
     }
     void setDesiredSize(float width, float height) noexcept { desiredWidth_ = width; desiredHeight_ = height; }
     [[nodiscard]] bool fillColor(const fbx::xkit::Theme& theme, Color& out) const noexcept override {
@@ -809,6 +825,7 @@ private:
     static constexpr float kLabelSide = 12.0f;
     float desiredWidth_, desiredHeight_;
     bool  button_layout_{false};
+    bool  hovered_{false};
 };
 
 class RenderFlexColumn : public RenderNode {

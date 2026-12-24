@@ -240,6 +240,12 @@ private:
                     OverlayManager::instance().dismiss(*id_holder);
                 });
             opt->setFontSize(textSize(TextRole::Body));
+            // A row of the list, flat on its card; it lights up under the pointer, and the
+            // one chosen now is marked.
+            if (i == w->selected()) opt->setBackgroundColor(ThemeRole::AccentSubtle);
+            else opt->setBackgroundColor(kTransparent);
+            opt->setBorderRadius(radius::control);
+            opt->setPadding(8.0f);   // (a see-through button gets no side room of its own)
             rows.push_back(std::move(opt));
         }
         auto col = std::make_shared<FlexColumn>(std::move(rows));

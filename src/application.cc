@@ -223,6 +223,25 @@ static std::function<void()> g_breathe;       // see breathe
 static bool g_breathing = false;
 static std::vector<std::function<bool()>> g_scrollers;
 
+// The button under the pointer, lit with the theme's hover (RenderBox::setHovered); none
+// once the pointer has left the window, or is over something that isn't a button.
+static void hoverAt(const std::shared_ptr<RenderNode>& root, bool gone, Offset at) noexcept {
+    static std::weak_ptr<RenderNode> lit;
+    std::shared_ptr<RenderNode> under;
+    if (root && !gone)
+        for (auto n = root->hitTest(at); n; n = n->parent())
+            if (auto* box = dynamic_cast<RenderBox*>(n.get()); box && box->isButton()) {
+                if (box->hoverable()) under = n;
+                break;
+            }
+    auto was = lit.lock();
+    if (was == under) return;
+    if (was) static_cast<RenderBox*>(was.get())->setHovered(false);
+    if (under) static_cast<RenderBox*>(under.get())->setHovered(true);
+    lit = under;
+    XApplication::requestFrame();
+}
+
 void XApplication::requestFrame() noexcept {
     g_frame_wanted = true;
     wakeIn(16);
@@ -1737,7 +1756,13 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
                         // under the pointer and ask the compositor to show it when
                         // it changes. Uses the previous frame's layout, which is a
                         // frame stale at worst.
-                        if (input_msg.type_ == shared::InputEventType::MouseMove && g_xbus) {
+                        // A move to -1,-1: the pointer left this window (the compositor says
+                        // so): nothing here is under it.
+                        const bool pointer_gone = input_msg.type_ == shared::InputEventType::MouseMove &&
+                                                  input_msg.value_a_ < 0 && input_msg.value_b_ < 0;
+                        if (input_msg.type_ == shared::InputEventType::MouseMove)
+                            hoverAt(root_element->getRenderNode(), pointer_gone, {cursor_x, cursor_y});
+                        if (input_msg.type_ == shared::InputEventType::MouseMove && g_xbus && !pointer_gone) {
                             auto rn = root_element->getRenderNode();
                             CursorShape cs = rn ? rn->resolveCursorAt({cursor_x, cursor_y})
                                                 : CursorShape::Default;
