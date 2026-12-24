@@ -2576,3 +2576,11 @@ move the reminder “{0}” to {1} at {2}=“{0}” 알림을 {1} {2}(으)로 �
 remind you “{0}” again at {1}=“{0}”을(를) {1}에 다시 알려 드려도 될까요
 moving a reminder=미리 알림 옮기는 중
 snoozing a reminder=미리 알림 미루는 중
+
+# ── Settings: Bluetooth pairing ──
+Pair=페어링
+Connecting…=연결하는 중…
+Disconnecting…=연결 해제하는 중…
+Pairing…=페어링하는 중…
+It didn't answer. Is it on, near, and ready to pair?=응답이 없습니다. 기기가 켜져 있고 가까이 있으며 페어링할 준비가 되었는지 확인하세요.
+It wouldn't pair. Put it in pairing mode and try again.=페어링하지 못했습니다. 기기를 페어링 모드로 두고 다시 시도하세요.
