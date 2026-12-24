@@ -2596,3 +2596,10 @@ every year on {0}=매년 {0}
 remind you “{0}” {1} at {2}, from {3} (it goes in the calendar)={3}부터 {1} {2}에 “{0}”을(를) 알려 드려도 될까요 (캘린더에 들어가요)
 move the reminder “{0}” ({1}) to {2}=“{0}” 알림({1})을 {2}(으)로 옮겨도 될까요
 skipping a reminder=미리 알림 건너뛰는 중
+
+# ── Assistant: "What did I miss?" (notifications) ──
+looking at your notifications=알림 확인하는 중
+clearing notifications=알림 지우는 중
+let {0} read your notifications={0}이(가) 알림을 읽어도 될까요
+clear the notification “{0}” from {1}={1}의 알림 “{0}”을(를) 지워도 될까요
+clear {0} notifications from {1}={1} 알림 {0}개를 지워도 될까요
