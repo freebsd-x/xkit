@@ -203,5 +203,32 @@ TEST(ThemeRoles, ASeeThroughRoleStaysFaintAsABackground) {
     EXPECT_FLOAT_EQ(tinted(t.border, 0.5f).a, t.border.a * 0.5f);
 }
 
+
+// The sizes by name are the design guide's: six text styles, a 4-pixel grid of space,
+// two radii and the pill.
+TEST(ThemeSizes, TheGuidesNamedSizes) {
+    EXPECT_FLOAT_EQ(textSize(TextRole::Caption), 11.0f);
+    EXPECT_FLOAT_EQ(textSize(TextRole::Body), 13.0f);
+    EXPECT_FLOAT_EQ(textSize(TextRole::Subtitle), 15.0f);
+    EXPECT_FLOAT_EQ(textSize(TextRole::Title), 18.0f);
+    EXPECT_FLOAT_EQ(textSize(TextRole::LargeTitle), 24.0f);
+    EXPECT_EQ(textWeight(TextRole::Body), 400);
+    EXPECT_EQ(textWeight(TextRole::BodyStrong), 700);
+    for (float v : {space::xs, space::s, space::m, space::l, space::xl, space::xxl})
+        EXPECT_FLOAT_EQ(std::fmod(v, 4.0f), 0.0f) << v;
+    EXPECT_FLOAT_EQ(radius::control, 6.0f);
+    EXPECT_FLOAT_EQ(radius::card, 12.0f);
+    EXPECT_FLOAT_EQ(radius::pill(28.0f), 14.0f);
+    EXPECT_FLOAT_EQ(radius::inside(radius::card, 4.0f), 8.0f);
+    EXPECT_FLOAT_EQ(radius::inside(6.0f, 8.0f), 0.0f);
+}
+
+TEST(ThemeSizes, ATextRoleSetsSizeAndWeight) {
+    TextWidget heading("Bluetooth", TextRole::Subtitle);
+    EXPECT_FLOAT_EQ(heading.font_size(), 15.0f);
+    TextWidget note("", 20.0f);
+    note.setTextRole(TextRole::Caption);
+    EXPECT_FLOAT_EQ(note.font_size(), 11.0f);
+}
 }  // namespace
 }  // namespace fbx::xkit::testing

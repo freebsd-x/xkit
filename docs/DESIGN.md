@@ -114,7 +114,7 @@ does (paddings of 4, 8 and 12 are the commonest). The odd ones out (6, 10,
 | 24 | between sections |
 | 32 | around a page's main content, an empty state |
 
-**Planned:** `fbx::xkit::space::xs` (4) up to `space::xxl` (32).
+In code: `space::xs` (4), `space::s`, `space::m`, `space::l`, `space::xl` up to `space::xxl` (32).
 
 ## Corners
 
@@ -125,6 +125,9 @@ Three radii:
 | 6 | controls: buttons, fields, toggles, chips |
 | 12 | cards, pop-ups, menus, panels (a `RenderBox` with a background rounds at 12 already) |
 | half the height | pills: badges, the volume and brightness pop-up, tags |
+
+In code: `radius::control` (6), `radius::card` (12), `radius::pill(height)`, and
+`radius::inside(outer, gap)` for one inside another.
 
 A rounded thing inside another keeps the outer radius minus the gap, or it
 looks pinched; a card at 12 with 4 of padding holds controls at 8 at most.
@@ -149,7 +152,8 @@ first thing a high-resolution screen makes unreadable, and the ZenBook's
 13-inch 1080p panel is exactly that screen. Sizes are in points that follow
 the display scale; never shrink text to make it fit, let it wrap or elide.
 
-**Planned:** `TextStyle::body` and the rest, so a size is chosen by name.
+In code: `TextWidget("Hi", TextRole::Body)`, `setTextRole(TextRole::Subtitle)` (size and weight),
+or `textSize(TextRole::Caption)` where only a size is taken.
 
 ## Icons
 

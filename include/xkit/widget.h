@@ -441,6 +441,8 @@ private:
 class TextWidget : public Widget {
 public:
     TextWidget(std::string text, float font_size) noexcept : text_(std::move(text)), font_size_(font_size) {}
+    // By its style's name (docs/DESIGN.md "Text"): its size and weight.
+    TextWidget(std::string text, TextRole style) noexcept : text_(std::move(text)) { setTextRole(style); }
     [[nodiscard]] std::shared_ptr<Element> createElement() noexcept override;
     void setText(std::string text) noexcept { text_ = std::move(text); }
     // Alias matching getText() convention used in some call sites
@@ -451,6 +453,7 @@ public:
     void setColor(ThemeRole role) noexcept { colorRole_ = role; hasColor_ = role != ThemeRole::None; }
     [[nodiscard]] ThemeRole colorRole() const noexcept { return colorRole_; }
     void setFontSize(float sz) noexcept { font_size_ = sz; }
+    void setTextRole(TextRole style) noexcept { font_size_ = textSize(style); font_weight_ = textWeight(style); }
     // Font selection — propagated to TextData.font_family_/font_weight_/font_style_
     void setFontFamily(std::string family) noexcept { font_family_ = std::move(family); }
     void setFontWeight(uint16_t weight) noexcept { font_weight_ = weight; } // CSS weight: 400=Regular, 700=Bold

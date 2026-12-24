@@ -29,6 +29,45 @@ struct Color {
     return {c.r, c.g, c.b, c.a * alpha};
 }
 
+// ── Sizes by name (docs/DESIGN.md: Space, Corners, Text) ──
+
+// Text: six styles; weight carries the rest of the hierarchy. Choose by what the text
+// is: textSize(TextRole::Caption), or TextWidget's setTextRole for size and weight.
+enum class TextRole : uint8_t { Caption, Body, BodyStrong, Subtitle, Title, LargeTitle };
+[[nodiscard]] constexpr float textSize(TextRole s) noexcept {
+    switch (s) {
+    case TextRole::Caption:    return 11.0f;
+    case TextRole::Body:       return 13.0f;
+    case TextRole::BodyStrong: return 13.0f;
+    case TextRole::Subtitle:   return 15.0f;
+    case TextRole::Title:      return 18.0f;
+    case TextRole::LargeTitle: return 24.0f;
+    }
+    return 13.0f;
+}
+[[nodiscard]] constexpr uint16_t textWeight(TextRole s) noexcept {
+    return s == TextRole::Caption || s == TextRole::Body ? 400 : 700;
+}
+
+// Space: a 4-pixel grid, for padding, gaps and margins.
+namespace space {
+inline constexpr float xs = 4.0f;    // an icon and its label
+inline constexpr float s = 8.0f;     // controls in a row; inside a compact button
+inline constexpr float m = 12.0f;    // inside a card or a list row
+inline constexpr float l = 16.0f;    // between groups; a window's inner margin
+inline constexpr float xl = 24.0f;   // between sections
+inline constexpr float xxl = 32.0f;  // around a page's main content, an empty state
+}  // namespace space
+
+// Corners: controls 6, cards and panels 12, pills half their height. Inside another
+// rounded thing, the outer radius minus the gap (a card at 12 with 4 of padding: 8).
+namespace radius {
+inline constexpr float control = 6.0f;   // buttons, fields, toggles, chips
+inline constexpr float card = 12.0f;     // cards, pop-ups, menus, panels
+[[nodiscard]] constexpr float pill(float height) noexcept { return height / 2.0f; }
+[[nodiscard]] constexpr float inside(float outer, float gap) noexcept { return outer > gap ? outer - gap : 0.0f; }
+}  // namespace radius
+
 // Nothing drawn: a background taken away, a button that's only its label.
 inline constexpr Color kTransparent{0.0f, 0.0f, 0.0f, 0.0f};
 
