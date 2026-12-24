@@ -107,6 +107,7 @@ bool XApplication::hour12() noexcept { return g_hour12; }
 static std::function<void()> g_close_request_cb;   // set: we ask before closing (kAsksToClose)
 static std::function<void(bool)> g_shown_cb;
 static bool g_window_hidden = false;   // another tab of the group is in front: nothing drawn
+static std::vector<XApplication::BarTab> g_bar_tabs;   // setTitleBarTabs
 static float g_title_bar = 0.0f;                   // setTitleBar: how tall, 0 if it has none
 static float g_title_buttons = 0.0f;               // what the window's buttons take of it
 static bool g_close_window = false;                // closeWindow(): Run() ends
@@ -827,6 +828,30 @@ static void tellTitleBar(xserver::IpcSocket& socket, RenderNode& root, float wid
     } while (i < spans.size());
     told = std::move(spans);
     told_light = light;
+}
+
+// And where its tabs are. None while a menu or a dialog is open: clicks are for that.
+static void tellBarTabs(xserver::IpcSocket& socket) {
+    static std::vector<XApplication::BarTab> told;
+    std::vector<XApplication::BarTab> tabs;
+    if (OverlayManager::topmostInteractive(OverlayManager::instance().overlays()) < 0) tabs = g_bar_tabs;
+    if (tabs.size() > shared::kMaxBarTabs) tabs.resize(shared::kMaxBarTabs);
+    if (tabs == told) return;
+    for (size_t i = 0; i < std::max<size_t>(tabs.size(), 1); ++i) {
+        const XApplication::BarTab t = i < tabs.size() ? tabs[i] : XApplication::BarTab{};
+        shared::RenderMessage m{};
+        m.surface_id_ = g_surface_id;
+        m.status_ = shared::RenderMessageStatus::BarTab;
+        m.width_ = t.id;
+        m.stride_ = static_cast<uint32_t>(i);
+        m.buffer_index_ = i + 1 >= tabs.size();
+        m.damage_x_ = t.from;
+        m.damage_y_ = t.to;
+        m.damage_width_ = t.cross_from;
+        m.damage_height_ = t.cross_to;
+        if (!socket.sendMessage({reinterpret_cast<const uint8_t*>(&m), sizeof(m)})) return;   // (again next frame)
+    }
+    told = std::move(tabs);
 }
 
 int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_path_arg, bool allow_background, bool is_shell, InitCallback on_init, bool transparent_bg, uint32_t shell_surface_id) noexcept {
@@ -1877,7 +1902,10 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
             }
         }
 
-        if (g_title_buttons > 0.0f) tellTitleBar(*shared_socket, *root_node, static_cast<float>(window_w));
+        if (g_title_buttons > 0.0f) {
+            tellTitleBar(*shared_socket, *root_node, static_cast<float>(window_w));
+            tellBarTabs(*shared_socket);
+        }
 
         present(root_node);
         report("drawn");
@@ -1949,6 +1977,8 @@ void XApplication::setTitleBar(float height) noexcept {
 }
 
 float XApplication::titleButtonsWidth() noexcept { return g_title_buttons; }
+
+void XApplication::setTitleBarTabs(std::vector<BarTab> tabs) noexcept { g_bar_tabs = std::move(tabs); }
 
 void XApplication::closeWindow() noexcept {
     g_close_window = true;

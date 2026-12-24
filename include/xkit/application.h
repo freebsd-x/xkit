@@ -100,6 +100,16 @@ public:
     // 0 if the desktop draws its own title bar above the window after all.
     static void setTitleBar(float height) noexcept;
     [[nodiscard]] static float titleButtonsWidth() noexcept;
+    // Tabs drawn in that title bar, from left to right: each one's id (fetch.h's listTabs)
+    // and where it and its close sign are, from the window's left (the sign's from and to
+    // equal: none shown). The desktop closes one itself when its sign, or the tab with the
+    // middle button, is clicked, even while the app is busy; those clicks don't come here.
+    struct BarTab {
+        uint32_t id = 0;
+        float from = 0, to = 0, cross_from = 0, cross_to = 0;
+        bool operator==(const BarTab&) const = default;
+    };
+    static void setTitleBarTabs(std::vector<BarTab> tabs) noexcept;
     // Close the window and end Run() (returning 0), after the current event.
     static void closeWindow() noexcept;
 

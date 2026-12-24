@@ -525,7 +525,7 @@ void moveTab(uint32_t from, uint32_t to, std::function<void(bool)> done) noexcep
               });
 }
 
-void listTabs(std::function<void(std::optional<std::pair<size_t, std::vector<std::string>>>)> done) noexcept {
+void listTabs(std::function<void(std::optional<TabGroup>)> done) noexcept {
     XBusClient* bus = XApplication::getBus();
     if (!bus) {
         if (done) done(std::nullopt);
@@ -554,9 +554,13 @@ void listTabs(std::function<void(std::optional<std::pair<size_t, std::vector<std
                       if (done) done(std::nullopt);
                       return;
                   }
-                  const size_t own = std::strtoul(lines[0].c_str(), nullptr, 10);
+                  TabGroup group;
+                  char* at = lines[0].data();   // "<own index> <id> <id>..."
+                  group.shown = std::strtoul(at, &at, 10);
+                  for (size_t i = 1; i < lines.size(); ++i) group.ids.push_back(static_cast<uint32_t>(std::strtoul(at, &at, 10)));
                   lines.erase(lines.begin());
-                  if (done) done(std::make_pair(own, std::move(lines)));
+                  group.titles = std::move(lines);
+                  if (done) done(std::move(group));
               });
 }
 
@@ -564,15 +568,20 @@ void saveTabState(const std::string& state) noexcept {
     sendBrowsing(shared::FetchOpcode::TabState, state, nullptr);
 }
 
-void tabClosing(std::function<void()> done) noexcept {
+void closeTab(uint32_t id, std::function<void(bool)> done) noexcept {
     XBusClient* bus = XApplication::getBus();
     if (!bus) {
-        if (done) done();
+        if (done) done(false);
         return;
     }
     shared::FetchRequest req{};
-    bus->Call("com.freebsdx.Fetch", static_cast<uint32_t>(shared::FetchOpcode::TabClosed), {reinterpret_cast<const uint8_t*>(&req), sizeof(req)},
-              [done = std::move(done)](const shared::XBusMessage&) { if (done) done(); });
+    req.flags_ = id;
+    bus->Call("com.freebsdx.Fetch", static_cast<uint32_t>(shared::FetchOpcode::TabClose), {reinterpret_cast<const uint8_t*>(&req), sizeof(req)},
+              [done = std::move(done)](const shared::XBusMessage& m) {
+                  shared::FetchReply rep{};
+                  std::memcpy(&rep, m.payload_, sizeof(rep));
+                  if (done) done(rep.status_ == static_cast<int32_t>(shared::FetchStatus::Ok));
+              });
 }
 
 // A request whose answer is text attached (nothing if it says no).

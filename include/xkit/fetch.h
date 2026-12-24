@@ -111,19 +111,26 @@ void handOffBrowsing(const std::string& state, std::function<void(bool taken)> d
 // gets nothing if the token is unknown or used.
 void takeBrowsing(const std::string& token, std::function<void(std::optional<std::string>)> done) noexcept;
 // Tabs (a process each): a new tab with `state` (as handOffBrowsing's), shown in
-// this one's place (or, `behind`, opened behind it); the tab at `index` of this one's group shown; the group's titles and
-// which is this one. UI thread.
+// this one's place (or, `behind`, opened behind it); the tab at `index` of this one's group
+// shown; and the group's tabs, which of them is this one, and an id for each that's its own
+// while it's open. closeTab: the one with that id closed, busy or not (this one too: its
+// window is then closed), to be opened again with reopenClosedTab; `done(false)` if it's
+// the only one. UI thread.
 void openTab(const std::string& state, std::function<void(bool opened)> done, bool behind = false) noexcept;
 void showTab(uint32_t index, std::function<void(bool shown)> done) noexcept;
 void moveTab(uint32_t from, uint32_t to, std::function<void(bool moved)> done) noexcept;
-void listTabs(std::function<void(std::optional<std::pair<size_t, std::vector<std::string>>>)> done) noexcept;
+struct TabGroup {
+    size_t                   shown = 0;
+    std::vector<uint32_t>    ids;      // as many as titles
+    std::vector<std::string> titles;
+};
+void listTabs(std::function<void(std::optional<TabGroup>)> done) noexcept;
+void closeTab(uint32_t id, std::function<void(bool closed)> done) noexcept;
 // Tabs kept for later, by the compositor: this tab's state as each page is shown (the
-// open ones come back on the next start); this tab being closed (Ctrl+W), so it can be
-// opened again; the tab closed last (Ctrl+Shift+T), nothing if none; and, for a Browser
+// open ones come back on the next start); the tab closed last (Ctrl+Shift+T), nothing if none; and, for a Browser
 // started on its own, the tabs open when it last ended (none if other tabs are open).
 // UI thread.
 void saveTabState(const std::string& state) noexcept;
-void tabClosing(std::function<void()> done) noexcept;
 void reopenClosedTab(std::function<void(std::optional<std::string>)> done) noexcept;
 void restoreSession(std::function<void(std::vector<std::string>)> done) noexcept;
 
