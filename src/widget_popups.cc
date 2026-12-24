@@ -42,6 +42,8 @@ public:
     void syncState() noexcept override {
         auto rn = std::static_pointer_cast<RenderOverlayHost>(renderNode_);
         auto& mgr = OverlayManager::instance();
+        takeBounds();
+        rn->resolved_.clear();                // (theirs were the overlays before this)
 
         // Auto-dismiss expired overlays (toasts) before reconciling.
         auto now = std::chrono::steady_clock::now();
@@ -89,11 +91,6 @@ public:
         overlay_elements_ = std::move(rebuilt);
 
         if (content_element_) content_element_->syncState();
-
-        // Write back the previous frame's resolved placement so click routing
-        // (topmostAt) has real bounds; a one-frame lag is harmless for input.
-        for (size_t i = 0; i < overlay_elements_.size() && i < specs.size(); ++i)
-            if (i < rn->resolved_.size()) specs[i].bounds = rn->resolved_[i];
     }
 
     [[nodiscard]] bool handleEvent(const shared::InputMessage& event) noexcept override {
@@ -104,11 +101,13 @@ public:
                               event.type_ == shared::InputEventType::MouseWheel;
         if (specs.empty() || !is_mouse)
             return content_element_ ? content_element_->handleEvent(event) : false;
+        takeBounds();
 
         overlay::Point pt{static_cast<float>(event.value_a_), static_cast<float>(event.value_b_)};
         int idx = OverlayManager::topmostAt(specs, pt);   // interactive only
-        if (idx >= 0 && idx < static_cast<int>(overlay_elements_.size()))
-            return overlay_elements_[static_cast<size_t>(idx)]->handleEvent(event);
+        if (idx >= 0)
+            for (const auto& e : overlay_elements_)
+                if (e->sourceWidget() == specs[static_cast<size_t>(idx)].content) return std::shared_ptr<Element>(e)->handleEvent(event);
 
         // Pointer is outside every interactive overlay. Tooltips are transparent,
         // so act on the topmost interactive overlay (if any) — never a tooltip.
@@ -123,6 +122,16 @@ public:
     }
 
 private:
+    // Where each overlay was last laid out, for a press to find the one it's on. By what's
+    // in it, not by its number: one before it may have gone since (a message whose time was
+    // up; the menu after it had its place, and a press on the menu closed it as one beside).
+    void takeBounds() noexcept {
+        const auto& at = std::static_pointer_cast<RenderOverlayHost>(renderNode_)->resolved_;
+        for (size_t i = 0; i < overlay_elements_.size() && i < at.size(); ++i)
+            for (auto& s : OverlayManager::instance().overlays())
+                if (s.content == overlay_elements_[i]->sourceWidget()) { s.bounds = at[i]; break; }
+    }
+
     std::shared_ptr<Element> content_element_;
     std::vector<std::shared_ptr<Element>> overlay_elements_;
 };

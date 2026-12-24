@@ -1,6 +1,7 @@
 // Tests for Toast: transient bottom-centre overlay that auto-dismisses.
 
 #include "xkit/toast.h"
+#include "xkit/menu.h"
 #include "xkit/overlay.h"
 #include "xkit/widget.h"
 #include "xkit/element.h"
@@ -53,6 +54,43 @@ TEST_F(ToastTest, AutoDismissesWhenExpired) {
         std::chrono::steady_clock::now() - std::chrono::milliseconds(1);
     el->syncState();
     EXPECT_TRUE(OverlayManager::instance().empty());
+}
+
+// A press on a menu reaches it: on the first frame it's drawn, and on the one where a
+// message shown before it goes (its place was then taken for the menu's, and the press
+// closed the menu as one beside it).
+TEST_F(ToastTest, AMenusRowsArePressedWhateverMessageGoes) {
+    auto host = std::make_shared<OverlayHostWidget>(std::make_shared<TextWidget>("app", 13.0f))->createElement();
+    host->mount(nullptr);
+    auto frame = [&] { host->syncState(); (void)host->getRenderNode()->layout(Constraints{0, 800, 0, 600}); };
+    auto& over = OverlayManager::instance();
+    int taps = 0;
+    auto press = [&] {
+        const auto row = host->getRenderNode()->children().back()->children().at(0);
+        const Offset o = row->getAbsoluteOffset();
+        fbx::shared::InputMessage m{};
+        m.type_ = fbx::shared::InputEventType::MouseButton;
+        m.value_a_ = static_cast<int32_t>(o.x_ + 4);
+        m.value_b_ = static_cast<int32_t>(o.y_ + 4);
+        m.modifiers_ = 272u << 16;
+        for (const uint32_t down : {1u, 0u}) { m.char_value_ = down; (void)host->handleEvent(m); }
+    };
+    Menu::showAt(100, 100, {{"Open with", [&] { ++taps; }}});
+    frame();
+    press();
+    EXPECT_EQ(1, taps) << "on its first frame";
+
+    over.dismissAll();
+    Toast::show("moved", 5000);
+    Menu::showAt(100, 100, {{"Open with", [&] { ++taps; }}});
+    frame();
+    frame();
+    over.overlays().front().expires = std::chrono::steady_clock::now() - std::chrono::milliseconds(1);
+    frame();
+    ASSERT_EQ(1u, over.count());
+    press();
+    EXPECT_EQ(2, taps) << "as the message went";
+    host->unmount();
 }
 
 TEST_F(ToastTest, UnexpiredToastSurvivesTick) {
