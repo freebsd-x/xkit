@@ -49,6 +49,11 @@ public:
     // container paint a rounded card/pill without a dedicated wrapper.
     void setBorderRadius(float r) noexcept { borderRadius_ = r; }
     [[nodiscard]] float borderRadius() const noexcept { return borderRadius_; }
+    // Raised above what it's on (a menu, a drop-down's list, a dialog): a hairline edge in the
+    // theme's border and a soft shadow round its background, so it shows on a card of the
+    // same colour. (docs/DESIGN.md, Surfaces.)
+    void setRaised(bool r) noexcept { raised_ = r; }
+    [[nodiscard]] bool raised() const noexcept { return raised_; }
 
     void setFixedSize(float w, float h) noexcept { fixedWidth_ = w; fixedHeight_ = h; hasFixedSize_ = true; }
     [[nodiscard]] float fixedWidth()  const noexcept { return fixedWidth_; }
@@ -131,6 +136,7 @@ protected:
     float bgAlpha_{1.0f};
     bool keepColors_{false};
     float borderRadius_{0};
+    bool raised_{false};
     float fixedWidth_{0}, fixedHeight_{0};
     bool hasFixedSize_{false};
     Alignment alignment_{Alignment::Start};

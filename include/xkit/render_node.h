@@ -212,6 +212,19 @@ public:
         // disabled control, including its children).
         const size_t opacity_start = displayList.commandCount();
 
+        if (hasBackground_ && raised_) {
+            // Its edge, one pixel out, with the shadow under it (setRaised).
+            const auto& tm = fbx::xkit::ThemeManager::getInstance();
+            const Color e = tm.getCurrentTheme().border;
+            fbx::shared::RectData edge = {
+                .x_ = globalOffset.x_ - 1.0f, .y_ = globalOffset.y_ - 1.0f,
+                .width_ = size_.width_ + 2.0f, .height_ = size_.height_ + 2.0f,
+                .r_ = e.r, .g_ = e.g, .b_ = e.b, .a_ = e.a,
+                .border_radius_ = borderRadius_ + 1.0f, .shadow_blur_ = 16.0f,
+                .shadow_alpha_ = tm.isDarkMode() ? 0.45f : 0.18f
+            };
+            displayList.addCommand(fbx::shared::CommandType::DrawRect, {reinterpret_cast<const uint8_t*>(&edge), sizeof(edge)});
+        }
         if (hasBackground_) {
             fbx::shared::RectData bg = {
                 .x_ = globalOffset.x_, .y_ = globalOffset.y_,
@@ -358,6 +371,7 @@ public:
                 fixedHeight_ > 0.0f ? fixedHeight_ : natural.height_};
     }
     void setBorderRadius(float r) noexcept { borderRadius_ = r; }
+    void setRaised(bool r) noexcept { raised_ = r; }
     void setAlignment(Alignment a) noexcept { alignment_ = a; }
     void setStackAnchor(StackAnchor a) noexcept { stack_anchor_ = a; }
     [[nodiscard]] StackAnchor stackAnchor() const noexcept { return stack_anchor_; }
@@ -438,6 +452,7 @@ protected:
     float fixedWidth_{0}, fixedHeight_{0};
     bool hasFixedSize_{false};
     float borderRadius_{0};
+    bool raised_{false};
     Alignment alignment_{Alignment::Start};
     StackAnchor stack_anchor_{StackAnchor::Inherit};
     float min_touch_{0.0f};

@@ -76,7 +76,8 @@ uint64_t Dialog::show(const std::string& title, const std::string& message,
     card->setFixedSize(width, 0);
     card->setGap(12.0f);
     card->setPadding(20.0f);
-    card->setBackgroundColor(th.surface);
+    card->setBackgroundColor(ThemeRole::SurfaceRaised);
+    card->setRaised(true);
     card->setBorderRadius(radius::card);
     card->setCrossAxisAlignment(CrossAxisAlignment::Stretch);  // so End-aligned row spans the card
 

@@ -16,7 +16,8 @@ uint64_t Toast::show(const std::string& message, int duration_ms) noexcept {
     auto label = std::make_shared<TextWidget>(tr(message), textSize(TextRole::Body));   // (in the desktop's language)
     auto pill = std::make_shared<FlexColumn>(std::vector<std::shared_ptr<Widget>>{label});
     pill->setPadding(12.0f);
-    pill->setBackgroundColor(th.surface);
+    pill->setBackgroundColor(ThemeRole::SurfaceRaised);
+    pill->setRaised(true);
     pill->setBorderRadius(radius::card);
 
     OverlaySpec spec;

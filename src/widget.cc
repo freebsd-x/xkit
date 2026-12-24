@@ -110,6 +110,7 @@ void apply_widget_props(std::shared_ptr<RenderNode> node, std::shared_ptr<Widget
             node->setBackgroundColor(widget->backgroundColor());
     }
     node->setBorderRadius(widget->borderRadius());
+    node->setRaised(widget->raised());
     node->setPadding(widget->padding());
     if (widget->hasFixedSize()) node->setFixedSize(widget->fixedWidth(), widget->fixedHeight());
     node->setAlignment(widget->alignment());

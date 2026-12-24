@@ -245,7 +245,8 @@ private:
         auto col = std::make_shared<FlexColumn>(std::move(rows));
         col->setGap(2.0f);
         col->setPadding(6.0f);
-        col->setBackgroundColor(th.surface);
+        col->setBackgroundColor(ThemeRole::SurfaceRaised);
+        col->setRaised(true);
         col->setBorderRadius(radius::card);
         col->setCrossAxisAlignment(CrossAxisAlignment::Widest);
 
@@ -437,7 +438,8 @@ private:
         auto card = std::make_shared<FlexColumn>(std::move(cols));
         card->setGap(kGap);
         card->setPadding(8.0f);
-        card->setBackgroundColor(th.surface);
+        card->setBackgroundColor(ThemeRole::SurfaceRaised);
+        card->setRaised(true);
         card->setBorderRadius(radius::card);
 
         auto abs = renderNode_->getAbsoluteOffset();
@@ -534,7 +536,8 @@ private:
         auto label = std::make_shared<TextWidget>(std::move(says), textSize(TextRole::Body));
         auto bubble = std::make_shared<FlexColumn>(std::vector<std::shared_ptr<Widget>>{label});
         bubble->setPadding(6.0f);
-        bubble->setBackgroundColor(th.surface);
+        bubble->setBackgroundColor(ThemeRole::SurfaceRaised);
+        bubble->setRaised(true);
         bubble->setBorderRadius(radius::control);
 
         OverlaySpec spec;

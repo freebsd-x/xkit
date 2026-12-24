@@ -36,7 +36,8 @@ uint64_t showMenu(overlay::Rect anchor, std::vector<MenuItem> items) noexcept {
     auto card = std::make_shared<FlexColumn>(std::move(rows));
     card->setGap(2.0f);
     card->setPadding(6.0f);
-    card->setBackgroundColor(th.surface);
+    card->setBackgroundColor(ThemeRole::SurfaceRaised);
+    card->setRaised(true);
     card->setBorderRadius(radius::card);
     card->setCrossAxisAlignment(CrossAxisAlignment::Widest);
 
