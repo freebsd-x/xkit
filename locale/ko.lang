@@ -2584,3 +2584,13 @@ Disconnecting…=연결 해제하는 중…
 Pairing…=페어링하는 중…
 It didn't answer. Is it on, near, and ready to pair?=응답이 없습니다. 기기가 켜져 있고 가까이 있으며 페어링할 준비가 되었는지 확인하세요.
 It wouldn't pair. Put it in pairing mode and try again.=페어링하지 못했습니다. 기기를 페어링 모드로 두고 다시 시도하세요.
+
+# ── Assistant: repeating reminders ──
+every day=매일
+every weekday=평일마다
+every {0}=매주 {0}
+every month on day {0}=매달 {0}일
+every year on {0}=매년 {0}
+remind you “{0}” {1} at {2}, from {3} (it goes in the calendar)={3}부터 {1} {2}에 “{0}”을(를) 알려 드려도 될까요 (캘린더에 들어가요)
+move the reminder “{0}” ({1}) to {2}=“{0}” 알림({1})을 {2}(으)로 옮겨도 될까요
+skipping a reminder=미리 알림 건너뛰는 중
