@@ -434,13 +434,21 @@ public:
     explicit SpacerElement(std::shared_ptr<Spacer> widget) {
         widget_ = widget;
         renderNode_ = std::make_shared<RenderSpacer>(widget->width(), widget->height());
-        // A flexible spacer must actually flex — otherwise flex containers can't
-        // expand it (e.g. to push a taskbar/dock to the bottom of the screen).
-        if (widget->flexible()) renderNode_->setFlexGrow(1.0f);
+        apply();
     }
     void mount(std::shared_ptr<Element> p) noexcept override { parent_ = p; renderNode_->setOwnerElement(shared_from_this()); }
-    void update(std::shared_ptr<Widget> w) noexcept override { widget_ = w; }
+    void update(std::shared_ptr<Widget> w) noexcept override { widget_ = w; apply(); }
     void unmount() noexcept override { parent_.reset(); }
+private:
+    // Its grow, basis and margin as any widget's (a blank cell in a grid of equal
+    // columns is a Spacer with grow 1 and basis 0). A flexible spacer flexes even with
+    // no grow set: otherwise a flex container can't expand it (e.g. to push a taskbar
+    // or dock to the bottom of the screen).
+    void apply() {
+        apply_widget_props(renderNode_, widget_);
+        if (std::static_pointer_cast<Spacer>(widget_)->flexible() && widget_->flexGrow() <= 0.0f)
+            renderNode_->setFlexGrow(1.0f);
+    }
 };
 std::shared_ptr<Element> Spacer::createElement() noexcept { return std::make_shared<SpacerElement>(std::static_pointer_cast<Spacer>(shared_from_this())); }
 

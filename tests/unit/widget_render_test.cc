@@ -143,3 +143,45 @@ TEST(WidgetRender, AnImagePaintsTheSameBytesEveryTime) {
          at < sizeof(shared::ImageData); at++)
         EXPECT_EQ(0, painted[0][at]) << at;
 }
+
+// A Spacer takes the grow, basis and margin set on it, as any widget does: blank
+// cells in a row of equal columns (a month grid's days before the 1st) get their
+// share of the width. A flexible one flexes with none set.
+TEST(SpacerLayout, TakesTheGrowAndBasisSetOnIt) {
+    std::vector<std::shared_ptr<Widget>> cells;
+    for (int i = 0; i < 7; ++i) {
+        std::shared_ptr<Widget> cell = i < 3 ? std::static_pointer_cast<Widget>(std::make_shared<Spacer>(0, 10))
+                                             : std::make_shared<ContainerWidget>();
+        cell->setFlexGrow(1.0f);
+        cell->setFlexBasis(0.0f);
+        cells.push_back(cell);
+    }
+    auto row = std::make_shared<FlexRow>(cells);
+    auto el = row->createElement();
+    el->mount(nullptr);
+    (void)el->getRenderNode()->layout(Constraints{700, 700, 0, 100});
+    const auto& kids = el->getRenderNode()->children();
+    ASSERT_EQ(kids.size(), 7u);
+    for (const auto& k : kids) EXPECT_TRUE(near(k->getSize().width_, 100.0f)) << k->getSize().width_;
+}
+
+TEST(SpacerLayout, AFlexibleOneFillsWhatsLeftAndKeepsItsMargin) {
+    auto left = std::make_shared<ContainerWidget>(100, 20);
+    auto gap = std::make_shared<Spacer>(12, 1, true);
+    auto right = std::make_shared<ContainerWidget>(124, 20);
+    auto row = std::make_shared<FlexRow>(std::vector<std::shared_ptr<Widget>>{left, gap, right});
+    auto el = row->createElement();
+    el->mount(nullptr);
+    (void)el->getRenderNode()->layout(Constraints{500, 500, 0, 100});
+    const auto& kids = el->getRenderNode()->children();
+    ASSERT_EQ(kids.size(), 3u);
+    EXPECT_TRUE(near(kids[1]->getSize().width_, 500.0f - 100.0f - 124.0f)) << kids[1]->getSize().width_;
+
+    auto margined = std::make_shared<Spacer>(10, 10);
+    margined->setMargin(0, 0, 0, 30);
+    auto row2 = std::make_shared<FlexRow>(std::vector<std::shared_ptr<Widget>>{margined, std::make_shared<ContainerWidget>(10, 10)});
+    auto el2 = row2->createElement();
+    el2->mount(nullptr);
+    (void)el2->getRenderNode()->layout(Constraints{0, 500, 0, 100});
+    EXPECT_TRUE(near(el2->getRenderNode()->getSize().width_, 50.0f)) << el2->getRenderNode()->getSize().width_;
+}
