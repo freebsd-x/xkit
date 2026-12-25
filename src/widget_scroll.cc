@@ -20,6 +20,8 @@ public:
         // Ctrl+wheel is zoom: for what inside zooms (the Browser's page), if anything does.
         if (event.type_ == shared::InputEventType::MouseWheel && (event.modifiers_ & 2) &&
             child_element_ && child_element_->handleEvent(event)) return true;
+        if (event.type_ == shared::InputEventType::MouseWheel && !(event.modifiers_ & 3) && child_element_ &&
+            std::static_pointer_cast<ScrollViewWidget>(widget_)->wheelInside() && child_element_->handleEvent(event)) return true;
         if (event.type_ == shared::InputEventType::MouseWheel) {
             // An impulse; it runs down by the time gone by (momentum), each frame and,
             // while something keeps the UI thread, in XApplication::breathe.

@@ -564,11 +564,16 @@ public:
         below_hook_ = std::move(below);
         top_hook_ = std::move(top);
     }
+    // What's inside sees every turn of the wheel first, and what it takes doesn't scroll (a
+    // web page's scripts: a map in it zooms). Without it, it sees those with Shift or Ctrl.
+    void setWheelInside(bool b) noexcept { wheel_inside_ = b; }
+    [[nodiscard]] bool wheelInside() const noexcept { return wheel_inside_; }
 private:
     std::shared_ptr<Widget> child_;
     bool fills_{false};
     std::function<float()> below_hook_;
     std::function<void()>  top_hook_;
+    bool wheel_inside_{false};
 };
 
 class TextInputWidget : public Widget {
