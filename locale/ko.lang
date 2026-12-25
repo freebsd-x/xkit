@@ -260,6 +260,10 @@ Purple=보라
 Orange=주황
 Use dark colour scheme=어두운 색 구성 사용
 Accent Colour=강조 색상
+# Settings > Appearance: the desktop's font (X Hangul, sdk/xrender/hangul)
+Font=글꼴
+X Hangul for Korean Text=한글은 X Hangul로
+Our own Korean font, still being made. Apps you open from now on use it; sign out and back in to see it everywhere.=우리가 직접 만들고 있는 한글 글꼴입니다. 지금부터 여는 앱에 쓰이고, 로그아웃했다가 다시 로그인하면 모든 곳에 쓰입니다.
 Small=작게
 Normal=보통
 Large=크게
