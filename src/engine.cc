@@ -660,10 +660,9 @@ bool VulkanEngine::findScrolled(const std::vector<DrawnCommand>& now, std::span<
     if (best == votes.end() || best->n < 3) return false;
     const PixelRect area = best->clip;
     const int32_t dy = best->dy;
-    // By two rows or four: fragments are shaded two rows at a time (their derivatives are a
-    // pair's), and a letter's edge an odd number of rows on is another's by a third of the
-    // range. By an even number it is the same to the last bit or two.
-    if (area.empty() || dy % 2 != 0 || std::abs(dy) >= area.y1 - area.y0) return false;
+    // (By any number of rows: nothing drawn depends on which row of a 2x2 block of fragments
+    // it falls in. The text shaders' edge did once, and only even moves were the same.)
+    if (area.empty() || std::abs(dy) >= area.y1 - area.y0) return false;
 
     // Each command: moved by that much, where it was, or new.
     enum How : uint8_t { kNew, kStays, kMoved };

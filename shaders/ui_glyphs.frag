@@ -26,12 +26,18 @@ void main() {
     // fixed ±0.05 band was far narrower than a pixel at small sizes (the atlas
     // is 48 px; 13 px text samples it at ~1/4), so a 1 px stroke — the upright
     // of a "+" — vanished depending on where it fell between pixels.
-    float w = max(fwidth(texture(sdfSampler, inUV).r) * 0.75, 1e-4);
+    // The band is worked out from the glyph's scale, not measured between this
+    // pixel and its neighbour (fwidth of the sample): fragments are shaded in
+    // blocks of 2x2 and a measured slope is the block's, so the same letter came
+    // out lighter or darker by where it fell in a block: by its row, odd or even.
+    // The atlas's distance goes from 0 to 1 over twice its spread of 4 texels
+    // (FontAtlas::kSdfSpread): 1/8 a texel, and a pixel is `texels` of them.
     // Shrunk a lot (small text), one sample per pixel can fall between the
     // texels of a thin stroke and miss it: average four across the pixel, each
     // anti-aliased over its own half pixel.
     vec2 dx = dFdx(inUV), dy = dFdy(inUV);
     float texels = max(length(dx), length(dy)) * float(textureSize(sdfSampler, 0).x);
+    float w = max(texels * 0.125 * 0.75, 1e-4);
     float alpha;
     if (texels > 2.0) {
         float hw = w * 0.5;

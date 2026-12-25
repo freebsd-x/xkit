@@ -473,7 +473,7 @@ TEST(EnginePartialRedraw, ScrolledSamePixelsAsDrawingItAll) {
             case 0: break;                                                  // (nothing moves)
             case 1: scroll += 0.5f; break;                                  // (half a pixel isn't a move)
             case 2: lines[num(0, kLines - 1)] += "!"; scroll += num(-10, 10) * 2; break;
-            case 3: chosen = num(0, kLines - 1); scroll += num(-9, 9); break;   // (an odd number of rows isn't moved)
+            case 3: chosen = num(0, kLines - 1); scroll += num(-9, 9); break;   // (by an odd number of rows too)
             case 4: ++header; scroll += num(1, 15) * 2; break;
             case 5: only_shown ^= true; scroll += num(-12, 12); break;
             case 6: page_behind ^= true; scroll += num(-12, 12); break;

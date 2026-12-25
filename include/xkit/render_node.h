@@ -1173,9 +1173,9 @@ public:
     // Its content moved to where it's scrolled, as far as it was last laid out to go.
     void applyScroll() noexcept {
         scroll_y_ = std::min(scroll_y_, max_scroll_);
-        // On every other pixel row, but at the end: what's drawn can then be moved instead of
+        // On whole pixel rows, but at the end: what's drawn can then be moved instead of
         // drawn again, and is the same as drawn there (see VulkanEngine::findScrolled).
-        const float at = scroll_y_ >= max_scroll_ ? scroll_y_ : std::round(scroll_y_ * 0.5f) * 2.0f;
+        const float at = scroll_y_ >= max_scroll_ ? scroll_y_ : std::round(scroll_y_);
         if (!children_.empty()) children_[0]->setOffset({0.0f, -at});
     }
     [[nodiscard]] bool atEnd(float direction) const noexcept { return direction < 0 ? scroll_y_ <= 0 : scroll_y_ >= max_scroll_; }
