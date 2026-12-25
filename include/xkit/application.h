@@ -41,6 +41,9 @@ public:
     // char_value_ field (1 = down, 0 = up) since the coordinate injection
     // overwrites value_a_/value_b_.
     static void capturePointer(std::shared_ptr<Element> element) noexcept;
+    // The same, told where the pointer really is while it's outside the window (else it's
+    // held at the edge, as a slider wants it): for turning a scene, a web page's drags.
+    static void capturePointerBeyond(std::shared_ptr<Element> element) noexcept;
     static void releasePointer() noexcept;
     static std::shared_ptr<Element> getPointerCapture() noexcept;
 

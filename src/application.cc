@@ -157,11 +157,19 @@ static void handleDnDMessage(const shared::XBusMessage& msg, xserver::UniqueFd f
 
 static std::shared_ptr<Element> g_pointer_capture = nullptr;
 
+static bool g_capture_beyond = false;
+
 void XApplication::capturePointer(std::shared_ptr<Element> element) noexcept {
     g_pointer_capture = std::move(element);
+    g_capture_beyond = false;
+}
+void XApplication::capturePointerBeyond(std::shared_ptr<Element> element) noexcept {
+    g_pointer_capture = std::move(element);
+    g_capture_beyond = g_pointer_capture != nullptr;
 }
 void XApplication::releasePointer() noexcept {
     g_pointer_capture = nullptr;
+    g_capture_beyond = false;
 }
 std::shared_ptr<Element> XApplication::getPointerCapture() noexcept {
     return g_pointer_capture;
@@ -1642,13 +1650,16 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
                         // client accumulated, which drifted for off-centre windows and
                         // only tracked the focused surface). Clamp into the window and
                         // record as the current cursor position.
+                        static int32_t real_x = 0, real_y = 0;   // where it is, in the window or not
                         if (input_msg.type_ == shared::InputEventType::MouseMove) {
+                            real_x = input_msg.value_a_;
+                            real_y = input_msg.value_b_;
                             cursor_x = std::clamp(static_cast<float>(input_msg.value_a_),
                                                   0.0f, static_cast<float>(window_w));
                             cursor_y = std::clamp(static_cast<float>(input_msg.value_b_),
                                                   0.0f, static_cast<float>(window_h));
-                            input_msg.value_a_ = static_cast<int32_t>(cursor_x);
-                            input_msg.value_b_ = static_cast<int32_t>(cursor_y);
+                            input_msg.value_a_ = g_capture_beyond ? real_x : static_cast<int32_t>(cursor_x);
+                            input_msg.value_b_ = g_capture_beyond ? real_y : static_cast<int32_t>(cursor_y);
                             g_cursor_x = cursor_x; g_cursor_y = cursor_y;
                         } else if (input_msg.type_ == shared::InputEventType::MouseButton) {
                             if (input_msg.value_b_ != 0) setFocusRing(nullptr);   // the ring is for keyboard focus
@@ -1662,8 +1673,8 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
                             // keyboard mods in the low bits (Ctrl+click still works).
                             input_msg.modifiers_ = (input_msg.modifiers_ & 0x0000FFFFu) |
                                 (static_cast<uint32_t>(input_msg.value_a_) << 16);
-                            input_msg.value_a_ = static_cast<int32_t>(cursor_x);
-                            input_msg.value_b_ = static_cast<int32_t>(cursor_y);
+                            input_msg.value_a_ = g_capture_beyond ? real_x : static_cast<int32_t>(cursor_x);
+                            input_msg.value_b_ = g_capture_beyond ? real_y : static_cast<int32_t>(cursor_y);
                         }
 
                         if (input_msg.type_ == shared::InputEventType::ThemeChanged) {
