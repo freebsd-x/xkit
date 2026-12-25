@@ -48,6 +48,7 @@ enum class CursorShape : uint32_t {
     AllScroll    = 32,
     ZoomIn       = 33,
     ZoomOut      = 34,
+    None         = 35,  // not shown (a page or a game draws its own)
 };
 
 } // namespace fbx::xkit
