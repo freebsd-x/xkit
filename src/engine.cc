@@ -136,6 +136,9 @@ VulkanEngine::~VulkanEngine() {
         if (solid_pipeline_) vkDestroyPipeline(device_, solid_pipeline_, nullptr);
         if (image_pipeline_) vkDestroyPipeline(device_, image_pipeline_, nullptr);
         if (text_pipeline_) vkDestroyPipeline(device_, text_pipeline_, nullptr);
+        if (image_plain_pipeline_) vkDestroyPipeline(device_, image_plain_pipeline_, nullptr);
+        if (solid_plain_pipeline_) vkDestroyPipeline(device_, solid_plain_pipeline_, nullptr);
+        if (solid_opaque_pipeline_) vkDestroyPipeline(device_, solid_opaque_pipeline_, nullptr);
         if (glyphs_pipeline_) vkDestroyPipeline(device_, glyphs_pipeline_, nullptr);
         if (glyphs_pipeline_layout_) vkDestroyPipelineLayout(device_, glyphs_pipeline_layout_, nullptr);
         if (glyphs_buffer_) vkDestroyBuffer(device_, glyphs_buffer_, nullptr);
@@ -257,7 +260,7 @@ bool VulkanEngine::init(int w, int h, float scale) {
     auto createPL = [&](uint32_t s) { VkPushConstantRange pcr{VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT, 0, s}; VkPipelineLayoutCreateInfo pli{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,0,0,1,&image_set_layout_,1,&pcr}; VkPipelineLayout pl; vkCreatePipelineLayout(device_,&pli,0,&pl); return pl; };
     solid_pipeline_layout_ = createPL(52); image_pipeline_layout_ = createPL(48); text_pipeline_layout_ = createPL(56);
     
-    auto createP = [&](const char* v, const char* f, VkPipelineLayout l, VkPipeline* p, bool glyphs = false) {
+    auto createP = [&](const char* v, const char* f, VkPipelineLayout l, VkPipeline* p, bool glyphs = false, bool plain = false) {
         std::ifstream fv(v, std::ios::ate|std::ios::binary); std::ifstream ff(f, std::ios::ate|std::ios::binary);
         if (!fv.is_open() || !ff.is_open()) return false;
         size_t sv = fv.tellg(); size_t sf = ff.tellg(); std::vector<char> bv(sv); std::vector<char> bf(sf); fv.seekg(0); ff.seekg(0); fv.read(bv.data(),sv); ff.read(bf.data(),sf);
@@ -279,7 +282,7 @@ bool VulkanEngine::init(int w, int h, float scale) {
         // own, so a button shadow, an anti-aliased edge or a text quad left a
         // see-through hole in an opaque window, and the compositor (which
         // honours per-pixel alpha) showed the wallpaper through it.
-        VkPipelineColorBlendAttachmentState ba{1,VK_BLEND_FACTOR_SRC_ALPHA,VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,VK_BLEND_OP_ADD,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,VK_BLEND_OP_ADD,0xf};
+        VkPipelineColorBlendAttachmentState ba{plain ? 0u : 1u,VK_BLEND_FACTOR_SRC_ALPHA,VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,VK_BLEND_OP_ADD,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,VK_BLEND_OP_ADD,0xf};
         VkPipelineColorBlendStateCreateInfo bs{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,0,0,0,VK_LOGIC_OP_COPY,1,&ba,{0,0,0,0}};
         VkDynamicState ds[] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR }; VkPipelineDynamicStateCreateInfo dsi{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,0,0,2,ds};
         VkGraphicsPipelineCreateInfo pi{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,0,0,2,ss,&vis,&ias,0,&vps,&rs,&ms,0,&bs,&dsi,l,render_pass_,0,0,0};
@@ -302,6 +305,15 @@ bool VulkanEngine::init(int w, int h, float scale) {
     }
     // Runs of glyphs in one draw, where that's what costs: a CPU drawing.
     if (software_) {
+        // And a picture with nothing see-through, without mixing (older shaders beside the
+        // program: mixed, as before).
+        if (!createP(shp("ui_image.vert.spv").c_str(), shp("ui_image_plain.frag.spv").c_str(), image_pipeline_layout_, &image_plain_pipeline_, false, true))
+            image_plain_pipeline_ = VK_NULL_HANDLE;
+        // And a rectangle with square corners and no shadow, without ui_solid's distances;
+        // nothing see-through in its colour, without mixing either.
+        if (!createP(shp("ui_solid.vert.spv").c_str(), shp("ui_solid_plain.frag.spv").c_str(), solid_pipeline_layout_, &solid_plain_pipeline_) ||
+            !createP(shp("ui_solid.vert.spv").c_str(), shp("ui_solid_plain.frag.spv").c_str(), solid_pipeline_layout_, &solid_opaque_pipeline_, false, true))
+            solid_plain_pipeline_ = solid_opaque_pipeline_ = VK_NULL_HANDLE;
         glyphs_pipeline_layout_ = createPL(8);
         const VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, nullptr, 0, sizeof(GlyphEntry) * kGlyphsAFrame,
                                      VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, VK_SHARING_MODE_EXCLUSIVE, 0, nullptr};
@@ -1032,7 +1044,9 @@ RenderResult VulkanEngine::paint(std::shared_ptr<RenderNode> root) {
         }
         if (cmd.type == fbx::shared::CommandType::DrawRect) {
             const auto* r = reinterpret_cast<const fbx::shared::RectData*>(dl.getDataBuffer().data() + cmd.offset);
-            vkCmdBindPipeline(command_buffer_, VK_PIPELINE_BIND_POINT_GRAPHICS, solid_pipeline_);
+            const bool square = solid_plain_pipeline_ && solid_opaque_pipeline_ && plain_pictures_ && r->border_radius_ <= 0.0f && r->shadow_blur_ <= 0.0f;
+            vkCmdBindPipeline(command_buffer_, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                              !square ? solid_pipeline_ : r->a_ >= 1.0f ? solid_opaque_pipeline_ : solid_plain_pipeline_);
             // Layout (52 bytes / 13 floats, std430):
             //   pos(2) size(2) screen_size(2) border_radius(1) shadow_blur(1) color(4) shadow_alpha(1)
             float pc[13] = {
@@ -1054,7 +1068,11 @@ RenderResult VulkanEngine::paint(std::shared_ptr<RenderNode> root) {
                 VkDescriptorSet set = shared ? shared->set
                                              : getOrCreateImageDescriptor(imageKey(*id), id->pixel_ptr_, id->pixel_width_, id->pixel_height_, id->pixel_width_ * id->pixel_height_ * 4);
                 if (!set) continue;
-                vkCmdBindPipeline(command_buffer_, VK_PIPELINE_BIND_POINT_GRAPHICS, image_pipeline_);
+                // Nothing see-through in it or asked of it: its colours as they are.
+                bool as_it_is = false;
+                if (image_plain_pipeline_ && plain_pictures_ && !shared && id->opacity_ >= 1.0f)
+                    if (const auto it = uploaded_.find(imageKey(*id)); it != uploaded_.end()) as_it_is = it->second.opaque;
+                vkCmdBindPipeline(command_buffer_, VK_PIPELINE_BIND_POINT_GRAPHICS, as_it_is ? image_plain_pipeline_ : image_pipeline_);
                 vkCmdBindDescriptorSets(command_buffer_, VK_PIPELINE_BIND_POINT_GRAPHICS, image_pipeline_layout_, 0, 1, &set, 0, nullptr);
                 // Push constants must match ui_image.vert's std430 layout exactly:
                 //   pos(2) size(2) screen_size(2) uv0(2) uv1(2) — two vec2 UV pairs,

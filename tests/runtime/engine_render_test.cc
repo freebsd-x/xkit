@@ -318,6 +318,7 @@ TEST(EnginePartialRedraw, SamePixelsAsDrawingItAll) {
     part.window_h_ = all.window_h_ = H;
     if (!part.init(W, H) || !all.init(W, H)) GTEST_SKIP() << "no Vulkan";
     all.setWholeFrames(true);
+    all.setPlainPictures(false);   // (and mixed in or not, a picture is the same)
     std::mt19937 rng(7);
     const auto num = [&](int a, int b) { return std::uniform_int_distribution<int>(a, b)(rng); };
     std::vector<std::vector<uint8_t>> pictures;
@@ -417,6 +418,7 @@ TEST(EnginePartialRedraw, ScrolledSamePixelsAsDrawingItAll) {
     part.window_h_ = all.window_h_ = H;
     if (!part.init(W, H) || !all.init(W, H)) GTEST_SKIP() << "no Vulkan";
     all.setWholeFrames(true);
+    all.setPlainPictures(false);   // (and mixed in or not, a picture is the same)
     std::mt19937 rng(11);
     const auto num = [&](int a, int b) { return std::uniform_int_distribution<int>(a, b)(rng); };
     const fbx::shared::ScissorData view{40, 50, 380, 250};
@@ -494,6 +496,8 @@ TEST(EnginePartialRedraw, ScrolledSamePixelsAsDrawingItAll) {
         }
     }
     std::cout << part.movedFrames() << " of 300 frames were moved\n";
-    EXPECT_GT(part.movedFrames(), 100u);
+    // (A graphics card draws every frame whole: nothing is moved there.)
+    if (part.drawnByCpu()) EXPECT_GT(part.movedFrames(), 100u);
+    else EXPECT_EQ(part.movedFrames(), 0u);
     EXPECT_EQ(all.movedFrames(), 0u);
 }

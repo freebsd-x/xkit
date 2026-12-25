@@ -97,6 +97,11 @@ public:
 
     // Draw every frame whole, as a GPU does. (Drawing on the CPU, only what changed is.)
     void setWholeFrames(bool whole) noexcept { whole_frames_ = whole; }
+    // Off: pictures with nothing see-through and rectangles with square corners are drawn
+    // like the others (for tests: the pixels must be the same).
+    void setPlainPictures(bool plain) noexcept { plain_pictures_ = plain; }
+    // Drawn by the processor (no graphics card): where frames are drawn in part, and moved.
+    [[nodiscard]] bool drawnByCpu() const noexcept { return software_; }
     // Frames that were the one before with a part of it moved (for tests).
     [[nodiscard]] uint64_t movedFrames() const noexcept { return moved_frames_; }
 
@@ -163,6 +168,9 @@ private:
     // them (older shaders beside the program), a draw a glyph as before.
     struct GlyphEntry { float color[4], rect[4], uv[4]; };
     VkPipeline glyphs_pipeline_{VK_NULL_HANDLE};
+    VkPipeline image_plain_pipeline_{VK_NULL_HANDLE};   // (ui_image_plain: no blending)
+    VkPipeline solid_plain_pipeline_{VK_NULL_HANDLE}, solid_opaque_pipeline_{VK_NULL_HANDLE};   // (ui_solid_plain; the second doesn't blend)
+    bool plain_pictures_{true};
     VkPipelineLayout glyphs_pipeline_layout_{VK_NULL_HANDLE};
     VkBuffer glyphs_buffer_{VK_NULL_HANDLE};
     VkDeviceMemory glyphs_memory_{VK_NULL_HANDLE};
