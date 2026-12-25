@@ -572,6 +572,157 @@ VulkanEngine::PixelRect VulkanEngine::findChanged(std::vector<DrawnCommand>& now
     return changed;
 }
 
+std::vector<VulkanEngine::PixelRect> VulkanEngine::apart(const std::vector<PixelRect>& rects) {
+    std::vector<int32_t> ys;
+    for (const PixelRect& r : rects)
+        if (!r.empty()) { ys.push_back(r.y0); ys.push_back(r.y1); }
+    std::sort(ys.begin(), ys.end());
+    ys.erase(std::unique(ys.begin(), ys.end()), ys.end());
+    std::vector<PixelRect> out;
+    size_t above = 0;   // where the band above's begin in `out`
+    std::vector<std::pair<int32_t, int32_t>> spans;
+    for (size_t k = 0; k + 1 < ys.size(); ++k) {
+        const int32_t ya = ys[k], yb = ys[k + 1];
+        spans.clear();
+        for (const PixelRect& r : rects)
+            if (!r.empty() && r.y0 <= ya && r.y1 >= yb) spans.emplace_back(r.x0, r.x1);
+        std::sort(spans.begin(), spans.end());
+        size_t n = 0;
+        for (const auto& sp : spans) {
+            if (n && sp.first <= spans[n - 1].second) spans[n - 1].second = std::max(spans[n - 1].second, sp.second);
+            else spans[n++] = sp;
+        }
+        spans.resize(n);
+        // As the band above, and under it: that one, longer.
+        bool same = n != 0 && out.size() - above == n;
+        for (size_t i = 0; same && i < n; ++i)
+            same = out[above + i].x0 == spans[i].first && out[above + i].x1 == spans[i].second && out[above + i].y1 == ya;
+        if (same) {
+            for (size_t i = 0; i < n; ++i) out[above + i].y1 = yb;
+            continue;
+        }
+        above = out.size();
+        for (const auto& sp : spans) out.push_back({sp.first, ya, sp.second, yb});
+    }
+    return out;
+}
+
+bool VulkanEngine::findScrolled(const std::vector<DrawnCommand>& now, std::span<const uint8_t> data,
+                                const std::vector<DrawnCommand>& was, std::span<const uint8_t> last_data, Scrolled& out) const {
+    using fbx::shared::CommandType;
+    // (x and y come first in a rectangle's, a text's and a picture's data.)
+    const auto placed = [](const DrawnCommand& c) {
+        return (c.type == CommandType::DrawRect || c.type == CommandType::DrawText || c.type == CommandType::DrawImage) && c.size >= 2 * sizeof(float);
+    };
+    const auto yOf = [](const DrawnCommand& c, const uint8_t* d) { float y; std::memcpy(&y, d + c.offset + sizeof(float), sizeof y); return y; };
+    // What a command is but for its y.
+    const auto key = [&](const DrawnCommand& c, const uint8_t* d) {
+        std::string k(reinterpret_cast<const char*>(&c.clip), sizeof c.clip);
+        k.push_back(static_cast<char>(c.type));
+        k.append(reinterpret_cast<const char*>(d + c.offset), c.size);
+        if (placed(c)) std::memset(k.data() + sizeof c.clip + 1 + sizeof(float), 0, sizeof(float));
+        return k;
+    };
+    std::unordered_map<std::string, std::vector<uint32_t>> old_at;
+    for (uint32_t j = 0; j < was.size(); ++j) old_at[key(was[j], last_data.data())].push_back(j);
+    std::vector<std::string> keys(now.size());
+    for (size_t i = 0; i < now.size(); ++i) keys[i] = key(now[i], data.data());
+
+    // By how much, and where: what most lines of text say.
+    struct Vote { PixelRect clip; int32_t dy; int n; };
+    std::vector<Vote> votes;
+    for (size_t i = 0; i < now.size(); ++i) {
+        if (now[i].type != CommandType::DrawText || !placed(now[i])) continue;
+        const auto it = old_at.find(keys[i]);
+        if (it == old_at.end() || it->second.size() > 4) continue;
+        for (const uint32_t j : it->second) {
+            const float d = yOf(now[i], data.data()) - yOf(was[j], last_data.data());
+            const float whole = std::round(d);
+            if (whole == 0.0f || std::abs(d - whole) > 0.01f || std::abs(whole) > 1e5f) continue;   // (half a pixel isn't a copy)
+            const auto v = std::find_if(votes.begin(), votes.end(), [&](const Vote& o) { return o.dy == static_cast<int32_t>(whole) && o.clip == now[i].clip; });
+            if (v != votes.end()) ++v->n;
+            else if (votes.size() < 64) votes.push_back({now[i].clip, static_cast<int32_t>(whole), 1});
+        }
+    }
+    const auto best = std::max_element(votes.begin(), votes.end(), [](const Vote& a, const Vote& b) { return a.n < b.n; });
+    if (best == votes.end() || best->n < 3) return false;
+    const PixelRect area = best->clip;
+    const int32_t dy = best->dy;
+    // By two rows or four: fragments are shaded two rows at a time (their derivatives are a
+    // pair's), and a letter's edge an odd number of rows on is another's by a third of the
+    // range. By an even number it is the same to the last bit or two.
+    if (area.empty() || dy % 2 != 0 || std::abs(dy) >= area.y1 - area.y0) return false;
+
+    // Each command: moved by that much, where it was, or new.
+    enum How : uint8_t { kNew, kStays, kMoved };
+    std::vector<uint8_t> how(now.size(), kNew), taken(was.size(), 0);
+    std::vector<uint32_t> from(now.size(), 0);
+    int64_t last = -1;
+    for (size_t i = 0; i < now.size(); ++i) {
+        const auto it = old_at.find(keys[i]);
+        if (it == old_at.end()) continue;
+        const float y = placed(now[i]) ? yOf(now[i], data.data()) : 0.0f;
+        const auto find = [&](float moved_by) -> int64_t {
+            for (const uint32_t j : it->second) {
+                const float was_y = placed(was[j]) ? yOf(was[j], last_data.data()) : 0.0f;
+                if (!taken[j] && std::abs(was_y + moved_by - y) < 0.01f) return j;
+            }
+            return -1;
+        };
+        int64_t j = now[i].clip == area && placed(now[i]) ? find(static_cast<float>(dy)) : -1;
+        if (j >= 0) how[i] = kMoved;
+        else if ((j = find(0.0f)) >= 0) how[i] = kStays;
+        else continue;
+        if (j < last) return false;   // in another order: what's over what may differ
+        last = j;
+        taken[static_cast<size_t>(j)] = 1;
+        from[i] = static_cast<uint32_t>(j);
+    }
+
+    out.area = area;
+    out.dy = dy;
+    std::vector<PixelRect> redo;
+    const auto add = [&](const PixelRect& r) { if (!r.empty()) redo.push_back(r); };
+    // Where the copy puts what was at `r`.
+    const auto copied = [&](const PixelRect& r) {
+        const PixelRect in = r.within(area);
+        return in.empty() ? in : PixelRect{in.x0, in.y0 + dy, in.x1, in.y1 + dy}.within(area);
+    };
+    // The strip with nothing to copy from.
+    add(dy < 0 ? PixelRect{area.x0, area.y1 + dy, area.x1, area.y1} : PixelRect{area.x0, area.y0, area.x1, area.y0 + dy});
+    for (size_t i = 0; i < now.size(); ++i) {
+        const DrawnCommand& c = now[i];
+        if (how[i] == kNew) { add(c.bounds); continue; }
+        const PixelRect& before = was[from[i]].bounds;
+        // One colour all over the part (a page's background): the same pixels wherever they go.
+        const auto allOver = [&](const DrawnCommand& o, const uint8_t* d) {
+            if (o.type != CommandType::DrawRect) return false;
+            const auto* r = reinterpret_cast<const fbx::shared::RectData*>(d + o.offset);
+            return r->border_radius_ <= 0 && r->shadow_blur_ <= 0 && o.clip.within(area) == area && r->x_ <= static_cast<float>(area.x0) &&
+                   r->y_ <= static_cast<float>(area.y0) && r->x_ + r->width_ >= static_cast<float>(area.x1) && r->y_ + r->height_ >= static_cast<float>(area.y1);
+        };
+        if (allOver(c, data.data()) && allOver(was[from[i]], last_data.data())) continue;
+        if (how[i] == kMoved) {
+            if (before.y0 <= area.y0 || before.y1 >= area.y1) add(c.bounds);   // it was cut off at the edge
+            continue;
+        }
+        if (c.bounds.within(area).empty()) continue;
+        // It stays (a scroll bar): where it is, and where the copy took it.
+        add(c.bounds.within(area));
+        add(copied(before));
+    }
+    for (size_t j = 0; j < was.size(); ++j) {
+        if (taken[j]) continue;
+        add(copied(was[j].bounds));
+        if (was[j].clip != area) add(was[j].bounds);
+    }
+    out.redo = apart(redo);
+    // Worth it when most of it is copied.
+    int64_t drawn_px = 0;
+    for (const PixelRect& r : out.redo) drawn_px += static_cast<int64_t>(r.x1 - r.x0) * (r.y1 - r.y0);
+    return out.redo.size() <= 32 && drawn_px * 2 < static_cast<int64_t>(area.x1 - area.x0) * (area.y1 - area.y0);
+}
+
 std::vector<bool> VulkanEngine::findHidden(const std::vector<DrawnCommand>& drawn, const uint8_t* data, const PixelRect& region) {
     // Only under something big: a page's background, a picture that fills the window.
     constexpr int64_t kBig = 64 * 1024;
@@ -778,13 +929,29 @@ RenderResult VulkanEngine::paint(std::shared_ptr<RenderNode> root) {
     const PixelRect whole{0, 0, static_cast<int32_t>(w), static_cast<int32_t>(h)};
     std::vector<DrawnCommand> drawn = listCommands(dl);
     PixelRect changed = whole, region = whole;
+    PixelRect behind;   // what this buffer lacks of the last frame
+    Scrolled scrolled;
+    bool scrolling = false;
     const bool partly = software_ && !whole_frames_;
     if (partly) {
         changed = findChanged(drawn, dl.getDataBuffer(), old_data);
-        if (!comparable || std::memcmp(last_clear_, cv.color.float32, sizeof last_clear_) != 0) changed = whole;
+        const bool anew = !comparable || std::memcmp(last_clear_, cv.color.float32, sizeof last_clear_) != 0;
+        if (anew) changed = whole;
         std::memcpy(last_clear_, cv.color.float32, sizeof last_clear_);
+        // Scrolled: the last frame's buffer has most of this one, some lines higher or lower.
+        behind = stale_[buf_idx].within(whole);
+        const int last = last_painted_buffer_;
+        scrolling = !anew && last != buf_idx && !targets_[buf_idx].all_stale && !targets_[last].all_stale && stale_[last].empty() &&
+                    static_cast<int64_t>(changed.x1 - changed.x0) * (changed.y1 - changed.y0) >= kWorthMoving &&
+                    findScrolled(drawn, dl.getDataBuffer(), last_drawn_, old_data, scrolled) && scrolled.area.within(whole) == scrolled.area;
         for (PixelRect& s : stale_) s = s.united(changed);
         if (!targets_[buf_idx].all_stale) region = stale_[buf_idx];
+        if (scrolling) {
+            region = {};
+            for (PixelRect& r : scrolled.redo) { r = r.within(whole); region = region.united(r); }
+            scrolling = !region.empty();
+            if (!scrolling) region = stale_[buf_idx];
+        }
         // What's kept from the last frames is in use as much as what's drawn.
         for (const DrawnCommand& c : drawn) {
             if (c.type != fbx::shared::CommandType::DrawImage) continue;
@@ -810,6 +977,26 @@ RenderResult VulkanEngine::paint(std::shared_ptr<RenderNode> root) {
     vkBeginCommandBuffer(command_buffer_, &bi);
     
     handOverShared(drawn, dl.getDataBuffer().data(), true);
+    const std::vector<PixelRect> parts = scrolling ? scrolled.redo : std::vector<PixelRect>{region};
+    if (scrolling) {
+        ++moved_frames_;
+        // This buffer as the last frame was, then the scrolled part where it is now.
+        const VkImage last_image = targets_[last_painted_buffer_].image, image = targets_[buf_idx].image;
+        const VkImageSubresourceLayers layer{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        const auto copy = [&](const PixelRect& to, int32_t moved_by) {
+            if (to.empty()) return;
+            const VkImageCopy c{layer, {to.x0, to.y0 - moved_by, 0}, layer, {to.x0, to.y0, 0},
+                                {static_cast<uint32_t>(to.x1 - to.x0), static_cast<uint32_t>(to.y1 - to.y0), 1}};
+            vkCmdCopyImage(command_buffer_, last_image, VK_IMAGE_LAYOUT_GENERAL, image, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+        };
+        const PixelRect& a = scrolled.area;
+        copy(behind, 0);
+        copy({a.x0, std::max(a.y0, a.y0 + scrolled.dy), a.x1, std::min(a.y1, a.y1 + scrolled.dy)}, scrolled.dy);
+        const VkImageMemoryBarrier copied{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, nullptr, VK_ACCESS_TRANSFER_WRITE_BIT,
+                                          VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+                                          VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, image, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+        vkCmdPipelineBarrier(command_buffer_, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, nullptr, 0, nullptr, 1, &copied);
+    }
     const bool over = region != whole;
     VkRenderPassBeginInfo rpb{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,0,over ? render_pass_over_ : render_pass_,targets_[buf_idx].framebuffer,region_rect,1,&cv};
     vkCmdBeginRenderPass(command_buffer_, &rpb, VK_SUBPASS_CONTENTS_INLINE);
@@ -817,12 +1004,21 @@ RenderResult VulkanEngine::paint(std::shared_ptr<RenderNode> root) {
     vkCmdSetScissor(command_buffer_, 0, 1, &region_rect);
     if (over) {
         const VkClearAttachment clear{VK_IMAGE_ASPECT_COLOR_BIT, 0, cv};
-        const VkClearRect where{region_rect, 0, 1};
-        vkCmdClearAttachments(command_buffer_, 1, &clear, 1, &where);
+        std::vector<VkClearRect> where;
+        for (const PixelRect& p : parts)
+            where.push_back({{{p.x0, p.y0}, {static_cast<uint32_t>(p.x1 - p.x0), static_cast<uint32_t>(p.y1 - p.y0)}}, 0, 1});
+        vkCmdClearAttachments(command_buffer_, 1, &clear, static_cast<uint32_t>(where.size()), where.data());
     }
     PixelRect scissor = region;
     glyphs_used_ = 0;
     
+    for (const PixelRect& part : parts) {
+    region = part;
+    if (scissor != region) {
+        scissor = region;
+        const VkRect2D sr{{scissor.x0, scissor.y0}, {static_cast<uint32_t>(scissor.x1 - scissor.x0), static_cast<uint32_t>(scissor.y1 - scissor.y0)}};
+        vkCmdSetScissor(command_buffer_, 0, 1, &sr);
+    }
     for (size_t at = 0; at < drawn.size(); ++at) {
         const DrawnCommand& cmd = drawn[at];
         if (partly && hidden[at]) continue;
@@ -1000,6 +1196,7 @@ RenderResult VulkanEngine::paint(std::shared_ptr<RenderNode> root) {
             }
         }
     }
+    }   // (each part)
     vkCmdEndRenderPass(command_buffer_);
     const bool shows_shared = handOverShared(drawn, dl.getDataBuffer().data(), false);
     

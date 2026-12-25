@@ -407,3 +407,93 @@ TEST(EnginePartialRedraw, SamePixelsAsDrawingItAll) {
     }
     std::cout << partial << " of 400 frames were partial\n";
 }
+
+// A list scrolled: what the frame before drew is moved, and the rest drawn; the pixels are
+// those of drawing it all.
+TEST(EnginePartialRedraw, ScrolledSamePixelsAsDrawingItAll) {
+    constexpr int W = 480, H = 360, kLines = 60, kPitch = 18;
+    VulkanEngine part, all;
+    part.window_w_ = all.window_w_ = W;
+    part.window_h_ = all.window_h_ = H;
+    if (!part.init(W, H) || !all.init(W, H)) GTEST_SKIP() << "no Vulkan";
+    all.setWholeFrames(true);
+    std::mt19937 rng(11);
+    const auto num = [&](int a, int b) { return std::uniform_int_distribution<int>(a, b)(rng); };
+    const fbx::shared::ScissorData view{40, 50, 380, 250};
+    std::vector<std::string> lines;
+    for (int i = 0; i < kLines; ++i) lines.push_back("line " + std::to_string(i) + (i % 3 ? " gjpqy \xED\x95\x9C\xEA\xB8\x80" : " Hello, wide text here"));
+    float scroll = 0;
+    int chosen = 4, header = 0;
+    bool only_shown = true, page_behind = true, picture_behind = false;
+    const std::vector<uint8_t> picture = solidTexture(16, 16, 40, 90, 200, 255);
+    auto node = std::make_shared<DoodleNode>();
+    (void)node->layout(Constraints{0, W, 0, H});
+    const auto build = [&] {
+        auto& ds = node->doodles;
+        ds.clear();
+        const auto rect = [&](float x, float y, float w, float h, float r, float g, float b, float a, bool clipped, float radius = 0) {
+            Doodle d;
+            d.type = fbx::shared::CommandType::DrawRect;
+            d.rect = {x, y, w, h, r, g, b, a, radius, 0, 0};
+            d.clipped = clipped; d.clip = view;
+            ds.push_back(d);
+        };
+        const auto text = [&](float x, float y, const std::string& t, float size, bool clipped) {
+            Doodle d;
+            d.type = fbx::shared::CommandType::DrawText;
+            d.rect.x_ = x; d.rect.y_ = y; d.rect.r_ = 0.9f; d.rect.g_ = 0.9f; d.rect.b_ = 0.8f;
+            d.text = t; d.size = size; d.clipped = clipped; d.clip = view;
+            ds.push_back(d);
+        };
+        rect(0, 0, W, H, 0.1f, 0.1f, 0.15f, 1, false);                                     // the window's
+        text(44.5f, 12.25f, "Header " + std::to_string(header), 22, false);
+        if (picture_behind) {   // (not one colour: nothing over it can be moved)
+            Doodle d;
+            d.type = fbx::shared::CommandType::DrawImage;
+            d.image.x_ = 30; d.image.y_ = 40; d.image.width_ = 400; d.image.height_ = 270;
+            d.image.texture_id_ = 950; d.image.pixel_ptr_ = picture.data(); d.image.pixel_width_ = d.image.pixel_height_ = 16; d.image.opacity_ = 0.5f;
+            ds.push_back(d);
+        }
+        if (page_behind) rect(40, 50 - scroll, 380, kLines * kPitch, 0.15f, 0.16f, 0.22f, 0.9f, true);   // the page's, moving
+        for (int i = 0; i < kLines; ++i) {
+            const float y = 50 + i * kPitch - scroll + 0.3f;
+            if (only_shown && (y + kPitch < 50 || y > 300)) continue;
+            if (i == chosen) rect(40, y, 380, kPitch, 0.2f, 0.4f, 0.8f, 0.6f, true, 4);
+            if (i % 7 == 0) rect(300, y + 3, 60, 10, 0.8f, 0.3f, 0.2f, 0.7f, true, 5);
+            text(48.25f, y, lines[i], i % 5 == 0 ? 15 : 12, true);
+        }
+        rect(410, 54 + scroll * 0.2f, 6, 40, 0.5f, 0.5f, 0.5f, 0.45f, false, 3);          // the bar: over it, and it stays
+        text(60, 320, "Status " + std::to_string(static_cast<int>(scroll)), 12, false);
+    };
+    const float most = kLines * kPitch - 250;
+    for (int step = 0; step < 300; ++step) {
+        switch (num(0, 11)) {
+            case 0: break;                                                  // (nothing moves)
+            case 1: scroll += 0.5f; break;                                  // (half a pixel isn't a move)
+            case 2: lines[num(0, kLines - 1)] += "!"; scroll += num(-10, 10) * 2; break;
+            case 3: chosen = num(0, kLines - 1); scroll += num(-9, 9); break;   // (an odd number of rows isn't moved)
+            case 4: ++header; scroll += num(1, 15) * 2; break;
+            case 5: only_shown ^= true; scroll += num(-12, 12); break;
+            case 6: page_behind ^= true; scroll += num(-12, 12); break;
+            case 7: scroll += num(-300, 300); break;                        // (further than it's high)
+            case 8: if (num(0, 3) == 0) picture_behind ^= true; scroll += num(-12, 12); break;
+            default: scroll += num(-20, 20) * 2; break;
+        }
+        scroll = std::clamp(scroll, 0.0f, most);
+        build();
+        (void)part.paint(node);
+        (void)all.paint(node);
+        const auto got = part.readbackPixels(W, H), want = all.readbackPixels(W, H);
+        ASSERT_EQ(got.size(), size_t(W * H));
+        // To the last bit or two: what's moved was drawn some rows from here.
+        for (int i = 0; i < W * H; ++i) {
+            if (got[i] == want[i]) continue;
+            for (int c = 0; c < 32; c += 8)
+                ASSERT_LE(std::abs(static_cast<int>((got[i] >> c) & 255) - static_cast<int>((want[i] >> c) & 255)), 3)
+                    << "step " << step << " at " << i % W << "," << i / W << " scroll " << scroll;
+        }
+    }
+    std::cout << part.movedFrames() << " of 300 frames were moved\n";
+    EXPECT_GT(part.movedFrames(), 100u);
+    EXPECT_EQ(all.movedFrames(), 0u);
+}

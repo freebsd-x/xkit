@@ -97,6 +97,8 @@ public:
 
     // Draw every frame whole, as a GPU does. (Drawing on the CPU, only what changed is.)
     void setWholeFrames(bool whole) noexcept { whole_frames_ = whole; }
+    // Frames that were the one before with a part of it moved (for tests).
+    [[nodiscard]] uint64_t movedFrames() const noexcept { return moved_frames_; }
 
     // See xkit/shared_image.h.
     [[nodiscard]] std::shared_ptr<SharedImage> makeSharedImage(uint32_t w, uint32_t h);
@@ -244,6 +246,15 @@ private:
     const std::vector<xrender::ShapedGlyph>& shapedRun(const xrender::FontFace* face, const std::string& text);
     void releaseImage(UploadedImage& u) noexcept;
     // Which commands something opaque drawn later hides.
+    // A frame that is the last one with a part of it moved up or down (a list scrolled):
+    // that part is copied from the last frame's buffer, and only `redo` is drawn.
+    struct Scrolled { PixelRect area; int32_t dy{0}; std::vector<PixelRect> redo; };
+    uint64_t moved_frames_{0};
+    static constexpr int64_t kWorthMoving = 64 * 1024;   // pixels changed; less is as soon drawn
+    [[nodiscard]] bool findScrolled(const std::vector<DrawnCommand>& now, std::span<const uint8_t> data,
+                                    const std::vector<DrawnCommand>& was, std::span<const uint8_t> last_data, Scrolled& out) const;
+    // The same pixels in rectangles that don't overlap (drawn twice is blended twice).
+    [[nodiscard]] static std::vector<PixelRect> apart(const std::vector<PixelRect>& rects);
     [[nodiscard]] std::vector<bool> findHidden(const std::vector<DrawnCommand>& drawn, const uint8_t* data, const PixelRect& region);
     void evictUnusedImages() noexcept;
 
