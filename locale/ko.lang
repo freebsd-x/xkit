@@ -2678,3 +2678,5 @@ Setting it up=설정하는 중
 Finishing=마무리하는 중
 Take the USB stick out, and restart. The computer then starts FreeBSD-X from its own disk, and you sign in with the password you chose.=USB를 빼고 다시 시작하세요. 그러면 컴퓨터가 자체 디스크에서 FreeBSD-X를 시작하고, 정한 비밀번호로 로그인하면 됩니다.
 Time zone=시간대
+Use X Hangul Mono=X Hangul Mono 글꼴 사용
+Use the standard font=표준 글꼴 사용
