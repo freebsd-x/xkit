@@ -157,6 +157,16 @@ private:
     VkPipeline text_pipeline_{VK_NULL_HANDLE};
     VkPipelineLayout text_pipeline_layout_{VK_NULL_HANDLE};
     VkDescriptorSetLayout text_set_layout_{VK_NULL_HANDLE};
+    // A run of glyphs in one draw (ui_glyphs): each glyph an entry of this buffer. Without
+    // them (older shaders beside the program), a draw a glyph as before.
+    struct GlyphEntry { float color[4], rect[4], uv[4]; };
+    VkPipeline glyphs_pipeline_{VK_NULL_HANDLE};
+    VkPipelineLayout glyphs_pipeline_layout_{VK_NULL_HANDLE};
+    VkBuffer glyphs_buffer_{VK_NULL_HANDLE};
+    VkDeviceMemory glyphs_memory_{VK_NULL_HANDLE};
+    GlyphEntry* glyphs_map_{nullptr};
+    uint32_t glyphs_used_{0};
+    static constexpr uint32_t kGlyphsAFrame = 32768;
 
     VkSampler sampler_{VK_NULL_HANDLE};
     VkDescriptorPool descriptor_pool_{VK_NULL_HANDLE};

@@ -136,6 +136,10 @@ VulkanEngine::~VulkanEngine() {
         if (solid_pipeline_) vkDestroyPipeline(device_, solid_pipeline_, nullptr);
         if (image_pipeline_) vkDestroyPipeline(device_, image_pipeline_, nullptr);
         if (text_pipeline_) vkDestroyPipeline(device_, text_pipeline_, nullptr);
+        if (glyphs_pipeline_) vkDestroyPipeline(device_, glyphs_pipeline_, nullptr);
+        if (glyphs_pipeline_layout_) vkDestroyPipelineLayout(device_, glyphs_pipeline_layout_, nullptr);
+        if (glyphs_buffer_) vkDestroyBuffer(device_, glyphs_buffer_, nullptr);
+        if (glyphs_memory_) vkFreeMemory(device_, glyphs_memory_, nullptr);   // (unmaps it)
         if (solid_pipeline_layout_) vkDestroyPipelineLayout(device_, solid_pipeline_layout_, nullptr);
         if (image_pipeline_layout_) vkDestroyPipelineLayout(device_, image_pipeline_layout_, nullptr);
         if (text_pipeline_layout_) vkDestroyPipelineLayout(device_, text_pipeline_layout_, nullptr);
@@ -253,7 +257,7 @@ bool VulkanEngine::init(int w, int h, float scale) {
     auto createPL = [&](uint32_t s) { VkPushConstantRange pcr{VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT, 0, s}; VkPipelineLayoutCreateInfo pli{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,0,0,1,&image_set_layout_,1,&pcr}; VkPipelineLayout pl; vkCreatePipelineLayout(device_,&pli,0,&pl); return pl; };
     solid_pipeline_layout_ = createPL(52); image_pipeline_layout_ = createPL(48); text_pipeline_layout_ = createPL(56);
     
-    auto createP = [&](const char* v, const char* f, VkPipelineLayout l, VkPipeline* p) {
+    auto createP = [&](const char* v, const char* f, VkPipelineLayout l, VkPipeline* p, bool glyphs = false) {
         std::ifstream fv(v, std::ios::ate|std::ios::binary); std::ifstream ff(f, std::ios::ate|std::ios::binary);
         if (!fv.is_open() || !ff.is_open()) return false;
         size_t sv = fv.tellg(); size_t sf = ff.tellg(); std::vector<char> bv(sv); std::vector<char> bf(sf); fv.seekg(0); ff.seekg(0); fv.read(bv.data(),sv); ff.read(bf.data(),sf);
@@ -261,6 +265,11 @@ bool VulkanEngine::init(int w, int h, float scale) {
         VkShaderModule mv = createM(bv); VkShaderModule mf = createM(bf);
         VkPipelineShaderStageCreateInfo ss[] = {{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,0,0,VK_SHADER_STAGE_VERTEX_BIT,mv,"main",0},{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,0,0,VK_SHADER_STAGE_FRAGMENT_BIT,mf,"main",0}};
         VkPipelineVertexInputStateCreateInfo vis{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,0,0,0,0,0,0};
+        // (A glyph an instance: GlyphEntry's three vec4.)
+        const VkVertexInputBindingDescription each{0, sizeof(GlyphEntry), VK_VERTEX_INPUT_RATE_INSTANCE};
+        const VkVertexInputAttributeDescription fields[] = {{0, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 0}, {1, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 16},
+                                                            {2, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 32}};
+        if (glyphs) { vis.vertexBindingDescriptionCount = 1; vis.pVertexBindingDescriptions = &each; vis.vertexAttributeDescriptionCount = 3; vis.pVertexAttributeDescriptions = fields; }
         VkPipelineInputAssemblyStateCreateInfo ias{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,0,0,VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP,0};
         VkViewport vp{0,0,1920,1080,0,1}; VkRect2D sc{{0,0},{1920,1080}}; VkPipelineViewportStateCreateInfo vps{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,0,0,1,&vp,1,&sc};
         VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,0,0,0,0,VK_POLYGON_MODE_FILL,VK_CULL_MODE_NONE,VK_FRONT_FACE_CLOCKWISE,0,0,0,0,1};
@@ -290,6 +299,30 @@ bool VulkanEngine::init(int w, int h, float scale) {
     }
     if (!createP(shp("ui_text.vert.spv").c_str(), shp("ui_text.frag.spv").c_str(), text_pipeline_layout_, &text_pipeline_)) {
         LOG_ERROR("Failed to load ui_text shaders from {}", shader_dir); return false;
+    }
+    // Runs of glyphs in one draw, where that's what costs: a CPU drawing.
+    if (software_) {
+        glyphs_pipeline_layout_ = createPL(8);
+        const VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, nullptr, 0, sizeof(GlyphEntry) * kGlyphsAFrame,
+                                     VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, VK_SHARING_MODE_EXCLUSIVE, 0, nullptr};
+        bool ok = createP(shp("ui_glyphs.vert.spv").c_str(), shp("ui_glyphs.frag.spv").c_str(), glyphs_pipeline_layout_, &glyphs_pipeline_, true) &&
+                  glyphs_pipeline_ != VK_NULL_HANDLE && vkCreateBuffer(device_, &bci, nullptr, &glyphs_buffer_) == VK_SUCCESS;
+        if (ok) {
+            VkMemoryRequirements mr;
+            vkGetBufferMemoryRequirements(device_, glyphs_buffer_, &mr);
+            const VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, nullptr, mr.size,
+                findMemoryType(mr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)};
+            void* map = nullptr;
+            ok = vkAllocateMemory(device_, &mai, nullptr, &glyphs_memory_) == VK_SUCCESS &&
+                 vkBindBufferMemory(device_, glyphs_buffer_, glyphs_memory_, 0) == VK_SUCCESS &&
+                 vkMapMemory(device_, glyphs_memory_, 0, VK_WHOLE_SIZE, 0, &map) == VK_SUCCESS;
+            glyphs_map_ = static_cast<GlyphEntry*>(map);
+        }
+        if (!ok) {   // a draw a glyph, as before
+            if (glyphs_pipeline_) vkDestroyPipeline(device_, glyphs_pipeline_, nullptr);
+            glyphs_pipeline_ = VK_NULL_HANDLE;
+            glyphs_map_ = nullptr;
+        }
     }
 
     // --- Font System ---
@@ -788,6 +821,7 @@ RenderResult VulkanEngine::paint(std::shared_ptr<RenderNode> root) {
         vkCmdClearAttachments(command_buffer_, 1, &clear, 1, &where);
     }
     PixelRect scissor = region;
+    glyphs_used_ = 0;
     
     for (size_t at = 0; at < drawn.size(); ++at) {
         const DrawnCommand& cmd = drawn[at];
@@ -868,6 +902,21 @@ RenderResult VulkanEngine::paint(std::shared_ptr<RenderNode> root) {
                 vkCmdBindDescriptorSets(command_buffer_, VK_PIPELINE_BIND_POINT_GRAPHICS,
                     text_pipeline_layout_, 0, 1, &atlas_descriptor_set_, 0, nullptr);
                 uint32_t bound_page = 0;   // each glyph is drawn from its own page of the atlas
+                // In runs, while there's room for all of it: the glyphs of a page, one draw.
+                const bool runs = glyphs_pipeline_ != VK_NULL_HANDLE && glyphs_used_ + glyphs.size() * 2 <= kGlyphsAFrame;
+                uint32_t run_from = glyphs_used_;
+                const auto drawRun = [&] {
+                    if (glyphs_used_ > run_from) vkCmdDraw(command_buffer_, 4, glyphs_used_ - run_from, 0, run_from);
+                    run_from = glyphs_used_;
+                };
+                if (runs) {
+                    const float screen[2] = {static_cast<float>(w), static_cast<float>(h)};
+                    const VkDeviceSize none = 0;
+                    vkCmdBindPipeline(command_buffer_, VK_PIPELINE_BIND_POINT_GRAPHICS, glyphs_pipeline_);
+                    vkCmdBindDescriptorSets(command_buffer_, VK_PIPELINE_BIND_POINT_GRAPHICS, glyphs_pipeline_layout_, 0, 1, &atlas_descriptor_set_, 0, nullptr);
+                    vkCmdBindVertexBuffers(command_buffer_, 0, 1, &glyphs_buffer_, &none);
+                    vkCmdPushConstants(command_buffer_, glyphs_pipeline_layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 8, screen);
+                }
 
                 float pen_x = td->x_;
                 // pen_y is the baseline. The text box is font_size tall, so place
@@ -891,9 +940,10 @@ RenderResult VulkanEngine::paint(std::shared_ptr<RenderNode> root) {
                             pen_x += glyph.x_advance_ * scale;
                             continue;
                         }
+                        drawRun();   // (what's gathered is the page before's)
                         bound_page = metric->page_;
                         vkCmdBindDescriptorSets(command_buffer_, VK_PIPELINE_BIND_POINT_GRAPHICS,
-                            text_pipeline_layout_, 0, 1, &atlas_pages_[bound_page].set, 0, nullptr);
+                            runs ? glyphs_pipeline_layout_ : text_pipeline_layout_, 0, 1, &atlas_pages_[bound_page].set, 0, nullptr);
                     }
                     float gx = pen_x + (metric->bearing_x_ + glyph.x_offset_) * scale;
                     float gy = pen_y - (metric->bearing_y_ + glyph.y_offset_) * scale;
@@ -924,6 +974,16 @@ RenderResult VulkanEngine::paint(std::shared_ptr<RenderNode> root) {
                         (float)w, (float)h,
                         uv_x, uv_y, uv_w, uv_h
                     };
+                    if (runs) {
+                        GlyphEntry e{{pc[0], pc[1], pc[2], pc[3]}, {gx, gy, gw, gh}, {uv_x, uv_y, uv_w, uv_h}};
+                        glyphs_map_[glyphs_used_++] = e;
+                        if (fake_bold && !metric->colour_) {
+                            e.rect[0] = gx + bold_shift;
+                            glyphs_map_[glyphs_used_++] = e;
+                        }
+                        pen_x += glyph.x_advance_ * scale;
+                        continue;
+                    }
                     vkCmdPushConstants(command_buffer_, text_pipeline_layout_,
                         VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 56, pc);
                     vkCmdDraw(command_buffer_, 4, 1, 0, 0);
@@ -936,6 +996,7 @@ RenderResult VulkanEngine::paint(std::shared_ptr<RenderNode> root) {
 
                     pen_x += glyph.x_advance_ * scale;
                 }
+                drawRun();
             }
         }
     }
