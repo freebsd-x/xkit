@@ -1520,6 +1520,7 @@ public:
             switch (anchor) {
                 case StackAnchor::Center:      xOff = freeW / 2.0f;  yOff = freeH / 2.0f;  break;
                 case StackAnchor::TopRight:    xOff = freeW - mr;    yOff = mt;            break;
+                case StackAnchor::TopCenter:   xOff = freeW / 2.0f;  yOff = mt;            break;
                 case StackAnchor::BottomLeft:  xOff = ml;            yOff = freeH - mb;    break;
                 case StackAnchor::BottomRight: xOff = freeW - mr;    yOff = freeH - mb;    break;
                 case StackAnchor::TopLeft:

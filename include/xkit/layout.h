@@ -20,6 +20,7 @@ enum class StackAnchor {
     TopRight,
     BottomLeft,
     BottomRight,
+    TopCenter,
 };
 
 // How children are distributed along the main axis (justify-content).
