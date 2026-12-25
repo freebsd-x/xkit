@@ -331,7 +331,7 @@ public:
         caret_color_       = theme.text;
         selection_color_   = Color{theme.accent.r, theme.accent.g, theme.accent.b, 0.4f};
         placeholder_color_ = Color{theme.text.r, theme.text.g, theme.text.b, 0.4f};
-        if (!widget_->hasBackground()) renderNode_->setBackgroundColor(theme.surface);
+        if (!widget_->hasBackground()) { renderNode_->setBackgroundColor(theme.surface); renderNode_->setFieldFill(); }
         refreshField(/*force=*/true);
     }
 

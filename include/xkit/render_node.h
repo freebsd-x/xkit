@@ -204,6 +204,15 @@ public:
     virtual void paint(fbx::xrender::DisplayList& displayList, Offset parentOffset = {0,0}) noexcept {
         if (!visible_) return;
         Offset globalOffset = {parentOffset.x_ + offset_.x_, parentOffset.y_ + offset_.y_};
+        if (fieldFill_) {
+            // A field's box: the surface colour, unless what's behind it is that colour
+            // already (a card, a panel, a bar), and then the window's, so it still shows.
+            const auto& th = fbx::xkit::ThemeManager::getInstance().getCurrentTheme();
+            const Color b = paintBackdrop();
+            const bool same = std::fabs(b.r - th.surface.r) < 0.03f && std::fabs(b.g - th.surface.g) < 0.03f &&
+                              std::fabs(b.b - th.surface.b) < 0.03f;
+            backgroundColor_ = same ? th.background : th.surface;
+        }
         AdaptScope adapting(*this);
         BackdropScope backdrop(*this);
 
@@ -347,7 +356,9 @@ public:
 
     void setPadding(float p) noexcept { padding_ = p; }
     [[nodiscard]] float padding() const noexcept { return padding_; }
-    void setBackgroundColor(Color c) noexcept { backgroundColor_ = c; hasBackground_ = true; bgRole_ = fbx::xkit::ThemeRole::None; }
+    void setBackgroundColor(Color c) noexcept { backgroundColor_ = c; hasBackground_ = true; bgRole_ = fbx::xkit::ThemeRole::None; fieldFill_ = false; }
+    // A text field's own box, when the app gave it no colour: see paint().
+    void setFieldFill() noexcept { hasBackground_ = true; bgRole_ = fbx::xkit::ThemeRole::None; fieldFill_ = true; }
     // A fill by its role: the current theme's colour each time it's read, at `alpha`.
     void setBackgroundRole(fbx::xkit::ThemeRole role, float alpha = 1.0f) noexcept {
         bgRole_ = role; bgAlpha_ = alpha; hasBackground_ = role != fbx::xkit::ThemeRole::None;
@@ -447,6 +458,7 @@ protected:
     fbx::xkit::ThemeRole bgRole_{fbx::xkit::ThemeRole::None};
     float bgAlpha_{1.0f};
     bool hasBackground_{false};
+    bool fieldFill_{false};      // setFieldFill
     bool keep_colors_{false};
     bool takes_pointer_{false};
     float fixedWidth_{0}, fixedHeight_{0};
