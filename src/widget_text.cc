@@ -126,7 +126,9 @@ public:
         renderNode_->addChild(field_node_);
         renderNode_->setCursor(CursorShape::Text);
         applyProps();
-        refreshField(/*force=*/true);
+        // A field made after the app started (a form, a dialog) takes the theme
+        // now: until the next theme change it would keep no colours of its own.
+        onThemeChanged(ThemeManager::getInstance().getCurrentTheme());
     }
     void syncState() noexcept override {
         Element::syncState();
@@ -479,10 +481,7 @@ private:
     DragMode      drag_mode_{DragMode::Char};
     std::size_t   sel_lo_{0}, sel_hi_{0};   // initially-clicked unit bounds (word/line drag)
     std::shared_ptr<RenderTextField> field_node_;
-    Color text_color_{1, 1, 1, 1};
-    Color caret_color_{1, 1, 1, 1};
-    Color selection_color_{0.3f, 0.5f, 0.9f, 0.4f};
-    Color placeholder_color_{0.6f, 0.6f, 0.6f, 1.0f};
+    Color text_color_{}, caret_color_{}, selection_color_{}, placeholder_color_{};   // the theme's
 };
 std::shared_ptr<Element> TextInputWidget::createElement() noexcept { return std::make_shared<TextInputElement>(std::static_pointer_cast<TextInputWidget>(shared_from_this())); }
 

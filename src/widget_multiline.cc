@@ -224,7 +224,9 @@ public:
         renderNode_->setCursor(CursorShape::Text);
         apply_widget_props(renderNode_, widget_);
         adoptOptions(*widget);
-        refresh(/*force=*/true);
+        // A field made after the app started (a form, a dialog) takes the theme
+        // now: until the next theme change it would keep no colours of its own.
+        onThemeChanged(ThemeManager::getInstance().getCurrentTheme());
     }
     void syncState() noexcept override {
         Element::syncState();
@@ -688,7 +690,7 @@ private:
 
         auto& st = linesNode().state();
         st.text_c = placeholder ? placeholder_color_ : text_color_;
-        st.caret_c = read_only_ ? Color{0.0f, 0.0f, 0.0f, 0.0f} : caret_color_;
+        st.caret_c = read_only_ ? kTransparent : caret_color_;
         st.sel_c = selection_color_;
         st.focused = focused;
         st.preedit = preedit_;
@@ -870,10 +872,7 @@ private:
     float         goal_x_{0.0f};
     UndoHistory   history_;
     EditKind      last_kind_{EditKind::Boundary};
-    Color         text_color_{1.0f, 1.0f, 1.0f, 1.0f};
-    Color         caret_color_{1.0f, 1.0f, 1.0f, 1.0f};
-    Color         selection_color_{0.3f, 0.5f, 0.9f, 0.4f};
-    Color         placeholder_color_{0.6f, 0.6f, 0.6f, 1.0f};
+    Color         text_color_{}, caret_color_{}, selection_color_{}, placeholder_color_{};   // the theme's
 };
 std::shared_ptr<Element> MultilineTextInputWidget::createElement() noexcept { return std::make_shared<MultilineTextInputElement>(std::static_pointer_cast<MultilineTextInputWidget>(shared_from_this())); }
 

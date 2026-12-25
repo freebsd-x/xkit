@@ -93,7 +93,7 @@ int main() {
     auto rootElement = initialWidget->createElement();
     rootElement->mount(nullptr);
 
-    auto textWidget = std::make_shared<TextWidget>("Hello FreeBSD-X!", 24.0f);
+    auto textWidget = std::make_shared<TextWidget>("Hello FreeBSD-X!", textSize(TextRole::LargeTitle));
     auto textElement = textWidget->createElement();
     textElement->mount(nullptr);
 
