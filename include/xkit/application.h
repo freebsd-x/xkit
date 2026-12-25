@@ -122,6 +122,14 @@ public:
     [[nodiscard]] static bool isFullscreen() noexcept;
     static void setOnFullscreen(std::function<void(bool on)> cb) noexcept;
 
+    // The pointer held by the window (looking around in 3D): it isn't shown and stays where
+    // it is; `moved` is told how far it's moved instead, and presses still come. Only the
+    // window in use may, and the desktop ends it at Esc or when something else is used:
+    // `held` is told how it is whenever that's asked for or changes.
+    static void holdPointer(bool on) noexcept;
+    [[nodiscard]] static bool isPointerHeld() noexcept;
+    static void setOnPointerHeld(std::function<void(bool on)> held, std::function<void(float dx, float dy)> moved) noexcept;
+
     // The desktop asks this running app to show something: a notification of its own was
     // clicked, or a search result ("note:12"). Its window is in front by then. Empty: no
     // more than that. An app that isn't running is started with "--open <what>" instead.

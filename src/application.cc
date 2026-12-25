@@ -87,6 +87,9 @@ static std::function<void(const XApplication::GamepadEvent&)> g_gamepad_cb;
 static std::function<bool(const shared::InputMessage&)> g_shortcut_cb;
 static bool g_fullscreen = false;
 static std::function<void(bool)> g_fullscreen_cb;
+static bool g_pointer_held = false;
+static std::function<void(bool)> g_pointer_held_cb;
+static std::function<void(float, float)> g_pointer_moved_cb;
 static std::function<void(const std::string&)> g_open_cb;
 static std::string g_to_open;   // asked for before there was one to call
 
@@ -1517,6 +1520,18 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
                     }
                     if (xm->magic_ == shared::XBUS_MAGIC && !is_shell &&
                         std::strcmp(xm->service_name_, "com.freebsdx.Shell") == 0 &&
+                        xm->opcode_ == static_cast<uint32_t>(shared::ShellOpcode::PointerHeld)) {
+                        shared::FullscreenRequest r{};
+                        std::memcpy(&r, xm->payload_, sizeof(r));
+                        if (r.surface_id_ == my_surface_id) {
+                            g_pointer_held = r.on_ != 0;
+                            if (g_pointer_held_cb) g_pointer_held_cb(g_pointer_held);
+                        }
+                        requestFrame();
+                        continue;
+                    }
+                    if (xm->magic_ == shared::XBUS_MAGIC && !is_shell &&
+                        std::strcmp(xm->service_name_, "com.freebsdx.Shell") == 0 &&
                         xm->opcode_ == static_cast<uint32_t>(shared::ShellOpcode::OpenHere)) {
                         shared::OpenHere o{};
                         std::memcpy(&o, xm->payload_, sizeof(o));
@@ -1618,6 +1633,11 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
                           reinterpret_cast<const shared::InputMessage*>(data.data());
                       for (size_t input_i = 0; input_i < input_count; ++input_i) {
                         shared::InputMessage input_msg = raws[input_i];
+                        if (input_msg.type_ == shared::InputEventType::PointerMotion) {
+                            if (g_pointer_held && g_pointer_moved_cb)
+                                g_pointer_moved_cb(static_cast<float>(input_msg.value_a_), static_cast<float>(input_msg.value_b_));
+                            continue;
+                        }
 
                         // Actions addressed to the app rather than a widget (the
                         // shell's Super+Space search, Super+C dashboard…): hand them
@@ -1965,6 +1985,17 @@ void XApplication::setOnOpen(std::function<void(const std::string&)> cb) noexcep
     if (g_open_cb && !g_to_open.empty()) post([what = std::exchange(g_to_open, {})] { if (g_open_cb) g_open_cb(what); });
 }
 void XApplication::setOnFullscreen(std::function<void(bool)> cb) noexcept { g_fullscreen_cb = std::move(cb); }
+void XApplication::holdPointer(bool on) noexcept {
+    if (!g_xbus) return;
+    const shared::FullscreenRequest r{g_surface_id, on ? 1u : 0u};
+    g_xbus->Call("com.freebsdx.Shell", static_cast<uint32_t>(shared::ShellOpcode::PointerHold),
+                 {reinterpret_cast<const uint8_t*>(&r), sizeof(r)}, nullptr);
+}
+bool XApplication::isPointerHeld() noexcept { return g_pointer_held; }
+void XApplication::setOnPointerHeld(std::function<void(bool)> held, std::function<void(float, float)> moved) noexcept {
+    g_pointer_held_cb = std::move(held);
+    g_pointer_moved_cb = std::move(moved);
+}
 
 void XApplication::startDrag(const std::string& mime_type,
                               const std::string& data) noexcept {
