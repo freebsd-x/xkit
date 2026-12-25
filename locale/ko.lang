@@ -2603,6 +2603,12 @@ clearing notifications=알림 지우는 중
 
 # ── Assistant: the morning summary ──
 looking at your day=하루 일정 확인하는 중
+
+# ── Assistant: a look at one window ──
+looking at the window=창을 보는 중
+send a picture of the {0} window “{1}” to {2}={0} 창 “{1}”의 사진을 {2}에 보내도 될까요
+send a picture of the {0} window to {1}={0} 창의 사진을 {1}에 보내도 될까요
+the AI on this computer=이 컴퓨터의 AI
 let {0} read your notifications={0}이(가) 알림을 읽어도 될까요
 clear the notification “{0}” from {1}={1}의 알림 “{0}”을(를) 지워도 될까요
 clear {0} notifications from {1}={1} 알림 {0}개를 지워도 될까요
