@@ -40,12 +40,14 @@ void main() {
     // out lighter or darker by where it fell in a block: by its row, odd or even.
     // The atlas's distance goes from 0 to 1 over twice its spread of 4 texels
     // (FontAtlas::kSdfSpread): 1/8 a texel, and a pixel is `texels` of them.
+    // The band is one pixel in all, half to each side. Wider, a thin stroke of
+    // small text (13 px Korean) never reaches the band's far end and goes pale.
     // Shrunk a lot (small text), one sample per pixel can fall between the
     // texels of a thin stroke and miss it: average four across the pixel, each
     // anti-aliased over its own half pixel.
     vec2 dx = dFdx(inUV), dy = dFdy(inUV);
     float texels = max(length(dx), length(dy)) * float(textureSize(sdfSampler, 0).x);
-    float w = max(texels * 0.125 * 0.75, 1e-4);
+    float w = max(texels * 0.125 * 0.5, 1e-4);
     float alpha;
     if (texels > 2.0) {
         float hw = w * 0.5;
