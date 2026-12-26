@@ -61,7 +61,7 @@ xkit_inc = include_directories(
 libxkit = static_library('xkit',
   xkit_srcs,
   include_directories : xkit_inc,
-  # Do not link_with libxrender here; libfreebsdx-ui handles the final link
+  # Do not link_with libxrender here; libfbx-ui handles the final link
   # so we avoid pulling xrender objects into both libxkit and libxrender.
   # freetype_dep is needed because xrender headers (font_manager.h) are
   # transitively included by xkit headers via render_node.h → display_list.h.

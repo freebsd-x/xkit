@@ -62,7 +62,7 @@ std::string executable_dir() {
     return {};
 }
 
-// The folder of the library this code is in (libfreebsdx-ui.so for an app
+// The folder of the library this code is in (libfbx-ui.so for an app
 // linked against the installed SDK; the executable when linked in statically).
 std::string library_dir() {
     Dl_info info{};

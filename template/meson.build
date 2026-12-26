@@ -7,4 +7,4 @@ project('hello', 'cpp',
 # (include_type: the SDK's headers count as system headers, so its warnings
 # don't show among the app's own.)
 executable('hello', 'src/main.cc',
-  dependencies : dependency('freebsdx-ui', include_type : 'system'))
+  dependencies : dependency('fbx-ui', include_type : 'system'))

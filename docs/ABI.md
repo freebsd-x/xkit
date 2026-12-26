@@ -2,10 +2,10 @@
 
 The platform exposes two independent ABI surfaces. They are versioned separately.
 
-## 1. Library ABI — `libfreebsdx-ui`
+## 1. Library ABI — `libfbx-ui`
 
 The app-facing SDK (`libxkit` + `libxrender`, bundled) ships as a versioned
-shared library: `libfreebsdx-ui.so.<soversion>` with `SONAME` set, defined in
+shared library: `libfbx-ui.so.<soversion>` with `SONAME` set, defined in
 `build/meson.build` via `version` + `soversion`.
 
 **Compatibility model: source/rebuild compatibility, not binary C++ ABI.**

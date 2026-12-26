@@ -7,8 +7,8 @@ source tree against the installed SDK.
 ## What you need
 
 - The `freebsd-x` package. It installs the desktop and the SDK: the headers in
-  `/usr/local/include/freebsdx`, `libfreebsdx-ui.so`, its pkg-config file
-  (`freebsdx-ui`), and `xpkg`.
+  `/usr/local/include/freebsdx`, `libfbx-ui.so`, its pkg-config file
+  (`fbx-ui`), and `xpkg`.
 - `pkg install meson ninja pkgconf`. The compiler in FreeBSD's base system
   (clang) is enough: the SDK needs C++23.
 
@@ -225,7 +225,7 @@ call `XApplication::announce(text)`.
 ## Compatibility
 
 Rebuild your app for each release of the SDK: C++ gives no binary
-compatibility to promise. `libfreebsdx-ui.so.1` carries a major version,
+compatibility to promise. `libfbx-ui.so.1` carries a major version,
 raised whenever a release breaks something, so a binary built for an older one
 refuses to load rather than misbehaving. The layout of the messages between
 apps and the desktop is frozen. [`ABI.md`](ABI.md) has the details.
