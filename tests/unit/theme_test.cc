@@ -204,7 +204,7 @@ TEST(ThemeRoles, ASeeThroughRoleStaysFaintAsABackground) {
 }
 
 
-// The sizes by name are the design guide's: six text styles, a 4-pixel grid of space,
+// The sizes by name are the design guide's: eight text styles, a 4-pixel grid of space,
 // two radii and the pill.
 TEST(ThemeSizes, TheGuidesNamedSizes) {
     EXPECT_FLOAT_EQ(textSize(TextRole::Caption), 11.0f);
@@ -212,6 +212,8 @@ TEST(ThemeSizes, TheGuidesNamedSizes) {
     EXPECT_FLOAT_EQ(textSize(TextRole::Subtitle), 15.0f);
     EXPECT_FLOAT_EQ(textSize(TextRole::Title), 18.0f);
     EXPECT_FLOAT_EQ(textSize(TextRole::LargeTitle), 24.0f);
+    EXPECT_FLOAT_EQ(textSize(TextRole::Display), 30.0f);
+    EXPECT_FLOAT_EQ(textSize(TextRole::Hero), 48.0f);
     EXPECT_EQ(textWeight(TextRole::Body), 400);
     EXPECT_EQ(textWeight(TextRole::BodyStrong), 700);
     for (float v : {space::xs, space::s, space::m, space::l, space::xl, space::xxl})

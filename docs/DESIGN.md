@@ -134,7 +134,7 @@ looks pinched; a card at 12 with 4 of padding holds controls at 8 at most.
 
 ## Text
 
-DejaVu Sans is the system face. Six sizes, with weight carrying the rest of
+DejaVu Sans is the system face. Six sizes for reading and two for show, with weight carrying the rest of
 the hierarchy: `TextWidget::setFontWeight` (exists today) with 400 or 700.
 DejaVu has no weights between, so a 500 or 600 lands on one of the two.
 
@@ -146,6 +146,8 @@ DejaVu has no weights between, so a 500 or 600 lands on one of the two.
 | subtitle | 15 | 700 | group headings, dialog titles |
 | title | 18 | 700 | a page's heading |
 | largeTitle | 24 | 700 | one per screen at most: a clock, a welcome |
+| display | 30 | 400 | a page's one big line: a readout, a name, a first-run title |
+| hero | 48 | 400 | one big number or sign with room around it: a temperature, an alarm's time |
 
 Today the most common size is 11; body text moves to 13. Small text is the
 first thing a high-resolution screen makes unreadable, and the ZenBook's

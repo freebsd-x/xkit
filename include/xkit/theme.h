@@ -31,9 +31,11 @@ struct Color {
 
 // ── Sizes by name (docs/DESIGN.md: Space, Corners, Text) ──
 
-// Text: six styles; weight carries the rest of the hierarchy. Choose by what the text
+// Text: eight styles; weight carries the rest of the hierarchy. Choose by what the text
 // is: textSize(TextRole::Caption), or TextWidget's setTextRole for size and weight.
-enum class TextRole : uint8_t { Caption, Body, BodyStrong, Subtitle, Title, LargeTitle };
+// (Display: a page's one big line: a readout, a name, a first-run title. Hero: one
+// big number or sign with room around it: a temperature, an alarm's time.)
+enum class TextRole : uint8_t { Caption, Body, BodyStrong, Subtitle, Title, LargeTitle, Display, Hero };
 [[nodiscard]] constexpr float textSize(TextRole s) noexcept {
     switch (s) {
     case TextRole::Caption:    return 11.0f;
@@ -42,11 +44,13 @@ enum class TextRole : uint8_t { Caption, Body, BodyStrong, Subtitle, Title, Larg
     case TextRole::Subtitle:   return 15.0f;
     case TextRole::Title:      return 18.0f;
     case TextRole::LargeTitle: return 24.0f;
+    case TextRole::Display:    return 30.0f;
+    case TextRole::Hero:       return 48.0f;
     }
     return 13.0f;
 }
 [[nodiscard]] constexpr uint16_t textWeight(TextRole s) noexcept {
-    return s == TextRole::Caption || s == TextRole::Body ? 400 : 700;
+    return s == TextRole::Caption || s == TextRole::Body || s == TextRole::Display || s == TextRole::Hero ? 400 : 700;
 }
 
 // Space: a 4-pixel grid, for padding, gaps and margins.
