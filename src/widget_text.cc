@@ -226,6 +226,7 @@ public:
         parent_.reset();
     }
     [[nodiscard]] bool handleEvent(const shared::InputMessage& event) noexcept override {
+        if (keyForHidden(event, renderNode_)) return false;
         if (event.type_ == shared::InputEventType::MouseButton && event.char_value_ != 0) {
             XApplication::requestFocus(shared_from_this());
             sendImeActivate();

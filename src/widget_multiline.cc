@@ -283,6 +283,7 @@ public:
     }
 
     [[nodiscard]] bool handleEvent(const shared::InputMessage& event) noexcept override {
+        if (keyForHidden(event, renderNode_)) return false;
         const bool keyed = event.type_ == shared::InputEventType::KeyPress ||
                            event.type_ == shared::InputEventType::ImeCommit;
         if (keyed) reveal_ = true;   // a key moves the caret: keep it in view

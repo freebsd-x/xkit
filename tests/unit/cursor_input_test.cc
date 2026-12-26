@@ -602,3 +602,23 @@ TEST(MultilineEditing, ASetFontSizeIsTakenUp) {
     auto dl = f.paint();
     EXPECT_GT(f.el->getRenderNode()->getSize().height_, 40.0f) << "a 32 px line and padding";
 }
+
+// With nothing chosen the first field hears the keys, but not one that isn't on screen
+// (Start's, closed, opened the search with what was typed at a permission question).
+TEST(TextInput, AHiddenFieldHearsNoKeys) {
+    auto field = std::make_shared<TextInputWidget>();
+    auto panel = std::make_shared<ContainerWidget>(field);
+    panel->setFixedSize(300, 60);
+    auto el = panel->createElement();
+    el->mount(nullptr);
+    const auto node = el->getRenderNode();
+    node->layout({0, 300, 0, 60});
+    EXPECT_TRUE(el->handleEvent(key(35, 'h')));
+    EXPECT_EQ(field->text(), "h");
+    node->setVisibility(false);
+    EXPECT_FALSE(el->handleEvent(key(18, 'e')));
+    EXPECT_EQ(field->text(), "h");
+    node->setVisibility(true);
+    EXPECT_TRUE(el->handleEvent(key(23, 'i')));
+    EXPECT_EQ(field->text(), "hi");
+}

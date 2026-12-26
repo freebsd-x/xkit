@@ -54,6 +54,16 @@ bool sameKind(const Element& e, const Widget& next) noexcept;
 // Unmounted, the focus and the pointer not left with it.
 void dropElement(const std::shared_ptr<Element>& e) noexcept;
 
+// Keys, and what an input method makes of them, for a field that isn't on screen: with nothing
+// chosen the first field hears them, and one chosen may have been hidden since (Start's field
+// opened the search with what was typed while a permission question was up).
+inline bool keyForHidden(const shared::InputMessage& e, const std::shared_ptr<RenderNode>& node) noexcept {
+    using T = shared::InputEventType;
+    if (e.type_ != T::KeyPress && e.type_ != T::ImePreedit && e.type_ != T::ImeCommit) return false;
+    for (auto n = node; n; n = n->parent()) if (!n->isVisible()) return true;
+    return false;
+}
+
 class SingleChildElement : public Element {
 public:
     SingleChildElement(std::shared_ptr<Widget> widget, std::shared_ptr<RenderNode> node) {
