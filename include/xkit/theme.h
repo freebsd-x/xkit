@@ -72,6 +72,16 @@ inline constexpr float card = 12.0f;     // cards, pop-ups, menus, panels
 [[nodiscard]] constexpr float inside(float outer, float gap) noexcept { return outer > gap ? outer - gap : 0.0f; }
 }  // namespace radius
 
+// Around a picture, a film or a page shown for its own sake: the same in the light
+// theme and the dark, since what's shown doesn't change with them.
+namespace media {
+inline constexpr Color stage{0.07f, 0.07f, 0.08f, 1.0f};       // behind it
+inline constexpr Color bar{0.12f, 0.12f, 0.14f, 1.0f};         // a bar or a panel beside it or over it
+inline constexpr Color scrim{0.0f, 0.0f, 0.0f, 0.72f};         // laid over it, under a note or a label
+inline constexpr Color onMedia{1.0f, 1.0f, 1.0f, 1.0f};        // text and signs on any of the three
+inline constexpr Color onMediaDim{0.7f, 0.7f, 0.7f, 1.0f};     // the quieter ones
+}  // namespace media
+
 // Nothing drawn: a background taken away, a button that's only its label.
 inline constexpr Color kTransparent{0.0f, 0.0f, 0.0f, 0.0f};
 

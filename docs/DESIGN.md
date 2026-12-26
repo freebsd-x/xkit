@@ -99,6 +99,13 @@ scenario checks what's on screen.
   category (a file type, a protocol, a chart's series): those keep their own
   colours, or they'd all turn the user's accent.
 
+**Around pictures, films and pages** the colours don't follow the theme: a
+photograph looks the same on a light desktop and a dark one, and so does
+what's behind it. `media::stage` is behind it, `media::bar` a bar or panel
+beside or over it, `media::scrim` the dark laid over it under a note, and
+`media::onMedia` / `media::onMediaDim` the text and signs on those. Image
+Viewer, PDF Viewer and Video Player take them; a new viewer does too.
+
 ## Space
 
 **Use a 4-pixel grid:** 4, 8, 12, 16, 24, 32. Most of the code already
