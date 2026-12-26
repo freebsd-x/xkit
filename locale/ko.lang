@@ -2949,3 +2949,17 @@ Voice: the speech couldn't be turned into text.=음성을 글로 바꿀 수 없�
 Voice: couldn't open the speech model.=음성 인식 모델을 열 수 없었어요.
 Voice: couldn't read the speech model.=음성 인식 모델을 읽을 수 없었어요.
 Voice: the speech model couldn't be loaded.=음성 인식 모델을 불러올 수 없었어요.
+
+# ── Settings > System > Licences ──
+Licences=라이선스
+FreeBSD-X's licence=FreeBSD-X 라이선스
+Read FreeBSD-X's licence=FreeBSD-X 라이선스 읽기
+Parts from others in it=포함된 다른 곳의 구성 요소
+Read about the parts from others in FreeBSD-X=FreeBSD-X에 포함된 다른 곳의 구성 요소 읽기
+FreeBSD-X's own source code is under the MIT licence. Its programs are built with FFmpeg and Poppler, so as finished programs they are under the GNU General Public License, version 3 or later.=FreeBSD-X의 자체 소스 코드는 MIT 라이선스입니다. 프로그램은 FFmpeg과 Poppler를 사용해 만들어지므로, 완성된 프로그램은 GNU 일반 공중 사용 허가서(GPL) 버전 3 또는 그 이후 버전을 따릅니다.
+Find a part or a licence=구성 요소 또는 라이선스 찾기
+Installed parts and their licences=설치된 구성 요소와 라이선스
+No licence texts were found on this computer.=이 컴퓨터에서 라이선스 문서를 찾지 못했습니다.
+{0} installed parts come with their licence. Choose one to read it.=설치된 구성 요소 {0}개에 라이선스가 함께 들어 있습니다. 하나를 고르면 읽을 수 있습니다.
+What's installed with it=함께 설치된 것
+Read the licence {0} of {1}={1}의 {0} 라이선스 읽기
