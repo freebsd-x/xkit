@@ -2,8 +2,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
+#include <string>
+#include <utility>
 
+#include "x2d/gpu.h"
 #include "xkit/application.h"
 #include "xkit/element.h"
 #include "xkit/render_node.h"
@@ -14,6 +18,20 @@ namespace {
 // What one canvas may cost: a larger one is drawn with fewer pixels and stretched.
 constexpr uint32_t kMaxSide = 4096;
 constexpr uint64_t kMaxPixels = 8'000'000;
+
+// The graphics device of the canvases drawn by the card: one for the program. Not a static
+// object: it is given back by atexit, asked for once the device is open, so before the
+// Vulkan driver takes itself apart.
+struct Card {
+    x2d::GpuRenderer* renderer = nullptr;
+    std::string problem;
+    uint64_t frames = 0;
+    bool asked = false, at_exit = false;
+};
+Card& card() {
+    static Card c;
+    return c;
+}
 }  // namespace
 
 class RenderCanvas : public RenderNode {
@@ -73,6 +91,9 @@ private:
             w.all_ = true;
         }
         if (!w.all_ && !w.part_) return;
+        if (w.on_card_ && w.draw_ && card().renderer && drawOnCard(w, pw, ph)) return;
+        // (After a frame of the card's, the processor's picture is an old one.)
+        if (std::exchange(by_card_, false)) w.all_ = true;
         if (w.draw_) {
             Painter p(*canvas_, density_);
             if (w.all_) {
@@ -100,11 +121,40 @@ private:
         image_id_ = nextImageId();
     }
 
+    // All of it by the card. False: it couldn't, and won't be asked again (a device that
+    // has failed may take its time to fail the next frame too).
+    bool drawOnCard(CanvasWidget& w, uint32_t pw, uint32_t ph) {
+        x2d::Drawing drawing(pw, ph);
+        {
+            Painter p(drawing, density_);
+            p.save();
+            w.draw_(p, size_.width_, size_.height_);
+            p.restore();
+        }
+        raster::Raster made;
+        if (!card().renderer->draw(drawing, made)) {
+            const std::string why = card().renderer->problem();
+            CanvasWidget::closeCard();
+            card().problem = why;
+            card().asked = true;
+            return false;
+        }
+        ++card().frames;
+        by_card_ = true;
+        w.all_ = false;
+        w.part_.reset();
+        pixels_ = std::move(made.rgba);
+        if (image_id_) retireImageId(image_id_);
+        image_id_ = nextImageId();
+        return true;
+    }
+
     std::weak_ptr<CanvasWidget> widget_;
     std::unique_ptr<raster::Canvas> canvas_;
     std::vector<uint8_t> pixels_;
     float density_ = 0;
     uint32_t image_id_ = 0;
+    bool by_card_ = false;
 };
 
 class CanvasElement : public Element {
@@ -138,6 +188,39 @@ public:
 
 std::shared_ptr<Element> CanvasWidget::createElement() noexcept {
     return std::make_shared<CanvasElement>(std::static_pointer_cast<CanvasWidget>(shared_from_this()));
+}
+
+void CanvasWidget::setOnCard(bool on) noexcept {
+    if (on == on_card_) return;
+    on_card_ = on;
+    redraw();
+}
+
+bool CanvasWidget::prepareCard(bool even_the_processors) {
+    Card& c = card();
+    if (std::exchange(c.asked, true)) return c.renderer != nullptr;
+    auto made = x2d::GpuRenderer::create();
+    if (!made) {
+        c.problem = made.error();
+        return false;
+    }
+    if ((*made)->onCpu() && !even_the_processors) {
+        c.problem = "No graphics card: the processor draws";
+        return false;
+    }
+    c.renderer = made->release();
+    if (!std::exchange(c.at_exit, true)) std::atexit([] { CanvasWidget::closeCard(); });
+    return true;
+}
+
+const std::string& CanvasWidget::cardProblem() { return card().problem; }
+uint64_t CanvasWidget::cardFrames() noexcept { return card().frames; }
+
+void CanvasWidget::closeCard() noexcept {
+    Card& c = card();
+    delete std::exchange(c.renderer, nullptr);
+    c.asked = false;
+    c.problem.clear();
 }
 
 void CanvasWidget::redraw() noexcept {

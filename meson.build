@@ -70,7 +70,7 @@ libxkit = static_library('xkit',
 
 xkit_dep = declare_dependency(
   # (the 2D canvas, sdk/x2d, with it: CanvasWidget draws by it)
-  link_with           : [libxkit, libx2d],
+  link_with           : [libxkit, libx2d, libx2d_gpu],
   include_directories : xkit_inc,
   # xrender_dep propagates transitively to every consumer of xkit_dep;
   # execinfo_dep so consumers link backtrace() pulled in by crash_handler.

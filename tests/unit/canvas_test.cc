@@ -6,6 +6,7 @@
 #include "xkit/render_node.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <tuple>
 #include <vector>
@@ -140,4 +141,55 @@ TEST_F(CanvasTest, TextStandsOnItsBaseline) {
     EXPECT_LT(top, 30);
     EXPECT_GE(left, 10);
     EXPECT_LE(right, 10 + static_cast<int>(size.width) + 1);
+}
+
+// On the graphics card (here: Vulkan worked out by the processor) it shows the same
+// drawing; and with no card, or once the card is gone, the processor draws as ever.
+TEST_F(CanvasTest, DrawnByTheCardOrElseByTheProcessor) {
+    int drawn = 0;
+    auto w = std::make_shared<CanvasWidget>([&](Painter& p, float width, float height) {
+        ++drawn;
+        p.fillRect(0, 0, width, height, Color{0, 0, 1, 1});
+        p.fill(Path().circle(30, 30, 20), Color{1, 0, 0, 1});
+    });
+    w->setFixedSize(60, 60);
+    w->setOnCard(true);
+    auto el = w->createElement();
+    el->mount(nullptr);
+
+    // Not prepared: the processor.
+    Shown a = frame(*el, 500, 500);
+    ASSERT_TRUE(a.any);
+    EXPECT_EQ(CanvasWidget::cardFrames(), 0u);
+    EXPECT_EQ(a.red(30, 30), 255);
+    EXPECT_EQ(a.red(3, 3), 0);
+    const std::vector<uint8_t> by_processor(a.img.pixel_ptr_, a.img.pixel_ptr_ + 60 * 60 * 4);
+
+    if (!CanvasWidget::prepareCard(true)) GTEST_SKIP() << "no Vulkan here: " << CanvasWidget::cardProblem();
+    const uint64_t before = CanvasWidget::cardFrames();
+    EXPECT_EQ(frame(*el, 500, 500).img.texture_id_, a.img.texture_id_) << "nothing changed: not drawn again";
+    w->redraw(0, 0, 10, 10);                             // a part asked for: the card draws all
+    a = frame(*el, 500, 500);
+    EXPECT_EQ(CanvasWidget::cardFrames(), before + 1);
+    EXPECT_EQ(drawn, 2);
+    EXPECT_EQ(a.img.pixel_width_, 60u);
+    EXPECT_EQ(a.red(30, 30), 255);
+    EXPECT_EQ(a.red(3, 3), 0);
+    EXPECT_EQ(a.alpha(3, 3), 255);
+    size_t far = 0;                                      // alike but for the circle's edge
+    for (size_t i = 0; i < by_processor.size(); ++i) far += std::abs(int(by_processor[i]) - int(a.img.pixel_ptr_[i])) > 24;
+    EXPECT_LT(far, by_processor.size() / 50);
+
+    w->setOnCard(false);                                 // and back: all of it, by the processor
+    a = frame(*el, 500, 500);
+    EXPECT_EQ(CanvasWidget::cardFrames(), before + 1);
+    EXPECT_TRUE(std::equal(by_processor.begin(), by_processor.end(), a.img.pixel_ptr_));
+
+    w->setOnCard(true);
+    CanvasWidget::closeCard();                           // the card gone: the processor still draws
+    a = frame(*el, 500, 500);
+    EXPECT_EQ(CanvasWidget::cardFrames(), before + 1);
+    w->redraw();
+    a = frame(*el, 500, 500);
+    EXPECT_TRUE(std::equal(by_processor.begin(), by_processor.end(), a.img.pixel_ptr_));
 }

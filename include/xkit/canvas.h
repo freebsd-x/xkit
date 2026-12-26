@@ -13,6 +13,7 @@
 // drawn is in logical pixels from its top left, sharp at any display scale. To a screen
 // reader it's a picture: say which with setAccessibilityLabel.
 
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -41,6 +42,22 @@ public:
     // leaves. (For a tooltip, a crosshair, the point of a chart under the pointer.)
     void setOnPointer(std::function<void(float x, float y, bool over)> f) { on_pointer_ = std::move(f); }
 
+    // Drawn by the graphics card (x2d/gpu.h), for a large canvas that changes every frame: a
+    // game's board, a big chart that moves. It is the same drawing, but the edges of shapes
+    // are smoothed in fewer steps, and every redraw draws all of it. Where there's no card,
+    // or the card fails, the processor draws as ever: nothing else changes for the app.
+    void setOnCard(bool on) noexcept;
+    // Opens the graphics device for such canvases: call it in XApplication::Run's start
+    // function, before the sandbox closes. False: no card (cardProblem() says why).
+    // `even_the_processors`: also Vulkan worked out by the processor, which is slower than
+    // our own drawing (for tests).
+    static bool prepareCard(bool even_the_processors = false);
+    [[nodiscard]] static const std::string& cardProblem();
+    // How many frames the card has drawn.
+    [[nodiscard]] static uint64_t cardFrames() noexcept;
+    // The device given back (it is, by itself, as the program ends).
+    static void closeCard() noexcept;
+
 private:
     friend class RenderCanvas;
     friend class CanvasElement;
@@ -51,6 +68,7 @@ private:
     std::function<void(float, float, bool)> on_pointer_;
     float height_ = 0;
     bool over_ = false;
+    bool on_card_ = false;
     bool all_ = true;            // all of it is to be drawn
     std::optional<Box> part_;    // or this, if anything
 };
