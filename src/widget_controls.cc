@@ -27,7 +27,7 @@ public:
 
     void syncState() noexcept override {
         auto w = std::static_pointer_cast<SegmentedControlWidget>(widget_);
-        if (w->selected() != shown_selected_) {
+        if (w->selected() != shown_selected_ || w->isDisabled() != shown_disabled_) {
             rebuild();
         } else {
             for (auto& e : segment_elements_) e->syncState();
@@ -74,6 +74,7 @@ private:
                     if (on_change) on_change(i);
                 });
             seg->setFixedSize(w->segmentWidth(), 28.0f);
+            seg->setDisabled(w->isDisabled());
             seg->setFontSize(textSize(TextRole::Body));
             if (active) {
                 // The accent's button fill and the text made for it: white on
@@ -88,10 +89,12 @@ private:
             segment_elements_.push_back(std::move(el));
         }
         shown_selected_ = w->selected();
+        shown_disabled_ = w->isDisabled();
     }
 
     std::vector<std::shared_ptr<Element>> segment_elements_;
     int shown_selected_ = -2;
+    bool shown_disabled_ = false;
 };
 
 std::shared_ptr<Element> SegmentedControlWidget::createElement() noexcept {
