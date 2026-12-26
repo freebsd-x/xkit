@@ -6,7 +6,7 @@ namespace fbx::xkit {
 
 class TableElement : public Element {
 public:
-    explicit TableElement(std::shared_ptr<TableWidget> w) {
+    explicit TableElement(std::shared_ptr<TableWidget> w) : given_(chosen(*w)) {
         widget_ = std::move(w);
         // Root is a horizontal scroller wrapping the column of header + rows, so
         // a table wider than its pane can be scrolled sideways (Shift+wheel).
@@ -22,6 +22,18 @@ public:
         rebuild();
     }
     void update(std::shared_ptr<Widget> nw) noexcept override { widget_ = std::move(nw); rebuild(); }
+    // How it's sorted, the row chosen and how far it's scrolled sideways stay, unless the new
+    // widget was given another order or row than the one before it.
+    bool take(const std::shared_ptr<Widget>& next) noexcept override {
+        const auto was = std::static_pointer_cast<TableWidget>(widget_), w = std::static_pointer_cast<TableWidget>(next);
+        const Chosen given = chosen(*w);
+        if (given.col == given_.col && given.ascending == given_.ascending) w->setSort(was->sortCol(), was->ascending());
+        if (given.row == given_.row) w->setSelectedRow(was->selectedRow());
+        given_ = given;
+        widget_ = next;
+        rebuild(/*keep=*/true);
+        return true;
+    }
     void unmount() noexcept override {
         for (auto& e : row_elements_) e->unmount();
         row_elements_.clear();
@@ -94,9 +106,17 @@ private:
         w.setFlexBasis(col.width);
     }
 
-    void rebuild() noexcept {
-        for (auto& e : row_elements_) e->unmount();
-        row_elements_.clear();
+    struct Chosen { int col; bool ascending; int row; };
+    static Chosen chosen(const TableWidget& w) noexcept { return {w.sortCol(), w.ascending(), w.selectedRow()}; }
+
+    // `keep`: the rows on the screen go on as the new ones at their places (take).
+    void rebuild(bool keep = false) noexcept {
+        std::vector<std::shared_ptr<Element>> had;
+        had.swap(row_elements_);
+        if (!keep) {
+            for (auto& e : had) e->unmount();
+            had.clear();
+        }
         content_->clearChildren();
 
         auto w = std::static_pointer_cast<TableWidget>(widget_);
@@ -109,8 +129,8 @@ private:
         const auto& cols = w->columns();
 
         auto addRow = [&](const std::shared_ptr<Widget>& row_widget) {
-            auto el = row_widget->createElement();
-            el->mount(self);
+            const size_t i = row_elements_.size();
+            auto el = reconcile(i < had.size() ? std::exchange(had[i], nullptr) : nullptr, row_widget, self);
             content_->addChild(el->getRenderNode());
             row_elements_.push_back(std::move(el));
         };
@@ -171,6 +191,7 @@ private:
                 addRow(row);
             }
         }
+        for (const auto& e : had) dropElement(e);
         shown_sort_col_  = w->sortCol();
         shown_ascending_ = w->ascending();
         shown_selected_  = w->selectedRow();
@@ -181,6 +202,7 @@ private:
     int  shown_sort_col_  = -2;
     bool shown_ascending_ = true;
     int  shown_selected_  = -2;
+    Chosen given_;                          // what its widget came with (take)
 };
 
 std::shared_ptr<Element> TableWidget::createElement() noexcept {

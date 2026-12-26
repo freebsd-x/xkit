@@ -147,7 +147,7 @@ std::shared_ptr<Element> OverlayHostWidget::createElement() noexcept {
 // re-clicking the trigger also falls out of the overlay's outside-click dismiss.
 class DropdownElement : public Element {
 public:
-    explicit DropdownElement(std::shared_ptr<DropdownWidget> w) {
+    explicit DropdownElement(std::shared_ptr<DropdownWidget> w) : given_(w->selected()) {
         widget_ = std::move(w);
         auto box = std::make_shared<RenderBox>(140.0f, 32.0f);
         box->setButtonLayout(true);           // shrink-wrap + rounded surface
@@ -163,6 +163,20 @@ public:
     void update(std::shared_ptr<Widget> nw) noexcept override {
         widget_ = std::move(nw);
         buildTrigger();
+    }
+    // The new widget's choice counts if the app is told of a pick (onChange); if not, what was
+    // picked stays, unless it was given another choice than the one before it, or other options. Its list, if it's open, stays open and is the new widget's; with
+    // other options it isn't theirs any more, and closes.
+    bool take(const std::shared_ptr<Widget>& next) noexcept override {
+        const auto was = std::static_pointer_cast<DropdownWidget>(widget_), w = std::static_pointer_cast<DropdownWidget>(next);
+        const int given = w->selected();
+        const bool same = was->options() == w->options();
+        if (same && !w->onChange() && given == given_) w->setSelected(was->selected());
+        if (!same && popup_) OverlayManager::instance().dismiss(std::exchange(popup_, 0));
+        given_ = given;
+        widget_ = next;
+        if (w->selectedLabel() != shown_label_) buildTrigger();
+        return true;
     }
     void unmount() noexcept override {
         if (trigger_element_) trigger_element_->unmount();
@@ -231,11 +245,14 @@ private:
         std::vector<std::shared_ptr<Widget>> rows;
         rows.reserve(w->options().size());
         for (int i = 0; i < static_cast<int>(w->options().size()); ++i) {
-            auto on_change = w->onChange();
             auto opt = std::make_shared<ButtonWidget>(
                 w->options()[static_cast<size_t>(i)],
-                [w, on_change, i, id_holder]() {
-                    w->setSelected(i);              // self-manage → trigger reflects it live
+                [w, weak = weak_from_this(), i, id_holder]() {
+                    // (The widget there is now: it may have been built again since, take().)
+                    const auto self = std::static_pointer_cast<DropdownElement>(weak.lock());
+                    const auto now = self ? std::static_pointer_cast<DropdownWidget>(self->widget_) : w;
+                    const auto on_change = now->onChange();
+                    now->setSelected(i);            // self-manage → trigger reflects it live
                     if (on_change) on_change(i);
                     OverlayManager::instance().dismiss(*id_holder);
                 });
@@ -260,11 +277,13 @@ private:
         spec.content   = col;
         spec.anchor    = overlay::Rect{abs.x_, abs.y_, sz.width_, sz.height_};
         spec.preferred = overlay::Side::Below;
-        *id_holder = OverlayManager::instance().show(std::move(spec));
+        popup_ = *id_holder = OverlayManager::instance().show(std::move(spec));
     }
 
     std::shared_ptr<Element> trigger_element_;
     std::string shown_label_;   // label currently drawn on the trigger
+    int given_;                 // the choice its widget came with (take)
+    uint64_t popup_ = 0;        // its list, the last one opened
 };
 
 std::shared_ptr<Element> DropdownWidget::createElement() noexcept {
@@ -288,7 +307,7 @@ std::string DatePickerWidget::formatValue() const {
 class DatePickerElement : public Element {
     static constexpr float kCellW = 34.0f, kCellH = 30.0f, kGap = 2.0f;
 public:
-    explicit DatePickerElement(std::shared_ptr<DatePickerWidget> w) {
+    explicit DatePickerElement(std::shared_ptr<DatePickerWidget> w) : given_(w->value()) {
         widget_ = std::move(w);
         auto box = std::make_shared<RenderBox>(140.0f, 32.0f);
         box->setButtonLayout(true);
@@ -304,6 +323,16 @@ public:
     void update(std::shared_ptr<Widget> nw) noexcept override {
         widget_ = std::move(nw);
         buildTrigger();
+    }
+    // As a menu's choice; its calendar stays open, and is the new widget's.
+    bool take(const std::shared_ptr<Widget>& next) noexcept override {
+        const auto a = std::static_pointer_cast<DatePickerWidget>(widget_), b = std::static_pointer_cast<DatePickerWidget>(next);
+        const Date given = b->value();
+        if (!b->onChange() && same(given, given_)) b->setValue(a->value());
+        given_ = given;
+        widget_ = next;
+        if (b->formatValue() != shown_label_) buildTrigger();
+        return true;
     }
     void unmount() noexcept override {
         if (trigger_element_) trigger_element_->unmount();
@@ -345,6 +374,7 @@ public:
     }
 
 private:
+    static bool same(const Date& a, const Date& b) noexcept { return a.year == b.year && a.month == b.month && a.day == b.day; }
     void style(const Theme& th) noexcept {
         renderNode_->setBackgroundColor(th.surface);
         renderNode_->setBorderRadius(radius::control);
@@ -366,12 +396,14 @@ private:
     std::shared_ptr<Widget> dayCell(int vy, int vm, int d, const Theme& th) noexcept {
         if (d <= 0) return std::make_shared<Spacer>(kCellW, kCellH);
         auto w = std::static_pointer_cast<DatePickerWidget>(widget_);
-        auto on_change = w->onChange();
         auto pid = popup_id_;
         auto btn = std::make_shared<ButtonWidget>(std::to_string(d),
-            [w, on_change, vy, vm, d, pid]() {
-                w->setValue(Date{vy, vm, d});
-                if (on_change) on_change(w->value());
+            [w, weak = weak_from_this(), vy, vm, d, pid]() {
+                const auto self = std::static_pointer_cast<DatePickerElement>(weak.lock());   // (the widget there is now)
+                const auto now = self ? std::static_pointer_cast<DatePickerWidget>(self->widget_) : w;
+                const auto on_change = now->onChange();
+                now->setValue(Date{vy, vm, d});
+                if (on_change) on_change(now->value());
                 if (pid) OverlayManager::instance().dismiss(*pid);
             });
         btn->setFixedSize(kCellW, kCellH);
@@ -460,6 +492,7 @@ private:
     std::shared_ptr<Element>  trigger_element_;
     std::string               shown_label_;
     std::shared_ptr<uint64_t> popup_id_;
+    Date                      given_;   // the day its widget came with (take)
 };
 
 std::shared_ptr<Element> DatePickerWidget::createElement() noexcept {
@@ -489,6 +522,16 @@ public:
         }
     }
     void update(std::shared_ptr<Widget> nw) noexcept override { widget_ = std::move(nw); }
+    // What it's about goes on; its words, if they show, stay unless they're others now.
+    bool take(const std::shared_ptr<Widget>& next) noexcept override {
+        const auto was = std::static_pointer_cast<TooltipWidget>(widget_), w = std::static_pointer_cast<TooltipWidget>(next);
+        widget_ = next;
+        if (was->text() != w->text()) hide();
+        child_element_ = reconcile(std::move(child_element_), w->child(), shared_from_this());
+        renderNode_->clearChildren();
+        if (child_element_) renderNode_->addChild(child_element_->getRenderNode());
+        return true;
+    }
     void unmount() noexcept override {
         hide();
         if (child_element_) child_element_->unmount();

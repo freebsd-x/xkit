@@ -9,6 +9,7 @@
 xkit_srcs = files(
   'src/engine.cc',
   'src/widget.cc',
+  'src/component.cc',
   'src/widget_popups.cc',
   'src/widget_table.cc',
   'src/widget_controls.cc',
@@ -88,6 +89,7 @@ if gtest_dep.found()
     ['xkit_layout',        'tests/unit/layout_test.cc',        'xkit Layout'],
     ['xkit_animation',     'tests/unit/animation_test.cc',     'xkit Animation'],
     ['xkit_hit_test',      'tests/unit/hit_test.cc',           'xkit HitTest'],
+    ['xkit_component',     'tests/unit/component_test.cc',     'xkit Component'],
     ['xkit_three_tree',    'tests/unit/three_tree_test.cc',    'xkit ThreeTree'],
     ['xkit_event',         'tests/unit/event_test.cc',         'xkit Event'],
     ['xkit_cursor',        'tests/unit/cursor_test.cc',        'xkit Cursor'],

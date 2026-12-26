@@ -18,6 +18,7 @@ struct ListRow {
     std::vector<std::string> cells{};   // one for each column there is (setColumns)
     std::string glyph{};       // a sign of the font for an icon, in the same place: "⚡"
     std::string button{};      // at its very end, pressed by itself (setOnButton): "⏏"
+    bool operator==(const ListRow&) const = default;
 };
 
 // A column at the right of the rows: a size, a date. Its width is at text size 100%.
@@ -89,6 +90,13 @@ public:
     void show(size_t row) noexcept { setCurrent(row); reveal_ = row; }
     void showTop() noexcept { reveal_ = 0; }
     [[nodiscard]] size_t takeReveal() noexcept { return std::exchange(reveal_, kNone); }
+
+    // For its element: this list goes on from `was`, the one on the screen till now. The rows
+    // picked and the current one stay so, wherever they are now, if this one has none of its
+    // own (by a row's name and the first of its columns; of two alike, the first is the first).
+    // Returns whether some that were picked are gone: tellPicked, once it's on the screen.
+    [[nodiscard]] bool goOnFrom(const ListViewWidget& was);
+    void tellPicked() { told(); }
 
     void open(size_t row) const { if (on_open_ && row < rows_.size()) on_open_(row); }
     void menu(size_t row, float x, float y) const { if (on_menu_ && row < rows_.size()) on_menu_(row, x, y); }

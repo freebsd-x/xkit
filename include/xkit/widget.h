@@ -23,6 +23,11 @@ public:
 
     [[nodiscard]] virtual std::shared_ptr<Element> createElement() noexcept = 0;
 
+    // Which of its siblings this is, whatever its place: for the children of a Component's
+    // build() that come, go or move (xkit/component.h).
+    void setKey(std::string key) noexcept { key_ = std::move(key); }
+    [[nodiscard]] const std::string& key() const noexcept { return key_; }
+
     // ── Common styling properties ──────────────────────────────────────────
     void setPadding(float p) noexcept { padding_ = p; }
     [[nodiscard]] float padding() const noexcept { return padding_; }
@@ -165,6 +170,8 @@ protected:
     // Accessibility
     std::string accessibility_label_;
     std::string accessibility_role_;
+
+    std::string key_;
 };
 
 class Spacer : public Widget {
@@ -355,6 +362,9 @@ public:
         if (sort_col_ == i) ascending_ = !ascending_;
         else { sort_col_ = i; ascending_ = true; }
     }
+
+    // Sorted by column i (-1: as the rows come).
+    void setSort(int i, bool ascending) noexcept { sort_col_ = i; ascending_ = ascending; }
 
     // Highlight a row by its ORIGINAL index (-1 = none). A row tap sets this
     // itself (live highlight); apps can also seed/persist it across rebuilds.
@@ -827,6 +837,7 @@ public:
     [[nodiscard]] const std::vector<std::shared_ptr<Widget>>& children() const noexcept { return children_; }
     // Each row in the middle (as it comes), or from the left. Before it's on screen.
     void setCentred(bool b) noexcept { centred_ = b; }
+    [[nodiscard]] bool centred() const noexcept { return centred_; }
 private:
     std::vector<std::shared_ptr<Widget>> children_;
     bool centred_{true};

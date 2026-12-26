@@ -37,6 +37,14 @@ public:
         return false;
     }
 
+    // Where it's scrolled to is the node's, and stays.
+    bool take(const std::shared_ptr<Widget>& next) noexcept override {
+        (void)SingleChildElement::take(next);
+        std::static_pointer_cast<RenderScrollView>(renderNode_)->setFills(std::static_pointer_cast<ScrollViewWidget>(widget_)->fills());
+        hookWidget();
+        return true;
+    }
+
     void mount(std::shared_ptr<Element> parent) noexcept override {
         SingleChildElement::mount(parent);
         // A finger letting go of the page (TouchRouter): it glides on as after a
@@ -46,6 +54,9 @@ public:
                 auto self = std::static_pointer_cast<ScrollViewElement>(weak.lock());
                 return self && self->fling(velocity);
             });
+        hookWidget();
+    }
+    void hookWidget() noexcept {
         const std::weak_ptr<RenderScrollView> node = std::static_pointer_cast<RenderScrollView>(renderNode_);
         std::static_pointer_cast<ScrollViewWidget>(widget_)->setScrollHooks(
             [node] { const auto n = node.lock(); return n ? std::max(0.0f, n->maxScroll() - n->getScrollY()) : 0.0f; },

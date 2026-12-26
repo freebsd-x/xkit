@@ -63,6 +63,16 @@ public:
     void mount(std::shared_ptr<Element> p) noexcept override { parent_ = p; renderNode_->setOwnerElement(shared_from_this()); }
     void update(std::shared_ptr<Widget> w) noexcept override { widget_ = w; apply_widget_props(renderNode_, widget_); }
     void unmount() noexcept override { parent_.reset(); }
+    // The same picture isn't read or sent to the screen again. Another one, or one the app
+    // draws, is made anew. (A file whose picture has changed needs another key.)
+    bool take(const std::shared_ptr<Widget>& next) noexcept override {
+        const auto a = std::static_pointer_cast<ImageWidget>(widget_), b = std::static_pointer_cast<ImageWidget>(next);
+        if (a->source() || b->source() || a->path() != b->path() || a->fitMode() != b->fitMode() ||
+            a->hasFixedSize() != b->hasFixedSize() || a->fixedWidth() != b->fixedWidth() || a->fixedHeight() != b->fixedHeight() ||
+            a->pixelWidth() != b->pixelWidth() || a->pixelHeight() != b->pixelHeight() || a->pixels() != b->pixels()) return false;
+        update(next);
+        return true;
+    }
     // The display's scale changed: drawn again at it, or kept as it was if it can't be.
     void syncState() noexcept override {
         Element::syncState();
@@ -120,6 +130,14 @@ public:
         child_element_.reset();
         mount(parent_.lock());
     }
+    bool take(const std::shared_ptr<Widget>& next) noexcept override {
+        widget_ = next;
+        apply_widget_props(renderNode_, widget_);
+        child_element_ = reconcile(std::move(child_element_), std::static_pointer_cast<CardWidget>(widget_)->child(), shared_from_this());
+        renderNode_->clearChildren();
+        if (child_element_) renderNode_->addChild(child_element_->getRenderNode());
+        return true;
+    }
     void unmount() noexcept override {
         if (child_element_) child_element_->unmount();
         renderNode_->clearChildren();
@@ -156,6 +174,7 @@ class ExpanderElement : public Element {
 public:
     explicit ExpanderElement(std::shared_ptr<ExpanderWidget> widget) {
         widget_ = std::static_pointer_cast<Widget>(widget);
+        given_ = widget->expanded();
         auto col = std::make_shared<RenderFlexColumn>();
         col->setGap(widget->contentGap());
         renderNode_ = col;
@@ -171,6 +190,19 @@ public:
     void update(std::shared_ptr<Widget> newWidget) noexcept override {
         widget_ = std::move(newWidget);
         rebuild();
+    }
+
+    // Its title and what's in it go on. Open or not: as a switch's value, the app's if it's
+    // told (onToggle), else what the user left it at.
+    bool take(const std::shared_ptr<Widget>& next) noexcept override {
+        const auto a = std::static_pointer_cast<ExpanderWidget>(widget_), b = std::static_pointer_cast<ExpanderWidget>(next);
+        const bool given = b->expanded();
+        if (!b->onToggle() && given == given_) b->setExpanded(a->expanded());
+        given_ = given;
+        widget_ = next;
+        apply_widget_props(renderNode_, widget_);
+        rebuild(/*keep=*/true);
+        return true;
     }
 
     void unmount() noexcept override {
@@ -241,8 +273,9 @@ private:
     }
 
     // (Re)build the header row, and the content below it when expanded.
-    void rebuild() noexcept {
-        teardownChildren();
+    // `keep`: what's there goes on as the new ones (take).
+    void rebuild(bool keep = false) noexcept {
+        if (!keep) teardownChildren();
         auto w = std::static_pointer_cast<ExpanderWidget>(widget_);
 
         // Header row = caret + the user's header widget; the whole row is clickable.
@@ -257,19 +290,17 @@ private:
         headerRow->setCrossAxisAlignment(CrossAxisAlignment::Center);
         headerRow->setCursor(CursorShape::Pointer);
 
-        header_element_ = headerRow->createElement();
-        header_element_->mount(shared_from_this());
+        const auto self = shared_from_this();
+        header_element_ = reconcile(std::move(header_element_), headerRow, self);
+        content_element_ = reconcile(std::move(content_element_), w->expanded() ? w->content() : nullptr, self);
+        renderNode_->clearChildren();
         renderNode_->addChild(header_element_->getRenderNode());
-
-        if (w->expanded() && w->content()) {
-            content_element_ = w->content()->createElement();
-            content_element_->mount(shared_from_this());
-            renderNode_->addChild(content_element_->getRenderNode());
-        }
+        if (content_element_) renderNode_->addChild(content_element_->getRenderNode());
     }
 
     std::shared_ptr<Element> header_element_;
     std::shared_ptr<Element> content_element_;
+    bool given_;   // open or not, as its widget came (take)
 };
 
 std::shared_ptr<Element> ExpanderWidget::createElement() noexcept {
@@ -294,6 +325,11 @@ public:
         apply_widget_props(renderNode_, widget_);
     }
     void unmount() noexcept override { parent_.reset(); }
+    bool take(const std::shared_ptr<Widget>& next) noexcept override {
+        if (std::static_pointer_cast<DividerWidget>(widget_)->thickness() != std::static_pointer_cast<DividerWidget>(next)->thickness()) return false;
+        update(next);
+        return true;
+    }
 };
 
 std::shared_ptr<Element> DividerWidget::createElement() noexcept {
@@ -323,6 +359,13 @@ public:
     void update(std::shared_ptr<Widget> newWidget) noexcept override {
         widget_ = std::move(newWidget);
         apply_widget_props(renderNode_, widget_);
+    }
+    // (A drag goes on: each move of it may have the screen built again.)
+    bool take(const std::shared_ptr<Widget>& next) noexcept override {
+        const auto a = std::static_pointer_cast<SplitterWidget>(widget_), b = std::static_pointer_cast<SplitterWidget>(next);
+        if (a->orientation() != b->orientation() || a->thickness() != b->thickness()) return false;
+        update(next);
+        return true;
     }
     void unmount() noexcept override { parent_.reset(); }
 
@@ -389,14 +432,7 @@ public:
         parent_ = parent;
         renderNode_->setOwnerElement(shared_from_this());
         auto w = std::static_pointer_cast<ListTileWidget>(widget_);
-        // A switch or slider in a row is what the row's title says, to a screen reader.
-        if (const auto title = std::dynamic_pointer_cast<TextWidget>(w->title()))
-            for (auto* sw : {&w->leading(), &w->subtitle(), &w->trailing()}) {
-                Widget* c = sw->get();
-                if (c && c->accessibilityLabel().empty() &&
-                    (dynamic_cast<SwitchWidget*>(c) || dynamic_cast<SliderWidget*>(c) || dynamic_cast<CheckboxWidget*>(c)))
-                    c->setAccessibilityLabel(title->text());
-            }
+        nameControls(*w);
         // Order: leading, title, subtitle, trailing
         for (auto* sw : {&w->leading(), &w->title(), &w->subtitle(), &w->trailing()}) {
             if (*sw) {
@@ -413,6 +449,41 @@ public:
         child_elements_.clear();
         renderNode_->clearChildren();
         mount(parent_.lock());
+    }
+    // Each part goes on as the same part of the new row.
+    bool take(const std::shared_ptr<Widget>& next) noexcept override {
+        const auto parts = [](const ListTileWidget& t) { return std::array<std::shared_ptr<Widget>, 4>{t.leading(), t.title(), t.subtitle(), t.trailing()}; };
+        const auto was = parts(*std::static_pointer_cast<ListTileWidget>(widget_));
+        widget_ = next;
+        const auto w = std::static_pointer_cast<ListTileWidget>(widget_);
+        const auto now = parts(*w);
+        const auto node = std::static_pointer_cast<RenderListTile>(renderNode_);
+        node->setHasLeading(now[0] != nullptr);
+        node->setHasTitle(now[1] != nullptr);
+        node->setHasSubtitle(now[2] != nullptr);
+        node->setHasTrailing(now[3] != nullptr);
+        apply_widget_props(renderNode_, widget_);
+        nameControls(*w);
+        std::vector<std::shared_ptr<Element>> had;
+        had.swap(child_elements_);
+        renderNode_->clearChildren();
+        for (size_t i = 0; i < now.size(); ++i) {
+            const auto it = std::find_if(had.begin(), had.end(), [&](const auto& e) { return e && was[i] && e->sourceWidget() == was[i]; });
+            auto e = reconcile(it != had.end() ? std::exchange(*it, nullptr) : nullptr, now[i], shared_from_this());
+            if (!e) continue;
+            renderNode_->addChild(e->getRenderNode());
+            child_elements_.push_back(std::move(e));
+        }
+        for (const auto& e : had) dropElement(e);
+        return true;
+    }
+    // A switch or slider in a row is what the row's title says, to a screen reader.
+    static void nameControls(const ListTileWidget& w) {
+        if (const auto title = std::dynamic_pointer_cast<TextWidget>(w.title()))
+            for (Widget* c : {w.leading().get(), w.subtitle().get(), w.trailing().get()})
+                if (c && c->accessibilityLabel().empty() &&
+                    (dynamic_cast<SwitchWidget*>(c) || dynamic_cast<SliderWidget*>(c) || dynamic_cast<CheckboxWidget*>(c)))
+                    c->setAccessibilityLabel(title->text());
     }
     void unmount() noexcept override {
         for (auto& el : child_elements_) el->unmount();
@@ -495,6 +566,16 @@ public:
         renderNode_->clearChildren();
         child_element_.reset();
         mount(parent_.lock());
+    }
+    bool take(const std::shared_ptr<Widget>& next) noexcept override {
+        widget_ = next;
+        const auto w = std::static_pointer_cast<BadgeWidget>(widget_);
+        std::static_pointer_cast<RenderBadge>(renderNode_)->setCount(w->count());
+        apply_widget_props(renderNode_, widget_);
+        child_element_ = reconcile(std::move(child_element_), w->child(), shared_from_this());
+        renderNode_->clearChildren();
+        if (child_element_) renderNode_->addChild(child_element_->getRenderNode());
+        return true;
     }
     void unmount() noexcept override {
         if (child_element_) child_element_->unmount();

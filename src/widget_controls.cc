@@ -6,7 +6,7 @@ namespace fbx::xkit {
 
 class SegmentedControlElement : public Element {
 public:
-    explicit SegmentedControlElement(std::shared_ptr<SegmentedControlWidget> w) {
+    explicit SegmentedControlElement(std::shared_ptr<SegmentedControlWidget> w) : given_(w->selected()) {
         widget_ = std::move(w);
         renderNode_ = std::make_shared<RenderFlexRow>();
     }
@@ -17,6 +17,17 @@ public:
         rebuild();
     }
     void update(std::shared_ptr<Widget> nw) noexcept override { widget_ = std::move(nw); rebuild(); }
+    // Its segments go on at their places; which is chosen, as a switch's value (below).
+    bool take(const std::shared_ptr<Widget>& next) noexcept override {
+        const auto was = std::static_pointer_cast<SegmentedControlWidget>(widget_), w = std::static_pointer_cast<SegmentedControlWidget>(next);
+        const int given = w->selected();
+        if (!w->onChange() && given == given_ && was->segments() == w->segments()) w->setSelected(was->selected());
+        given_ = given;
+        widget_ = next;
+        apply_widget_props(renderNode_, widget_);
+        rebuild(/*keep=*/true);
+        return true;
+    }
     void unmount() noexcept override {
         for (auto& e : segment_elements_) e->unmount();
         segment_elements_.clear();
@@ -53,9 +64,13 @@ public:
     }
 
 private:
-    void rebuild() noexcept {
-        for (auto& e : segment_elements_) e->unmount();
-        segment_elements_.clear();
+    void rebuild(bool keep = false) noexcept {
+        std::vector<std::shared_ptr<Element>> had;
+        had.swap(segment_elements_);
+        if (!keep) {
+            for (auto& e : had) e->unmount();
+            had.clear();
+        }
         renderNode_->clearChildren();
 
         auto w = std::static_pointer_cast<SegmentedControlWidget>(widget_);
@@ -83,11 +98,12 @@ private:
                 seg->setBorderRadius(radius::control);
                 seg->setColor(th.onAccent);
             }   // inactive: unstyled, so it follows the theme
-            auto el = seg->createElement();
-            el->mount(self);
+            const size_t at = segment_elements_.size();
+            auto el = reconcile(at < had.size() ? std::exchange(had[at], nullptr) : nullptr, seg, self);
             renderNode_->addChild(el->getRenderNode());
             segment_elements_.push_back(std::move(el));
         }
+        for (const auto& e : had) dropElement(e);
         shown_selected_ = w->selected();
         shown_disabled_ = w->isDisabled();
     }
@@ -95,6 +111,7 @@ private:
     std::vector<std::shared_ptr<Element>> segment_elements_;
     int shown_selected_ = -2;
     bool shown_disabled_ = false;
+    int given_;   // the choice its widget came with (take)
 };
 
 std::shared_ptr<Element> SegmentedControlWidget::createElement() noexcept {
@@ -185,6 +202,7 @@ class CheckboxElement : public Element {
 public:
     explicit CheckboxElement(std::shared_ptr<CheckboxWidget> widget) {
         widget_ = std::static_pointer_cast<Widget>(widget);
+        given_ = widget->checked();
         auto node = std::make_shared<RenderCheckbox>();
         node->setChecked(widget->checked());
         renderNode_ = node;
@@ -199,6 +217,15 @@ public:
         auto w = std::static_pointer_cast<CheckboxWidget>(widget_);
         std::static_pointer_cast<RenderCheckbox>(renderNode_)->setChecked(w->checked());
         apply_widget_props(renderNode_, widget_);
+    }
+    bool take(const std::shared_ptr<Widget>& next) noexcept override {
+        const auto a = std::static_pointer_cast<CheckboxWidget>(widget_), b = std::static_pointer_cast<CheckboxWidget>(next);
+        if (a->hasFixedSize() && !b->hasFixedSize()) return false;   // (its own size is gone under the one given)
+        const auto given = b->checked();
+        if (!b->onChanged() && given == given_) b->setChecked(a->checked());   // (nobody was told: what the user chose stays)
+        given_ = given;
+        update(next);
+        return true;
     }
     void unmount() noexcept override { parent_.reset(); }
     void syncState() noexcept override {
@@ -233,6 +260,9 @@ public:
             .x = abs.x_, .y = abs.y_, .width = sz.width_, .height = sz.height_
         };
     }
+
+private:
+    bool given_;   // what its widget came with (take)
 };
 
 std::shared_ptr<Element> CheckboxWidget::createElement() noexcept {
@@ -245,6 +275,7 @@ class SwitchElement : public Element {
 public:
     explicit SwitchElement(std::shared_ptr<SwitchWidget> widget) {
         widget_ = std::static_pointer_cast<Widget>(widget);
+        given_ = widget->value();
         auto node = std::make_shared<RenderSwitch>(widget->value());
         renderNode_ = node;
         apply_widget_props(renderNode_, widget_);
@@ -258,6 +289,15 @@ public:
         auto w = std::static_pointer_cast<SwitchWidget>(widget_);
         std::static_pointer_cast<RenderSwitch>(renderNode_)->setValue(w->value());
         apply_widget_props(renderNode_, widget_);
+    }
+    bool take(const std::shared_ptr<Widget>& next) noexcept override {
+        const auto a = std::static_pointer_cast<SwitchWidget>(widget_), b = std::static_pointer_cast<SwitchWidget>(next);
+        if (a->hasFixedSize() && !b->hasFixedSize()) return false;   // (its own size is gone under the one given)
+        const auto given = b->value();
+        if (!b->onChanged() && given == given_) b->setValue(a->value());   // (nobody was told: what the user chose stays)
+        given_ = given;
+        update(next);
+        return true;
     }
     void unmount() noexcept override { parent_.reset(); }
     void syncState() noexcept override {
@@ -297,6 +337,9 @@ public:
             .x = abs.x_, .y = abs.y_, .width = sz.width_, .height = sz.height_
         };
     }
+
+private:
+    bool given_;   // what its widget came with (take)
 };
 
 std::shared_ptr<Element> SwitchWidget::createElement() noexcept {
@@ -309,6 +352,7 @@ class SliderElement : public Element {
 public:
     explicit SliderElement(std::shared_ptr<SliderWidget> widget) {
         widget_ = std::static_pointer_cast<Widget>(widget);
+        given_ = widget->value();
         auto node = std::make_shared<RenderSlider>(widget->value(), widget->minVal(), widget->maxVal());
         renderNode_ = node;
         apply_widget_props(renderNode_, widget_);
@@ -322,6 +366,15 @@ public:
         auto w = std::static_pointer_cast<SliderWidget>(widget_);
         std::static_pointer_cast<RenderSlider>(renderNode_)->setValue(w->value());
         apply_widget_props(renderNode_, widget_);
+    }
+    bool take(const std::shared_ptr<Widget>& next) noexcept override {   // (its range is the node's from the start)
+        const auto a = std::static_pointer_cast<SliderWidget>(widget_), b = std::static_pointer_cast<SliderWidget>(next);
+        if (a->minVal() != b->minVal() || a->maxVal() != b->maxVal()) return false;
+        const auto given = b->value();
+        if (!b->onChanged() && given == given_) b->setValue(a->value());   // (nobody was told: what the user chose stays)
+        given_ = given;
+        update(next);
+        return true;
     }
     void unmount() noexcept override { parent_.reset(); }
     void syncState() noexcept override {
@@ -392,6 +445,9 @@ public:
             .x = abs.x_, .y = abs.y_, .width = sz.width_, .height = sz.height_
         };
     }
+
+private:
+    float given_;   // what its widget came with (take)
 };
 
 std::shared_ptr<Element> SliderWidget::createElement() noexcept {
@@ -417,6 +473,7 @@ public:
         std::static_pointer_cast<RenderProgressBar>(renderNode_)->setValue(w->value());
         apply_widget_props(renderNode_, widget_);
     }
+    bool take(const std::shared_ptr<Widget>& next) noexcept override { update(next); return true; }
     void syncState() noexcept override {
         // Progress set after mounting reaches the bar (it froze at its first value).
         std::static_pointer_cast<RenderProgressBar>(renderNode_)->setValue(
@@ -459,6 +516,13 @@ public:
         std::static_pointer_cast<RenderRadioButton>(renderNode_)->setSelected(
             w->group()->selectedIndex() == w->index());
         apply_widget_props(renderNode_, widget_);
+    }
+    // (Which is chosen is the group's: an app keeps the group, not makes one in each build.)
+    bool take(const std::shared_ptr<Widget>& next) noexcept override {
+        const auto a = std::static_pointer_cast<RadioButtonWidget>(widget_), b = std::static_pointer_cast<RadioButtonWidget>(next);
+        if (a->group() != b->group() || a->index() != b->index() || (a->hasFixedSize() && !b->hasFixedSize())) return false;
+        update(next);
+        return true;
     }
     void unmount() noexcept override { parent_.reset(); }
     [[nodiscard]] bool handleEvent(const shared::InputMessage& event) noexcept override {
@@ -510,14 +574,17 @@ class StepperElement : public Element {
 public:
     explicit StepperElement(std::shared_ptr<StepperWidget> widget) {
         widget_ = std::static_pointer_cast<Widget>(widget);
-        auto row = std::make_shared<RenderFlexRow>();
-        renderNode_ = row;
+        given_ = widget->value();
+        renderNode_ = std::make_shared<RenderFlexRow>();
+        applyOwn();
+    }
+    void applyOwn() noexcept {
         apply_widget_props(renderNode_, widget_);
         // Assert our geometry/alignment AFTER apply_widget_props (which would
         // otherwise reset alignment to the widget's Start defaults).
-        row->setFixedSize(widget->width(), kHeight);
-        row->setCrossAxisAlignment(CrossAxisAlignment::Center);
-        row->setMainAxisAlignment(MainAxisAlignment::SpaceBetween);
+        renderNode_->setFixedSize(std::static_pointer_cast<StepperWidget>(widget_)->width(), kHeight);
+        renderNode_->setCrossAxisAlignment(CrossAxisAlignment::Center);
+        renderNode_->setMainAxisAlignment(MainAxisAlignment::SpaceBetween);
     }
 
     void mount(std::shared_ptr<Element> parent) noexcept override {
@@ -542,8 +609,7 @@ public:
             renderNode_->addChild(el->getRenderNode());
             child_elements_.push_back(el);
         }
-        // Remember the value label's RenderText so syncState can retitle it live.
-        value_render_ = std::dynamic_pointer_cast<RenderText>(child_elements_[1]->getRenderNode());
+        value_text_ = valueTxt;   // (syncState says the value in it)
     }
 
     void update(std::shared_ptr<Widget> newWidget) noexcept override {
@@ -551,15 +617,26 @@ public:
         for (auto& e : child_elements_) e->unmount();
         child_elements_.clear();
         renderNode_->clearChildren();
-        value_render_.reset();
+        value_text_.reset();
         mount(parent_.lock());
+    }
+
+    bool take(const std::shared_ptr<Widget>& next) noexcept override {
+        const auto a = std::static_pointer_cast<StepperWidget>(widget_), b = std::static_pointer_cast<StepperWidget>(next);
+        if (a->width() != b->width() || a->buttonWidth() != b->buttonWidth() || a->hasFixedSize() != b->hasFixedSize()) return false;
+        const float given = b->value();
+        if (!b->onChanged() && given == given_) b->setValue(a->value());   // (as a switch's)
+        given_ = given;
+        widget_ = next;
+        applyOwn();
+        return true;   // (syncState shows the value)
     }
 
     void unmount() noexcept override {
         for (auto& e : child_elements_) e->unmount();
         child_elements_.clear();
         renderNode_->clearChildren();
-        value_render_.reset();
+        value_text_.reset();
         parent_.reset();
     }
 
@@ -570,7 +647,7 @@ public:
     void syncState() noexcept override {
         renderNode_->setVisibility(widget_->isVisible());
         auto w = std::static_pointer_cast<StepperWidget>(widget_);
-        if (value_render_) value_render_->setText(w->formatValue());
+        if (value_text_) value_text_->setText(w->formatValue());
         for (auto& e : child_elements_) e->syncState();
     }
 
@@ -611,7 +688,8 @@ public:
 
 private:
     std::vector<std::shared_ptr<Element>> child_elements_;
-    std::shared_ptr<RenderText> value_render_;
+    std::shared_ptr<TextWidget> value_text_;
+    float given_;   // what its widget came with (take)
 };
 
 std::shared_ptr<Element> StepperWidget::createElement() noexcept {
@@ -638,6 +716,16 @@ public:
         renderNode_->setOwnerElement(shared_from_this());
     }
     void update(std::shared_ptr<Widget> nw) noexcept override { widget_ = std::move(nw); }
+    // (It turns on from where it was.)
+    bool take(const std::shared_ptr<Widget>& next) noexcept override {
+        const auto a = std::static_pointer_cast<SpinnerWidget>(widget_), b = std::static_pointer_cast<SpinnerWidget>(next);
+        const Color x = a->color(), y = b->color();
+        if (a->diameter() != b->diameter() || a->dotCount() != b->dotCount() || a->hasColor() != b->hasColor() ||
+            (a->hasColor() && (x.r != y.r || x.g != y.g || x.b != y.b || x.a != y.a))) return false;
+        update(next);
+        apply_widget_props(renderNode_, widget_);
+        return true;
+    }
     void unmount() noexcept override { parent_.reset(); }
     void onThemeChanged(const Theme& th) noexcept override {
         auto sw = std::static_pointer_cast<SpinnerWidget>(widget_);

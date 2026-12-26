@@ -30,6 +30,12 @@ public:
     virtual void update(std::shared_ptr<Widget> newWidget) noexcept = 0;
     virtual void unmount() noexcept = 0;
 
+    // Go on as `next`, a new widget of the same type and key, keeping what the user has done
+    // here (focus, caret, typed text, scroll) and passing it on to the children (a Component's
+    // build: xkit/component.h). False: it can't, and nothing was changed; a new element takes
+    // its place. Not update(), which starts most of them afresh.
+    [[nodiscard]] virtual bool take(const std::shared_ptr<Widget>& next) noexcept { (void)next; return false; }
+
     virtual void onThemeChanged(const Theme& theme) noexcept { (void)theme; }
     virtual void syncState() noexcept;
 

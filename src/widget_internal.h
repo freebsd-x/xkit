@@ -44,6 +44,16 @@ std::string resolve_asset_path(const std::string& path);
 // A widget's look and layout properties, put on its node. In widget.cc.
 void apply_widget_props(std::shared_ptr<RenderNode> node, std::shared_ptr<Widget> widget);
 
+// What's on the screen as `old`, for `next` at its place (component.cc): `old` itself if it can
+// go on as it, else a new element, mounted, and `old` dropped. Its node is for the caller to put
+// in its own. Either may be null.
+std::shared_ptr<Element> reconcile(std::shared_ptr<Element> old, const std::shared_ptr<Widget>& next,
+                                   const std::shared_ptr<Element>& parent) noexcept;
+// Whether `next` is of the type and key of what `e` was made from.
+bool sameKind(const Element& e, const Widget& next) noexcept;
+// Unmounted, the focus and the pointer not left with it.
+void dropElement(const std::shared_ptr<Element>& e) noexcept;
+
 class SingleChildElement : public Element {
 public:
     SingleChildElement(std::shared_ptr<Widget> widget, std::shared_ptr<RenderNode> node) {
@@ -74,6 +84,19 @@ public:
         mount(parent_.lock());
     }
     void unmount() noexcept override { if (child_element_) child_element_->unmount(); renderNode_->clearChildren(); parent_.reset(); }
+    // (Those derived from it hold their state in themselves and read the widget as they need it;
+    // the ones that don't say so in a take() of their own.)
+    bool take(const std::shared_ptr<Widget>& next) noexcept override {
+        widget_ = next;
+        apply_widget_props(renderNode_, widget_);
+        const auto child = childOf(*widget_);
+        hidden_child_.reset();
+        if (!child_element_ && child && !child->isVisible()) { hidden_child_ = child; return true; }   // (as mount does)
+        child_element_ = reconcile(std::move(child_element_), child, shared_from_this());
+        renderNode_->clearChildren();
+        if (child_element_) renderNode_->addChild(child_element_->getRenderNode());
+        return true;
+    }
 
     void onThemeChanged(const Theme& theme) noexcept override {
         if (child_element_) child_element_->onThemeChanged(theme);
@@ -105,6 +128,15 @@ protected:
     std::shared_ptr<Element> child_element_;
 
 private:
+    static std::shared_ptr<Widget> childOf(const Widget& w) noexcept {
+        if (const auto* c = dynamic_cast<const ContainerWidget*>(&w)) return c->child();
+        if (const auto* c = dynamic_cast<const ScrollViewWidget*>(&w)) return c->child();
+        if (const auto* c = dynamic_cast<const ButtonWidget*>(&w)) return c->child();
+        if (const auto* c = dynamic_cast<const GestureDetectorWidget*>(&w)) return c->child();
+        if (const auto* c = dynamic_cast<const DragSourceWidget*>(&w)) return c->child();
+        if (const auto* c = dynamic_cast<const FlexibleWidget*>(&w)) return c->child();
+        return nullptr;
+    }
     void mountChild(const std::shared_ptr<Widget>& child) noexcept {
         child_element_ = child->createElement();
         child_element_->mount(shared_from_this());

@@ -27,6 +27,12 @@ public:
         text_node->setWrap(text_widget->wraps());
         apply_widget_props(renderNode_, widget_);
     }
+    // (A colour it was given stays on the node: without one now, it starts afresh.)
+    bool take(const std::shared_ptr<Widget>& next) noexcept override {
+        if (std::static_pointer_cast<TextWidget>(widget_)->hasColor() && !std::static_pointer_cast<TextWidget>(next)->hasColor()) return false;
+        update(next);
+        return true;
+    }
     void unmount() noexcept override { parent_.reset(); }
 
     // A retained label changed with setText()/setColor() after mounting (a
@@ -119,7 +125,7 @@ class TextInputElement : public Element {
 public:
     explicit TextInputElement(std::shared_ptr<TextInputWidget> widget) {
         widget_ = std::static_pointer_cast<Widget>(widget);
-        edit_.text = widget->text();
+        edit_.text = given_ = widget->text();
         edit_.cursor = edit_.anchor = edit_.text.size();   // start at the end
         field_node_ = std::make_shared<RenderTextField>(widget->fontSize() * textScale());
         renderNode_ = std::make_shared<RenderTextFieldBox>(field_node_);
@@ -190,6 +196,17 @@ public:
         });
         applyProps();
         refreshField(/*force=*/true);
+    }
+    // What was typed stays, unless the new widget was given another text than the one before it:
+    // built from a state that doesn't follow each key, it comes with the first text again.
+    bool take(const std::shared_ptr<Widget>& next) noexcept override {
+        if (widget_->hasBackground() && !next->hasBackground()) return false;   // (its own fill comes with the theme)
+        const auto w = std::static_pointer_cast<TextInputWidget>(next);
+        const std::string given = w->text();
+        if (given == given_) w->setText(edit_.text);
+        update(next);
+        given_ = given;
+        return true;
     }
     // The widget's own, then the field's: a small inset on the left (unless the app
     // gave it a padding), with the text in the middle of the box's height (the box's
@@ -469,6 +486,7 @@ private:
     }
 
     TextEditState edit_;
+    std::string   given_;     // the text its widget came with (take)
     std::string   preedit_;   // in-progress IME composition
     shared::ImeText ime_text_;
     std::string   sig_;       // last-rendered signature (change-detection)

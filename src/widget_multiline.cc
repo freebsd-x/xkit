@@ -217,7 +217,7 @@ class MultilineTextInputElement : public Element {
 public:
     explicit MultilineTextInputElement(std::shared_ptr<MultilineTextInputWidget> widget) {
         widget_ = std::static_pointer_cast<Widget>(widget);
-        edit_.text = widget->text();
+        edit_.text = given_ = widget->text();
         edit_.cursor = edit_.anchor = edit_.text.size();
         fs_   = widget->fontSize() * textScale();
         renderNode_ = std::make_shared<RenderEditorLines>(fs_);
@@ -257,6 +257,22 @@ public:
         adoptOptions(*w);
         apply_widget_props(renderNode_, widget_);
         refresh(/*force=*/true);
+    }
+    // As a one-line field's: what was typed, what can be undone and the caret stay, unless the
+    // new widget was given another text than the one before it.
+    bool take(const std::shared_ptr<Widget>& next) noexcept override {
+        if (widget_->hasBackground() && !next->hasBackground()) return false;   // (its own fill comes with the theme)
+        const auto w = std::static_pointer_cast<MultilineTextInputWidget>(next);
+        const auto was = std::static_pointer_cast<MultilineTextInputWidget>(widget_);
+        std::string given = w->text();
+        if (given == given_) w->setText(edit_.text);
+        given_ = std::move(given);
+        // (Another highlighter can't be told from the same one made again. What the lines were
+        // coloured by is worked out anew: an editor of long texts is best kept in a member.)
+        if (w->highlighter() || was->highlighter()) highlighter_version_ = w->highlighterVersion() + 1;
+        update(next);
+        w->noteCaret({edit_.cursor, edit_.anchor});
+        return true;
     }
     void onFocused() noexcept override { imeOn(); }
     void unmount() noexcept override { imeLeave(this); renderNode_->clearChildren(); parent_.reset(); }
@@ -841,6 +857,7 @@ private:
     }
 
     TextEditState edit_;
+    std::string   given_;     // the text its widget came with (take)
     std::string   preedit_;
     shared::ImeText ime_text_;
     std::string   sig_;

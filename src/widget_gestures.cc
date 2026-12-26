@@ -117,6 +117,11 @@ public:
         : SingleChildElement(w, std::make_shared<RenderBox>(0, 0)) {
         if (w->onPan()) renderNode_->setCursor(CursorShape::Grab);
     }
+    // (The open hand is for one that pans, given as it's made.)
+    bool take(const std::shared_ptr<Widget>& next) noexcept override {
+        const auto pans = [](const std::shared_ptr<Widget>& w) { return static_cast<bool>(std::static_pointer_cast<GestureDetectorWidget>(w)->onPan()); };
+        return pans(widget_) == pans(next) && SingleChildElement::take(next);
+    }
 
     [[nodiscard]] bool handleEvent(const shared::InputMessage& ev) noexcept override {
         auto w = std::static_pointer_cast<GestureDetectorWidget>(widget_);

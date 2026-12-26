@@ -54,6 +54,35 @@ void ListViewWidget::pickRange(size_t from, size_t to) noexcept {
     told();
 }
 
+bool ListViewWidget::goOnFrom(const ListViewWidget& was) {
+    // (What's drawn is kept by this number: the same rows, the same number, and other ones a
+    // new one, whatever count this widget had come to.)
+    const bool same = rows_ == was.rows_ && columns_ == was.columns_;
+    version_ = same ? was.version_ : std::max(version_, was.version_) + 1;
+    if (count_ || current_ != kNone) return false;
+    if (rows_.size() == was.rows_.size() && same) {
+        picked_ = was.picked_;
+        count_ = was.count_;
+        current_ = was.current_;
+        return false;
+    }
+    if (!was.count_ && was.current_ == kNone) return false;
+    const auto name = [](const ListRow& r) { return r.text + '\0' + (r.cells.empty() ? std::string() : r.cells[0]); };
+    std::unordered_map<std::string, std::vector<size_t>> at;   // where each name is now
+    for (size_t i = 0; i < rows_.size(); ++i) at[name(rows_[i])].push_back(i);
+    std::unordered_map<std::string, size_t> seen;
+    for (size_t i = 0; i < was.rows_.size(); ++i) {
+        const auto it = at.find(name(was.rows_[i]));
+        if (it == at.end()) continue;
+        const size_t n = seen[it->first]++;
+        if (n >= it->second.size()) continue;
+        const size_t to = it->second[n];
+        if (was.picked(i)) { picked_[to] = true; ++count_; }
+        if (i == was.current_) current_ = to;
+    }
+    return count_ != was.count_;
+}
+
 namespace {
 
 constexpr float kMore = 44.0f;         // the "⋯" at the end of a row
@@ -260,6 +289,15 @@ public:
         widget_ = std::move(w);
         node().list = std::static_pointer_cast<ListViewWidget>(widget_);
         props();
+    }
+    // What's picked, the current row and a press under way stay (ListViewWidget::goOnFrom).
+    bool take(const std::shared_ptr<Widget>& next) noexcept override {
+        const auto was = std::static_pointer_cast<ListViewWidget>(widget_), w = std::static_pointer_cast<ListViewWidget>(next);
+        was->setRowAtHook(nullptr);   // (it asks this element)
+        const bool gone = w->goOnFrom(*was);
+        update(next);
+        if (gone) XApplication::post([w] { w->tellPicked(); });   // (not in the middle of a build)
+        return true;
     }
     void unmount() noexcept override {
         list().setRowAtHook(nullptr);

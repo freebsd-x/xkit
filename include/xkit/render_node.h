@@ -369,6 +369,9 @@ public:
         return fbx::xkit::tinted(fbx::xkit::ThemeManager::getInstance().colorOf(bgRole_), bgAlpha_);
     }
     void setFixedSize(float w, float h) noexcept { fixedWidth_ = w; fixedHeight_ = h; hasFixedSize_ = true; }
+    // As if never given one.
+    void clearFixedSize() noexcept { fixedWidth_ = fixedHeight_ = 0; hasFixedSize_ = false; }
+    void clearBackground() noexcept { backgroundColor_ = {}; hasBackground_ = false; bgRole_ = fbx::xkit::ThemeRole::None; fieldFill_ = false; }
     // The size to use given a node's `natural` (content) size: the fixed size,
     // except that a 0 axis next to a set one means "auto" — it takes the
     // natural size (setFixedSize(0, 26) = content width, 26 tall). (0, 0)
