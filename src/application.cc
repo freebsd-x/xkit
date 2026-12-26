@@ -232,6 +232,7 @@ static std::optional<std::chrono::steady_clock::time_point> g_wake_at;
 void XApplication::setDrawNeeded(std::function<bool()> cb) noexcept { g_draw_needed = std::move(cb); }
 void XApplication::setOnShown(std::function<void(bool)> cb) noexcept { g_shown_cb = std::move(cb); }
 static bool g_frame_wanted = false;           // the next pass draws, whatever it came of
+static std::optional<std::chrono::steady_clock::time_point> g_frame_at;   // ... and comes by then (requestFrame's own, beside g_wake_at)
 static std::function<void()> g_breathe;       // see breathe
 static bool g_breathing = false;
 static std::vector<std::function<bool()>> g_scrollers;
@@ -257,7 +258,7 @@ static void hoverAt(const std::shared_ptr<RenderNode>& root, bool gone, Offset a
 
 void XApplication::requestFrame() noexcept {
     g_frame_wanted = true;
-    wakeIn(16);
+    if (!g_frame_at) g_frame_at = std::chrono::steady_clock::now() + std::chrono::milliseconds(16);
 }
 
 void XApplication::breathe() noexcept {
@@ -1445,8 +1446,9 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
         bool only_woken = false;   // nothing but wakeIn's time having come
         {
             int timeout_ms = ticker.hasActiveAnimations() ? kActiveFrameMs : kIdleFrameMs;
-            if (g_wake_at) {
-                const auto left = std::chrono::duration_cast<std::chrono::microseconds>(*g_wake_at - std::chrono::steady_clock::now()).count();
+            for (const auto& at : {g_wake_at, g_frame_at}) {
+                if (!at) continue;
+                const auto left = std::chrono::duration_cast<std::chrono::microseconds>(*at - std::chrono::steady_clock::now()).count();
                 timeout_ms = static_cast<int>(std::min<int64_t>(timeout_ms, std::max<int64_t>(0, (left + 999) / 1000)));
             }
             bool posted_pending;
@@ -1457,8 +1459,9 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
             struct pollfd pfd[2] = {{shared_socket->fd(), wanted, 0}, {g_wake_pipe[0], POLLIN, 0}};
             (void)::poll(pfd, g_wake_pipe[0] >= 0 ? 2 : 1, timeout_ms);
             (void)shared_socket->flushUnsent();
-            const bool due = g_wake_at && std::chrono::steady_clock::now() >= *g_wake_at;
-            if (due) g_wake_at.reset();
+            bool due = false;
+            for (auto* at : {&g_wake_at, &g_frame_at})
+                if (*at && std::chrono::steady_clock::now() >= **at) due = true, at->reset();
             only_woken = due && !posted_pending && held.empty() && !(pfd[0].revents & POLLIN) && !ticker.hasActiveAnimations() &&
                          !(g_wake_pipe[0] >= 0 && (pfd[1].revents & POLLIN));
             if (g_wake_pipe[0] >= 0 && (pfd[1].revents & POLLIN)) {
@@ -1828,6 +1831,9 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
         using Clock = std::chrono::steady_clock;
         const auto since = [](Clock::time_point a, Clock::time_point b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
         const Clock::time_point t_input = Clock::now();
+        // What the messages had asked for is drawn in this pass: no other one for it 16 ms on.
+        // (What wants one after this, as an animation does, asks again below.)
+        g_frame_at.reset();
         Clock::time_point t_posted = t_input, t_frame = t_input, t_layout = t_input;
         const auto report = [&](const char* how) {
             if (timing_ms <= 0) return;
