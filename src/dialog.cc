@@ -44,6 +44,9 @@ std::shared_ptr<Widget> lines(const std::string& text, float size, float width) 
 
 }  // namespace
 
+static int g_open = 0;
+bool Dialog::isOpen() noexcept { return g_open > 0; }
+
 uint64_t Dialog::show(const std::string& title, const std::string& message,
                       std::vector<DialogAction> actions) noexcept {
     const Theme& th = ThemeManager::getInstance().getCurrentTheme();
@@ -85,6 +88,8 @@ uint64_t Dialog::show(const std::string& title, const std::string& message,
     spec.content  = std::move(card);
     spec.centered = true;
     spec.modal    = true;
+    spec.on_dismiss = [] { --g_open; };
+    ++g_open;
     *id_holder = OverlayManager::instance().show(std::move(spec));
     return *id_holder;
 }

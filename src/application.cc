@@ -1,5 +1,6 @@
 #include <cstdio>
 #include "xrender/font_manager.h"
+#include "xkit/dialog.h"
 #include "xkit/app_settings.h"
 #include "xkit/application.h"
 #include "xkit/overlay.h"
@@ -1594,8 +1595,10 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
                         got.surface_id_ = my_surface_id;
                         got.status_ = shared::RenderMessageStatus::CloseRequested;
                         (void)shared_socket->sendMessage({reinterpret_cast<const uint8_t*>(&got), sizeof(got)});
-                        if (g_close_request_cb) g_close_request_cb();
-                        else g_close_window = true;
+                        // (Asked again while its question is there: that one's still to be
+                        // answered, and another on top would ask the same.)
+                        if (!g_close_request_cb) g_close_window = true;
+                        else if (!Dialog::isOpen()) g_close_request_cb();
                         requestFrame();
                         continue;
                     }

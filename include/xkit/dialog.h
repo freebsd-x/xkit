@@ -25,6 +25,9 @@ public:
     static uint64_t show(const std::string& title, const std::string& message,
                          std::vector<DialogAction> actions) noexcept;
 
+    // One is on the screen: it wants its answer first.
+    [[nodiscard]] static bool isOpen() noexcept;
+
     // Cancel + a primary confirm button.
     static uint64_t confirm(const std::string& title, const std::string& message,
                             const std::string& confirm_label,
