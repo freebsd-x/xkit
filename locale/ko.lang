@@ -2546,8 +2546,11 @@ Any name: the server runs one model=아무 이름이나: 서버는 모델 하나
 API key, if the server needs one=API 키 (서버에 필요하면)
 Model name=모델 이름
 Haiku 5.5 — fastest, cheapest, the default ($0.10 / $0.50)=Haiku 5.5 — 가장 빠르고 저렴함, 기본값 ($0.10 / $0.50)
-Sonnet 5.5 — balanced ($2 / $10)=Sonnet 5.5 — 균형 ($2 / $10)
-Opus 5.5 — smart ($4 / $20)=Opus 5.5 — 똑똑함 ($4 / $20)
+Sonnet 5.6 — balanced ($2 / $10)=Sonnet 5.6 — 균형 ($2 / $10)
+Opus 5.6 — smart ($4 / $20)=Opus 5.6 — 똑똑함 ($4 / $20)
+Sonnet 5.5 — the one before ($2 / $10)=Sonnet 5.5 — 이전 모델 ($2 / $10)
+Opus 5.5 — the one before ($4 / $20)=Opus 5.5 — 이전 모델 ($4 / $20)
+{0}'s answer didn't come out right. Ask again.={0}의 답이 제대로 나오지 않았어요. 다시 물어보세요.
 Fable 5.2 — most capable ($8 / $40)=Fable 5.2 — 가장 뛰어남 ($8 / $40)
 
 # ── Login ──
