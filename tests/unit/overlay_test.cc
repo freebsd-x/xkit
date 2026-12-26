@@ -105,6 +105,25 @@ TEST(OverlayManager, DismissAll) {
     EXPECT_TRUE(m.empty());
 }
 
+TEST(OverlayManager, AQuestionStaysUntilItsAnswered) {
+    OverlayManager m;
+    int closed = 0;
+    m.show(boxed({0, 0, 10, 10}));
+    OverlaySpec q = boxed({100, 100, 50, 50});
+    q.stays = true;
+    q.on_dismiss = [&] { ++closed; };
+    const uint64_t id = m.show(std::move(q));
+    m.show(boxed({0, 0, 10, 10}));
+    m.dismissPassing();
+    ASSERT_EQ(m.count(), 1u);
+    EXPECT_EQ(m.overlays()[0].id, id);
+    EXPECT_EQ(closed, 0);
+    EXPECT_EQ(OverlayManager::classifyClick(m.overlays(), Point{5, 5}), ClickAction::SwallowModal);
+    EXPECT_EQ(OverlayManager::classifyClick(m.overlays(), Point{120, 120}), ClickAction::PassToOverlay);
+    m.dismiss(id);
+    EXPECT_EQ(closed, 1);
+}
+
 TEST(OverlayManager, TopmostAtReturnsLastOverlapping) {
     OverlayManager m;
     m.show(boxed({0, 0, 100, 100}));      // index 0

@@ -23,6 +23,8 @@ struct OverlaySpec {
     bool                    modal = false;      // dims (scrim) + swallows background input
     bool                    interactive = true; // false = pointer-transparent (tooltips): never
                                                 //   receives clicks, never click-dismissed
+    bool                    stays = false;      // a question that waits for its answer: neither a click
+                                                //   beside it nor another window closes it (no scrim)
     std::function<void()>   on_dismiss;         // fired when the overlay closes
     // Auto-dismiss time (toasts); default (epoch) = never auto-dismiss.
     std::chrono::steady_clock::time_point expires{};
@@ -34,7 +36,7 @@ enum class ClickAction {
     PassToContent,  // no overlays → normal app input
     PassToOverlay,  // click landed inside an overlay → route to it
     DismissTop,     // click outside a non-modal overlay → close it
-    SwallowModal,   // click outside a modal overlay → block, don't close
+    SwallowModal,   // click outside a modal overlay, or one that stays → block, don't close
 };
 
 // Per-app stack of active overlays. Widgets push overlays here; the OverlayHost
@@ -71,6 +73,12 @@ public:
         while (!overlays_.empty()) dismiss(overlays_.back().id);
     }
 
+    // Something else is used now: what only passes by (menus, messages) closes, a question stays.
+    void dismissPassing() noexcept {
+        for (size_t i = overlays_.size(); i-- > 0;)
+            if (i < overlays_.size() && !overlays_[i].stays) dismiss(overlays_[i].id);
+    }
+
     [[nodiscard]] bool   empty() const noexcept { return overlays_.empty(); }
     [[nodiscard]] size_t count() const noexcept { return overlays_.size(); }
     [[nodiscard]] std::vector<OverlaySpec>&       overlays() noexcept { return overlays_; }
@@ -103,8 +111,9 @@ public:
         int top = topmostInteractive(v);
         if (top < 0) return ClickAction::PassToContent;          // none / only tooltips
         if (topmostAt(v, pt) >= 0) return ClickAction::PassToOverlay;
-        return v[static_cast<size_t>(top)].modal ? ClickAction::SwallowModal
-                                                 : ClickAction::DismissTop;
+        const auto& o = v[static_cast<size_t>(top)];
+        return o.modal || o.stays ? ClickAction::SwallowModal
+                                  : ClickAction::DismissTop;
     }
 
 private:

@@ -581,7 +581,7 @@ static bool handleFocusKeys(const shared::InputMessage& in, const RenderNode& ro
         auto& over = OverlayManager::instance();
         for (auto it = over.overlays().rbegin(); it != over.overlays().rend(); ++it) {
             if (!it->interactive) continue;
-            if (it->modal) return false;
+            if (it->modal || it->stays) return false;
             over.dismiss(it->id);
             XApplication::requestFrame();
             return true;
@@ -1508,11 +1508,12 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
                         continue;
                     }
                     // The desktop's popups: something else took the keyboard, so they close
-                    // (drawn over the windows, they'd stay over the one now used) (#39).
+                    // (drawn over the windows, they'd stay over the one now used) (#39). A question
+                    // isn't lifted over them any more, and waits on the desktop.
                     if (xm->magic_ == shared::XBUS_MAGIC && is_shell && shell_surface_id == shared::kDesktopSurfaceId &&
                         std::strcmp(xm->service_name_, "com.freebsdx.Shell") == 0 &&
                         xm->opcode_ == static_cast<uint32_t>(shared::ShellOpcode::DesktopLift)) {
-                        OverlayManager::instance().dismissAll();
+                        OverlayManager::instance().dismissPassing();
                         requestFrame();
                         continue;
                     }

@@ -115,7 +115,8 @@ public:
         if (top < 0) return content_element_ ? content_element_->handleEvent(event) : false;
         if (specs[static_cast<size_t>(top)].modal) return true;   // modal swallows background input
         if (event.type_ == shared::InputEventType::MouseButton && event.char_value_ != 0) {
-            mgr.dismiss(specs[static_cast<size_t>(top)].id);       // outside click closes the popup
+            if (!specs[static_cast<size_t>(top)].stays)
+                mgr.dismiss(specs[static_cast<size_t>(top)].id);   // outside click closes the popup
             return true;
         }
         return content_element_ ? content_element_->handleEvent(event) : false;
