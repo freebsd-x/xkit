@@ -1,0 +1,143 @@
+// CanvasWidget (xkit/canvas.h): what an app draws is shown at the display's scale, and
+// drawn again only when, and where, the app says so.
+#include "xkit/application.h"
+#include "xkit/canvas.h"
+#include "xkit/element.h"
+#include "xkit/render_node.h"
+
+#include <algorithm>
+#include <cstring>
+#include <tuple>
+#include <vector>
+
+#include <gtest/gtest.h>
+
+using namespace fbx;
+using namespace fbx::xkit;
+
+namespace {
+
+struct Shown {
+    shared::ImageData img{};
+    bool any = false;
+    [[nodiscard]] int alpha(uint32_t x, uint32_t y) const { return img.pixel_ptr_[(static_cast<size_t>(y) * img.pixel_width_ + x) * 4 + 3]; }
+    [[nodiscard]] int red(uint32_t x, uint32_t y) const { return img.pixel_ptr_[(static_cast<size_t>(y) * img.pixel_width_ + x) * 4]; }
+};
+
+class CanvasTest : public ::testing::Test {
+protected:
+    void TearDown() override { prefs::g_display_scale = 1.0f; }
+
+    // One frame of it, this large.
+    Shown frame(Element& el, float w, float h) {
+        el.syncState();
+        (void)el.getRenderNode()->layout(Constraints{0, w, 0, h});
+        xrender::DisplayList dl;
+        el.getRenderNode()->paint(dl);
+        Shown out;
+        for (const auto& c : dl.getCommands())
+            if (c.type_ == shared::CommandType::DrawImage) {
+                std::memcpy(&out.img, dl.getDataBuffer().data() + c.data_offset_, sizeof(out.img));
+                out.any = true;
+            }
+        return out;
+    }
+};
+
+}  // namespace
+
+TEST_F(CanvasTest, DrawsAtTheDisplaysScaleAndOnlyWhenAsked) {
+    int drawn = 0;
+    auto w = std::make_shared<CanvasWidget>([&](Painter& p, float width, float height) {
+        ++drawn;
+        EXPECT_FLOAT_EQ(width, 100);
+        EXPECT_FLOAT_EQ(height, 40);
+        p.fillRect(10, 10, 20, 20, Color{1, 0, 0, 1});
+    });
+    w->setHeight(40);
+    auto el = w->createElement();
+    el->mount(nullptr);
+    Shown a = frame(*el, 100, 500);                      // as wide as it's given, 40 tall
+    ASSERT_TRUE(a.any);
+    EXPECT_EQ(a.img.pixel_width_, 100u);
+    EXPECT_EQ(a.img.pixel_height_, 40u);
+    EXPECT_EQ(a.red(20, 20), 255);
+    EXPECT_EQ(a.alpha(5, 5), 0);
+    const uint32_t id = a.img.texture_id_;
+    EXPECT_EQ(frame(*el, 100, 500).img.texture_id_, id);   // nothing changed: the same picture
+    EXPECT_EQ(drawn, 1);
+    w->redraw();
+    EXPECT_NE(frame(*el, 100, 500).img.texture_id_, id);
+    EXPECT_EQ(drawn, 2);
+
+    prefs::g_display_scale = 2.0f;                       // sharp on another display
+    a = frame(*el, 100, 500);
+    EXPECT_EQ(drawn, 3);
+    EXPECT_EQ(a.img.pixel_width_, 200u);
+    EXPECT_FLOAT_EQ(a.img.width_, 100);
+    EXPECT_EQ(a.red(40, 40), 255);
+    EXPECT_EQ(a.alpha(10, 10), 0);
+}
+
+TEST_F(CanvasTest, OnlyThePartAskedForChanges) {
+    Color now{1, 0, 0, 1};
+    auto w = std::make_shared<CanvasWidget>([&](Painter& p, float width, float height) { p.fillRect(0, 0, width, height, now); });
+    w->setFixedSize(60, 60);
+    auto el = w->createElement();
+    el->mount(nullptr);
+    (void)frame(*el, 500, 500);
+    now = {0, 0, 1, 1};
+    w->redraw(10, 10, 20, 20);
+    const Shown a = frame(*el, 500, 500);
+    EXPECT_EQ(a.img.pixel_width_, 60u);
+    EXPECT_EQ(a.red(20, 20), 0);                         // blue in the part
+    EXPECT_EQ(a.red(5, 5), 255);                         // red as before around it
+    EXPECT_EQ(a.red(40, 40), 255);
+    EXPECT_EQ(a.alpha(10, 10), 255);                     // nothing half drawn at its edge
+}
+
+TEST_F(CanvasTest, SaysWhereThePointerIs) {
+    std::vector<std::tuple<float, float, bool>> said;
+    auto w = std::make_shared<CanvasWidget>([](Painter&, float, float) {});
+    w->setFixedSize(50, 50);
+    w->setOnPointer([&](float x, float y, bool over) { said.emplace_back(x, y, over); });
+    auto el = w->createElement();
+    el->mount(nullptr);
+    (void)frame(*el, 500, 500);
+    for (int x : {20, 80, 90}) {                         // over it, then off it: told once
+        shared::InputMessage m{};
+        m.type_ = shared::InputEventType::MouseMove;
+        m.value_a_ = x;
+        m.value_b_ = 10;
+        (void)el->handleEvent(m);
+    }
+    ASSERT_EQ(said.size(), 2u);
+    EXPECT_EQ(said[0], std::make_tuple(20.0f, 10.0f, true));
+    EXPECT_FALSE(std::get<2>(said[1]));
+}
+
+// Text is put down with its baseline where it's asked for, in its colour. (Without a font
+// on the machine there's nothing to see.)
+TEST_F(CanvasTest, TextStandsOnItsBaseline) {
+    const auto size = Painter::measureText("HHH", 20);
+    if (!(size.width > 0)) GTEST_SKIP() << "no font";
+    EXPECT_GT(size.ascent, 10);
+    EXPECT_GT(Painter::measureText("HHHHHH", 20).width, size.width * 1.8f);
+    raster::Canvas c(120, 60);
+    Painter p(c);
+    p.drawText("HHH", 10, 40, 20, Color{1, 0, 0, 1});
+    const raster::Raster r = c.toRaster();
+    int top = 60, bottom = -1, left = 120, right = -1;
+    for (int y = 0; y < 60; ++y)
+        for (int x = 0; x < 120; ++x) {
+            const uint8_t* px = &r.rgba[static_cast<size_t>(y * 120 + x) * 4];
+            if (px[3] < 128) continue;
+            EXPECT_GT(px[0], 250);
+            EXPECT_LT(px[2], 5);
+            top = std::min(top, y), bottom = std::max(bottom, y), left = std::min(left, x), right = std::max(right, x);
+        }
+    EXPECT_NEAR(bottom, 39, 1);                          // an H ends on the baseline
+    EXPECT_LT(top, 30);
+    EXPECT_GE(left, 10);
+    EXPECT_LE(right, 10 + static_cast<int>(size.width) + 1);
+}

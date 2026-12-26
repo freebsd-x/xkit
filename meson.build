@@ -18,6 +18,9 @@ xkit_srcs = files(
   'src/widget_display.cc',
   'src/widget_gestures.cc',
   'src/list_view.cc',
+  'src/painter.cc',
+  'src/painter_text.cc',
+  'src/canvas.cc',
   'src/application.cc',
   'src/xbus_client.cc',
   'src/fetch.cc',
@@ -62,7 +65,7 @@ libxkit = static_library('xkit',
   # so we avoid pulling xrender objects into both libxkit and libxrender.
   # freetype_dep is needed because xrender headers (font_manager.h) are
   # transitively included by xkit headers via render_node.h → display_list.h.
-  dependencies        : [thread_dep, gbm_dep, egl_dep, glesv2_dep, freetype_dep, harfbuzz_dep, execinfo_dep, dependency('zlib')] + ffmpeg_deps,
+  dependencies        : [xraster_dep, thread_dep, gbm_dep, egl_dep, glesv2_dep, freetype_dep, harfbuzz_dep, execinfo_dep, dependency('zlib')] + ffmpeg_deps,
 )
 
 xkit_dep = declare_dependency(
@@ -70,7 +73,7 @@ xkit_dep = declare_dependency(
   include_directories : xkit_inc,
   # xrender_dep propagates transitively to every consumer of xkit_dep;
   # execinfo_dep so consumers link backtrace() pulled in by crash_handler.
-  dependencies        : [xrender_dep, thread_dep, gbm_dep, egl_dep, glesv2_dep, execinfo_dep, dependency('zlib')] + ffmpeg_deps,
+  dependencies        : [xrender_dep, xraster_dep, thread_dep, gbm_dep, egl_dep, glesv2_dep, execinfo_dep, dependency('zlib')] + ffmpeg_deps,
 )
 
 # ── Unit tests ────────────────────────────────────────────────────────────────
@@ -112,6 +115,8 @@ if gtest_dep.found()
     ['xkit_spinner',       'tests/unit/spinner_test.cc',       'xkit Spinner'],
     ['xkit_lent_buffers',  'tests/unit/lent_buffers_test.cc',  'xkit LentBuffers'],
     ['xkit_theme',         'tests/unit/theme_test.cc',         'xkit Theme'],
+    ['xkit_painter',       'tests/unit/painter_test.cc',       'xkit Painter'],
+    ['xkit_canvas',        'tests/unit/canvas_test.cc',        'xkit Canvas'],
     ['xkit_time_stretch',  'tests/unit/time_stretch_test.cc',  'xkit TimeStretch'],
     ['xkit_theme_keep_dark','tests/unit/theme_keep_dark_test.cc','xkit ThemeKeepDark'],
   ]
