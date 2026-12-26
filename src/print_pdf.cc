@@ -1,4 +1,5 @@
 #include "xkit/print_pdf.h"
+#include "xkit/translator.h"
 #include "xrender/font_atlas.h"
 #include "xrender/font_manager.h"
 #include "xrender/text_shaper.h"
@@ -447,13 +448,13 @@ std::string textPdf(const std::string& title, const std::string& text, Paper pap
         std::string_view line(text.data() + i, end - i);
         if (line.ends_with('\r')) line.remove_suffix(1);
         if (!(end == text.size() && line.empty() && !lines.empty())) wrap(cleaned(tabsOut(line)), width, face, lines);
-        if (lines.size() > kMaxPages * per_page) { error = "it has more than " + std::to_string(kMaxPages) + " pages"; return {}; }
+        if (lines.size() > kMaxPages * per_page) { error = trf("it has more than {0} pages", {std::to_string(kMaxPages)}); return {}; }
         i = end + 1;
     }
     const size_t total = std::max<size_t>(1, (lines.size() + per_page - 1) / per_page);
     const size_t from = range.from > 0 ? static_cast<size_t>(range.from) : 1;
     const size_t to = range.to > 0 ? std::min(total, static_cast<size_t>(range.to)) : total;
-    if (from > to) { error = total == 1 ? "it has only one page" : "it has only " + std::to_string(total) + " pages"; return {}; }
+    if (from > to) { error = total == 1 ? tr("it has only one page") : trf("it has only {0} pages", {std::to_string(total)}); return {}; }
 
     // The title on one line: what doesn't fit is left out.
     std::vector<std::string> head;

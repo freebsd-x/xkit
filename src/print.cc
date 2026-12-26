@@ -3,6 +3,7 @@
 #include "xkit/application.h"
 #include "xkit/file_dialog.h"
 #include "xkit/toast.h"
+#include "xkit/translator.h"
 #include "xkit/xbus_client.h"
 
 #include <cerrno>
@@ -18,7 +19,7 @@ namespace {
 
 bool g_asking = false;
 
-void failed(const std::string& why) { (void)Toast::show("Couldn't print: " + why, 5000); }
+void failed(const std::string& why) { (void)Toast::show(trf("Couldn't print: {0}", {tr(why)}), 5000); }
 
 bool writeAll(int fd, const std::string& bytes) {
     for (size_t done = 0; done < bytes.size();) {
@@ -46,13 +47,13 @@ std::string pdfName(std::string title) {
 void save(XBusClient& bus, const std::string& title, std::shared_ptr<const std::string> pdf) {
     XFileDialog::pickToSave(bus, "Save as PDF", pdfName(title), [pdf](XFileDialog::Picked p) {
         if (p.cancelled) return;
-        if (!p.fd) { (void)Toast::show("Couldn't save the PDF: " + p.error, 5000); return; }
+        if (!p.fd) { (void)Toast::show(trf("Couldn't save the PDF: {0}", {tr(p.error)}), 5000); return; }
         // (A longer file that was there before is cut only once the new one is in place.)
         if (!writeAll(p.fd.get(), *pdf) || ::ftruncate(p.fd.get(), static_cast<off_t>(pdf->size())) != 0) {
-            (void)Toast::show(std::string("Couldn't save the PDF: ") + std::strerror(errno), 5000);
+            (void)Toast::show(trf("Couldn't save the PDF: {0}", {std::strerror(errno)}), 5000);
             return;
         }
-        (void)Toast::show("Saved " + p.path.substr(p.path.rfind('/') + 1));
+        (void)Toast::show(trf("Saved {0}", {p.path.substr(p.path.rfind('/') + 1)}));
     });
 }
 
