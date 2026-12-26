@@ -56,6 +56,8 @@ public:
     // widgets can distinguish clicks (e.g. right-click for a context menu).
     enum class PointerButton : uint32_t { Unknown = 0, Left = 272, Right = 273, Middle = 274 };
     static PointerButton pointerButton(const shared::InputMessage& event) noexcept;
+    // Whether the click a widget is being told of now is a finger's tap, not a mouse's.
+    [[nodiscard]] static bool pointerFromTouch() noexcept;
 
     // Returns the global XBusClient if the application is connected.
     static XBusClient* getBus() noexcept;

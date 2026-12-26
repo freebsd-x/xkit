@@ -2,6 +2,7 @@
 #include "xkit/application.h"
 #include "xkit/element.h"
 #include "xkit/overlay.h"
+#include <chrono>
 #include <algorithm>
 #include <unordered_map>
 #include "shared/icons.h"
@@ -268,6 +269,7 @@ public:
     void syncState() noexcept override {
         if (version_ != list().version()) {          // other rows, or the same ones again (a list that's kept up to date)
             version_ = list().version();
+            clicked_ = kNone;                                      // (a first click on another folder's row)
             if (pressed_ != kNone && !samePressed()) pressed_ = kNone;
             if (node().hover != kNone && node().hover >= list().rows().size()) node().hover = kNone;
             anchor_ = kNone;
@@ -380,8 +382,17 @@ private:
         } else {
             l.setCurrent(row);
             anchor_ = row;
-            if (ctrl || l.pickedCount()) l.pick(row, !l.picked(row));
-            else l.open(row);
+            if (ctrl || l.pickedCount()) {
+                l.pick(row, !l.picked(row));
+            } else if (l.openByDoubleClick() && !XApplication::pointerFromTouch()) {
+                const auto now = std::chrono::steady_clock::now();
+                const bool second = row == clicked_ && now - clicked_at_ < std::chrono::milliseconds(450);
+                clicked_ = second ? kNone : row;
+                clicked_at_ = now;
+                if (second) l.open(row);
+            } else {
+                l.open(row);
+            }
         }
         return true;
     }
@@ -468,6 +479,8 @@ private:
 
     uint64_t version_ = static_cast<uint64_t>(-1);
     size_t pressed_ = kNone, anchor_ = kNone;
+    size_t clicked_ = kNone;                                       // the row a first click was on
+    std::chrono::steady_clock::time_point clicked_at_{};
     ListRow pressed_row_;
     float press_x_ = 0, press_y_ = 0;
     size_t reveal_ = kNone;

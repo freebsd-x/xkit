@@ -30,7 +30,8 @@ struct ListColumn {
 // A long list of one-line rows: a folder's files. Only the rows in the window are
 // drawn, so ten thousand are as quick as ten. In a ScrollViewWidget.
 //
-// A click (or Enter) opens a row. Ctrl+click and Space pick one, Shift+click and
+// A click (or Enter) opens a row; with setOpenByDoubleClick, a mouse's double click.
+// Ctrl+click and Space pick one, Shift+click and
 // Shift+arrows all between; while any is picked a click picks too, which is how it
 // goes with a finger. Esc lets go of them. The right button, the "⋯" at the end of a
 // row and the Menu key are its menu.
@@ -51,6 +52,10 @@ public:
     void setColumns(std::vector<ListColumn> columns) noexcept { if (columns != columns_) { columns_ = std::move(columns); ++version_; } }
     [[nodiscard]] const std::vector<ListColumn>& columns() const noexcept { return columns_; }
     void setPlain(bool b) noexcept { plain_ = b; }
+    // A mouse's click only makes a row the current one, and a second click on it soon
+    // after opens it, as file managers have it. A finger's tap still opens at once.
+    void setOpenByDoubleClick(bool b) noexcept { double_click_ = b; }
+    [[nodiscard]] bool openByDoubleClick() const noexcept { return double_click_; }
     [[nodiscard]] bool plain() const noexcept { return plain_; }
     // The row at x, y in the window (where something was dropped), or kNone.
     [[nodiscard]] size_t rowAt(float x, float y) const { return row_at_ ? row_at_(x, y) : kNone; }
@@ -99,6 +104,7 @@ private:
     uint64_t version_ = 0;
     std::vector<ListColumn> columns_;
     bool plain_ = false;
+    bool double_click_ = false;
     std::function<size_t(float, float)> row_at_;
     size_t reveal_ = kNone;
     std::function<void(size_t)> on_open_;

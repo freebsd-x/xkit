@@ -87,6 +87,28 @@ TEST(ListView, AClickOpens) {
     EXPECT_EQ(f.list->pickedCount(), 0u);
 }
 
+// As Files has it: one click makes a row the current one, two open it.
+TEST(ListView, ADoubleClickOpens) {
+    Fixture f(20);
+    f.list->setOpenByDoubleClick(true);
+    f.click(2);
+    EXPECT_TRUE(f.opened.empty());
+    EXPECT_EQ(f.list->current(), 2u);
+    EXPECT_EQ(f.list->pickedCount(), 0u);
+    f.click(3);                                          // on another one: a first click there
+    EXPECT_TRUE(f.opened.empty());
+    f.click(3);
+    EXPECT_EQ(f.opened, V{3});
+    f.click(3);                                          // a third isn't a second again
+    EXPECT_EQ(f.opened, V{3});
+    f.list->setRows(f.list->rows());                     // another folder's rows meanwhile
+    f.frame();
+    f.click(3);
+    EXPECT_EQ(f.opened, V{3});
+    f.key(28);                                           // Enter opens at once
+    EXPECT_EQ(f.opened, (V{3, 3}));
+}
+
 TEST(ListView, CtrlAndShiftPick) {
     Fixture f(20);
     f.click(1, kCtrl);

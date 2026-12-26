@@ -115,6 +115,8 @@ static float g_title_bar = 0.0f;                   // setTitleBar: how tall, 0 i
 static float g_title_buttons = 0.0f;               // what the window's buttons take of it
 static bool g_close_window = false;                // closeWindow(): Run() ends
 static float g_cursor_x = 0.0f, g_cursor_y = 0.0f;  // last known pointer position
+static bool g_pointer_from_touch = false;            // a tap's click is being handed to the widgets
+bool XApplication::pointerFromTouch() noexcept { return g_pointer_from_touch; }
 
 void XApplication::cursorPosition(float& x, float& y) noexcept {
     x = g_cursor_x;
@@ -1274,6 +1276,8 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
             cursor_y = std::clamp(static_cast<float>(m.value_b_), 0.0f, static_cast<float>(window_h));
             g_cursor_x = cursor_x; g_cursor_y = cursor_y;
             if (m.type_ == shared::InputEventType::MouseButton && m.char_value_ != 0) setFocusRing(nullptr);
+            // (A finger's tap, handed on as a click: pointerFromTouch() while widgets hear it.)
+            struct Tapping { Tapping() { g_pointer_from_touch = true; } ~Tapping() { g_pointer_from_touch = false; } } tapping;
             if (auto capture = getPointerCapture()) {
                 (void)capture->handleEvent(m);
                 if (m.type_ == shared::InputEventType::MouseButton && m.char_value_ == 0) releasePointer();
