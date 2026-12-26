@@ -1,7 +1,7 @@
 # ── sdk/xkit — UI toolkit subcomponent ───────────────────────────────────────
 # Included via subdir('sdk/xkit') from the root meson.build.
 # Expects the following variables to exist in the parent scope (set in root):
-#   xrender_dep, thread_dep, gbm_dep, egl_dep, glesv2_dep, ffmpeg_deps, gtest_dep
+#   xrender_dep, libx2d (sdk/x2d), thread_dep, gbm_dep, egl_dep, glesv2_dep, ffmpeg_deps, gtest_dep
 # Exports:
 #   libxkit   — static_library target
 #   xkit_dep  — declare_dependency wrapping libxkit + xrender_dep
@@ -19,8 +19,6 @@ xkit_srcs = files(
   'src/widget_display.cc',
   'src/widget_gestures.cc',
   'src/list_view.cc',
-  'src/painter.cc',
-  'src/painter_text.cc',
   'src/canvas.cc',
   'src/application.cc',
   'src/xbus_client.cc',
@@ -55,6 +53,7 @@ xkit_inc = include_directories(
   'include',
   '../../include',
   '../../sdk/xrender/include',
+  '../../sdk/x2d/include',
   '../../core/xserver/include',
   '/usr/local/include/libdrm',
 )
@@ -70,7 +69,8 @@ libxkit = static_library('xkit',
 )
 
 xkit_dep = declare_dependency(
-  link_with           : libxkit,
+  # (the 2D canvas, sdk/x2d, with it: CanvasWidget draws by it)
+  link_with           : [libxkit, libx2d],
   include_directories : xkit_inc,
   # xrender_dep propagates transitively to every consumer of xkit_dep;
   # execinfo_dep so consumers link backtrace() pulled in by crash_handler.
@@ -118,7 +118,6 @@ if gtest_dep.found()
     ['xkit_spinner',       'tests/unit/spinner_test.cc',       'xkit Spinner'],
     ['xkit_lent_buffers',  'tests/unit/lent_buffers_test.cc',  'xkit LentBuffers'],
     ['xkit_theme',         'tests/unit/theme_test.cc',         'xkit Theme'],
-    ['xkit_painter',       'tests/unit/painter_test.cc',       'xkit Painter'],
     ['xkit_canvas',        'tests/unit/canvas_test.cc',        'xkit Canvas'],
     ['xkit_time_stretch',  'tests/unit/time_stretch_test.cc',  'xkit TimeStretch'],
     ['xkit_theme_keep_dark','tests/unit/theme_keep_dark_test.cc','xkit ThemeKeepDark'],
