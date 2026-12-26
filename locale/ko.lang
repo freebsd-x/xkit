@@ -289,6 +289,7 @@ HDR Output=HDR 출력
 Output Volume=출력 음량
 Output Device=출력 기기
 No output devices=출력 기기 없음
+No microphone (or the microphone is blocked in Privacy)=마이크 없음 (또는 개인정보 보호에서 마이크가 차단됨)
 App Volumes=앱별 음량
 Password (leave empty if it's saved)=암호 (저장되어 있으면 비워 두기)
 Scanning…=찾는 중…
