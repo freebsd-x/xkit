@@ -11,6 +11,7 @@
 #include "xkit/application.h"
 #include "xkit/element.h"
 #include "xkit/render_node.h"
+#include "xkit/shared_image.h"
 
 namespace fbx::xkit {
 
@@ -38,7 +39,7 @@ class RenderCanvas : public RenderNode {
 public:
     explicit RenderCanvas(std::weak_ptr<CanvasWidget> w) : widget_(std::move(w)) { setKeepColors(true); }
     ~RenderCanvas() override {
-        if (image_id_) retireImageId(image_id_);
+        if (image_id_ && !shared_) retireImageId(image_id_);
     }
 
     [[nodiscard]] Size performLayout(const Constraints& c) noexcept override {
@@ -54,7 +55,7 @@ public:
         const auto w = widget_.lock();
         if (!w || !(size_.width_ > 0) || !(size_.height_ > 0)) return;
         draw(*w);
-        if (pixels_.empty()) return;
+        if (pixels_.empty() && !shared_) return;
         fbx::shared::ImageData img;
         std::memset(&img, 0, sizeof(img));   // (its padding too: the list is compared byte for byte)
         img.x_ = o.x_;
@@ -62,7 +63,7 @@ public:
         img.width_ = size_.width_;
         img.height_ = size_.height_;
         img.texture_id_ = image_id_;
-        img.pixel_ptr_ = pixels_.data();
+        img.pixel_ptr_ = shared_ ? nullptr : pixels_.data();   // (the window has the picture itself)
         img.pixel_width_ = canvas_->width();
         img.pixel_height_ = canvas_->height();
         img.uv_x1_ = 1.0f;
@@ -93,7 +94,10 @@ private:
         if (!w.all_ && !w.part_) return;
         if (w.on_card_ && w.draw_ && card().renderer && drawOnCard(w, pw, ph)) return;
         // (After a frame of the card's, the processor's picture is an old one.)
-        if (std::exchange(by_card_, false)) w.all_ = true;
+        if (std::exchange(by_card_, false)) {
+            w.all_ = true;
+            unshare();
+        }
         if (w.draw_) {
             Painter p(*canvas_, density_);
             if (w.all_) {
@@ -131,9 +135,29 @@ private:
             w.draw_(p, size_.width_, size_.height_);
             p.restore();
         }
+        // Straight into a picture the window shows as it is, where the window has such (on a
+        // card, not where the processor draws); or else read back.
+        if (shared_ && (shared_->width != pw || shared_->height != ph)) unshare();
+        if (!shared_ && !no_share_) {
+            if (auto lent = makeSharedImage(pw, ph)) {
+                x2d::SharedMemory m{.fd = lent->fd, .bytes = lent->bytes, .width = pw, .height = ph};
+                std::memcpy(m.device.data(), lent->device, m.device.size());
+                std::memcpy(m.driver.data(), lent->driver, m.driver.size());
+                if ((surface_ = card().renderer->open(m))) {
+                    lent->fd = -1;
+                    lent->premultiplied = true;
+                    if (image_id_) retireImageId(image_id_);
+                    image_id_ = 0;
+                    shared_ = std::move(lent);
+                } else {
+                    no_share_ = true;   // (not asked again: read back, then)
+                }
+            }
+        }
         raster::Raster made;
-        if (!card().renderer->draw(drawing, made)) {
+        if (!(surface_ ? card().renderer->draw(drawing, *surface_) : card().renderer->draw(drawing, made))) {
             const std::string why = card().renderer->problem();
+            unshare();
             CanvasWidget::closeCard();
             card().problem = why;
             card().asked = true;
@@ -144,9 +168,17 @@ private:
         w.all_ = false;
         w.part_.reset();
         pixels_ = std::move(made.rgba);
-        if (image_id_) retireImageId(image_id_);
+        if (image_id_ && !shared_) retireImageId(image_id_);
         image_id_ = nextImageId();
+        if (shared_) shared_->id = image_id_;
         return true;
+    }
+    // No more of the window's picture: the next is pixels again.
+    void unshare() noexcept {
+        if (!shared_) return;
+        surface_.reset();
+        shared_.reset();
+        image_id_ = 0;
     }
 
     std::weak_ptr<CanvasWidget> widget_;
@@ -154,7 +186,9 @@ private:
     std::vector<uint8_t> pixels_;
     float density_ = 0;
     uint32_t image_id_ = 0;
-    bool by_card_ = false;
+    bool by_card_ = false, no_share_ = false;
+    std::shared_ptr<SharedImage> shared_;                 // the window's picture, drawn in by the card
+    std::shared_ptr<x2d::GpuRenderer::Surface> surface_;
 };
 
 class CanvasElement : public Element {
