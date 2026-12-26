@@ -1,0 +1,6 @@
+{
+  "name": "Board",
+  "identifier": "org.example.board",
+  "version": "0.1.0",
+  "executable": "bin/board"
+}

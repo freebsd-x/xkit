@@ -234,7 +234,8 @@ apps and the desktop is frozen. [`ABI.md`](ABI.md) has the details.
 
 - How it should look: [`DESIGN.md`](DESIGN.md), the colours, spacing, text
   sizes and components every app shares.
-- The template: [`template/`](../template).
+- The template: [`template/`](../template). For an app that draws for itself (a game,
+  a moving chart): [`template-canvas/`](../template-canvas).
 - Drawing of your own: in 2D with x2d (`sdk/x2d/docs/GUIDE.md`: charts, drawings, a
   game's board), in 3D with x3d (`sdk/x3d/docs/GUIDE.md`: scenes, models, shadows).
 - The system's own apps, in `apps/*.xapp` in the workspace. TextEditor is a
