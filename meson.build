@@ -90,6 +90,7 @@ if gtest_dep.found()
     ['xkit_animation',     'tests/unit/animation_test.cc',     'xkit Animation'],
     ['xkit_hit_test',      'tests/unit/hit_test.cc',           'xkit HitTest'],
     ['xkit_component',     'tests/unit/component_test.cc',     'xkit Component'],
+    ['xkit_tab_bar',       'tests/unit/tab_bar_test.cc',       'xkit Tab Bar'],
     ['xkit_three_tree',    'tests/unit/three_tree_test.cc',    'xkit ThreeTree'],
     ['xkit_event',         'tests/unit/event_test.cc',         'xkit Event'],
     ['xkit_cursor',        'tests/unit/cursor_test.cc',        'xkit Cursor'],

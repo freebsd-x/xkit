@@ -153,12 +153,7 @@ public:
         parent_ = parent;
         renderNode_->setOwnerElement(shared_from_this());
         
-        std::vector<std::shared_ptr<Widget>> children;
-        if (auto flex = std::dynamic_pointer_cast<FlexColumn>(widget_)) children = flex->children();
-        else if (auto flexR = std::dynamic_pointer_cast<FlexRow>(widget_)) children = flexR->children();
-        else if (auto wrap = std::dynamic_pointer_cast<WrapRowWidget>(widget_)) children = wrap->children();
-        else if (auto stack = std::dynamic_pointer_cast<StackWidget>(widget_)) children = stack->children();
-        else if (auto adapt = std::dynamic_pointer_cast<AdaptiveWidget>(widget_)) children = adapt->children();
+        const auto children = childrenOf(*widget_);
 
         for (const auto& child_widget : children) {
             // Skip null children — containers commonly hold conditional entries
@@ -247,12 +242,7 @@ public:
         apply_widget_props(renderNode_, widget_);
 
         // Gather current widget children for reconciliation
-        std::vector<std::shared_ptr<Widget>> raw;
-        if (auto flex = std::dynamic_pointer_cast<FlexColumn>(widget_))        raw = flex->children();
-        else if (auto flexR = std::dynamic_pointer_cast<FlexRow>(widget_))     raw = flexR->children();
-        else if (auto wrap  = std::dynamic_pointer_cast<WrapRowWidget>(widget_)) raw = wrap->children();
-        else if (auto stack = std::dynamic_pointer_cast<StackWidget>(widget_)) raw = stack->children();
-        else if (auto adapt = std::dynamic_pointer_cast<AdaptiveWidget>(widget_)) raw = adapt->children();
+        const auto raw = childrenOf(*widget_);
 
         // Drop null children so the comparison matches mount(), which skips them.
         // A stored null (e.g. a forward-declared widget slot never back-filled)
@@ -370,6 +360,7 @@ private:
         if (const auto* c = dynamic_cast<const WrapRowWidget*>(&w)) return c->children();
         if (const auto* c = dynamic_cast<const StackWidget*>(&w)) return c->children();
         if (const auto* c = dynamic_cast<const AdaptiveWidget*>(&w)) return c->children();
+        if (const auto* c = dynamic_cast<const TabBarWidget*>(&w)) return c->children();
         return {};
     }
     // Its properties, and what createElement gives the node of its own.
@@ -390,22 +381,16 @@ std::shared_ptr<Element> WrapRowWidget::createElement() noexcept {
     return std::make_shared<MultiChildElement>(shared_from_this(), node);
 }
 
-// TabBarWidget composes a FlexRow of tab headers and delegates to it, so the
-// strip inherits FlexRow's layout + the buttons' rendering/hit-testing. The
-// active header gets a raised surface background + accent-coloured label.
-std::shared_ptr<Element> TabBarWidget::createElement() noexcept {
-    const Theme& th = ThemeManager::getInstance().getCurrentTheme();
-    auto row = std::make_shared<FlexRow>();
-    row->setGap(2.0f);
-    row->setCrossAxisAlignment(CrossAxisAlignment::Center);
-
+// The active header gets a raised surface background + accent-coloured label.
+const std::vector<std::shared_ptr<Widget>>& TabBarWidget::children() const noexcept {
+    if (!headers_.empty()) return headers_;
     for (int i = 0; i < static_cast<int>(titles_.size()); ++i) {
         const bool is_active = (i == active_);
 
         auto label = std::make_shared<ButtonWidget>(
             titles_[i], [cb = on_select_, i]() { if (cb) cb(i); });
         label->setFontSize(textSize(TextRole::Body));
-        label->setColor(is_active ? th.accent : th.text);
+        label->setColor(is_active ? ThemeRole::Accent : ThemeRole::Text);
         label->setAccessibilityRole("Tab");
         label->setAccessibilityLabel(titles_[i]);
 
@@ -423,11 +408,12 @@ std::shared_ptr<Element> TabBarWidget::createElement() noexcept {
         header->setPadding(6.0f);
         header->setBorderRadius(radius::control);
         header->setCrossAxisAlignment(CrossAxisAlignment::Center);
-        if (is_active) header->setBackgroundColor(th.surface);
-        row->addChild(std::move(header));
+        if (is_active) header->setBackgroundColor(ThemeRole::Surface);
+        headers_.push_back(std::move(header));
     }
-    return row->createElement();
+    return headers_;
 }
+std::shared_ptr<Element> TabBarWidget::createElement() noexcept { return std::make_shared<MultiChildElement>(shared_from_this(), std::make_shared<RenderFlexRow>()); }
 std::shared_ptr<Element> StackWidget::createElement() noexcept { return std::make_shared<MultiChildElement>(shared_from_this(), std::make_shared<RenderStack>()); }
 
 std::shared_ptr<Element> AdaptiveWidget::createElement() noexcept {

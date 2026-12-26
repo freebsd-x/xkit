@@ -242,8 +242,8 @@ private:
 // Horizontal tab strip: a row of selectable headers, each with an optional close
 // button. Presentational only — the app owns the tab state (see TabModel for the
 // active-index mutation logic) and passes the titles + active index; taps invoke
-// the callbacks with the tab index. Composes FlexRow/Button/Text, so it inherits
-// their layout, rendering, hit-testing, and theming.
+// the callbacks with the tab index. Its children are its headers (rows of buttons),
+// laid out as a FlexRow's; their colours are the theme's by name.
 class TabBarWidget : public Widget {
 public:
     using OnSelect = std::function<void(int)>;
@@ -252,11 +252,19 @@ public:
     TabBarWidget(std::vector<std::string> titles, int active,
                  OnSelect on_select = nullptr, OnClose on_close = nullptr) noexcept
         : titles_(std::move(titles)), active_(active),
-          on_select_(std::move(on_select)), on_close_(std::move(on_close)) {}
+          on_select_(std::move(on_select)), on_close_(std::move(on_close)) {
+        setGap(2.0f);
+        setCrossAxisAlignment(CrossAxisAlignment::Center);
+    }
 
     [[nodiscard]] std::shared_ptr<Element> createElement() noexcept override;
+    // The headers: the same ones each time, or they'd be new on the screen each frame.
+    [[nodiscard]] const std::vector<std::shared_ptr<Widget>>& children() const noexcept;
 
-    void setClosable(bool c) noexcept { closable_ = c; }
+    void setClosable(bool c) noexcept {
+        if (c != closable_) headers_.clear();
+        closable_ = c;
+    }
 
     [[nodiscard]] const std::vector<std::string>& titles() const noexcept { return titles_; }
     [[nodiscard]] int  active()   const noexcept { return active_; }
@@ -268,6 +276,7 @@ private:
     OnSelect on_select_;
     OnClose  on_close_;
     bool     closable_{true};
+    mutable std::vector<std::shared_ptr<Widget>> headers_;   // made when first asked for
 };
 
 // A select/dropdown control: a trigger showing the current selection that opens
