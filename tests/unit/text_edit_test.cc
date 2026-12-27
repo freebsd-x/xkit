@@ -297,3 +297,52 @@ TEST(WrapText, EmptyAndBlankLines) {
     ASSERT_EQ(segs.size(), 3u);      // "a", "", "b"
     EXPECT_EQ(seg(std::string("a\n\nb"), segs[1]), "");
 }
+
+// ── What a long document's history costs ──
+TEST(UndoHistory, EveryStateComesBackAsItWas) {
+    // Edits of every shape, some words over and over (the parts alike on both sides are many).
+    std::vector<EditSnapshot> states;
+    fbx::xkit::TextEditState e;
+    UndoHistory h;
+    uint32_t seed = 7;
+    const auto roll = [&](std::size_t n) { seed = seed * 1103515245u + 12345u; return static_cast<std::size_t>(seed >> 8) % n; };
+    const std::string pieces[] = {"a", "aa", "aaa\n", "한글", "글", " ", "", "xyxy"};
+    for (int i = 0; i < 400; ++i) {
+        states.push_back({e.text, e.cursor, e.anchor});
+        h.push(states.back());
+        const auto at = [&] { std::size_t p = roll(e.text.size() + 1); while (p < e.text.size() && (static_cast<unsigned char>(e.text[p]) & 0xC0) == 0x80) ++p; return p; };
+        e.anchor = at(); e.cursor = roll(3) ? e.anchor : at();
+        e.insert(pieces[roll(8)]);
+    }
+    const EditSnapshot last{e.text, e.cursor, e.anchor};
+    EditSnapshot cur = last, out;
+    for (std::size_t i = states.size(); i-- > 0; cur = out) {
+        ASSERT_TRUE(h.undo(cur, out));
+        ASSERT_EQ(out.text, states[i].text) << "step " << i;
+        ASSERT_EQ(out.cursor, states[i].cursor);
+        ASSERT_EQ(out.anchor, states[i].anchor);
+    }
+    EXPECT_FALSE(h.canUndo());
+    for (std::size_t i = 1; i <= states.size(); ++i, cur = out) {
+        ASSERT_TRUE(h.redo(cur, out));
+        ASSERT_EQ(out.text, i < states.size() ? states[i].text : last.text) << "redo " << i;
+    }
+    EXPECT_FALSE(h.canRedo());
+}
+
+TEST(EditStack, KeepsWhatChangedAndNotTheDocument) {
+    fbx::xkit::EditStack s;
+    std::string text(1000000, 'x');
+    for (int i = 0; i < 100; ++i) { s.push(snap(text)); text.insert(500000, "word "); }
+    EXPECT_EQ(s.size(), 100u);
+    EXPECT_LT(s.keptBytes(), 20000u) << "100 copies of the document would be 100 MB";
+}
+
+TEST(EditStack, LetsGoOfTheOldestPastItsLimit) {
+    fbx::xkit::EditStack s(5000);
+    for (int i = 0; i < 20; ++i) s.push(snap(std::string(1000, static_cast<char>('a' + i))));
+    EXPECT_LE(s.keptBytes(), 5000u);
+    ASSERT_GE(s.size(), 3u);
+    EXPECT_LT(s.size(), 8u);
+    for (int i = 19; !s.empty(); --i) EXPECT_EQ(s.pop().text, std::string(1000, static_cast<char>('a' + i)));
+}

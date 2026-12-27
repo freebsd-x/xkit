@@ -14,8 +14,10 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <vector>
 #include <functional>
+#include <utility>
 
 namespace fbx::xkit {
 
@@ -40,17 +42,69 @@ inline std::size_t wrapNextCp(const std::string& s, std::size_t i) noexcept {
 }  // namespace detail
 
 // ── Undo / redo ──────────────────────────────────────────────────────────────────
-// A snapshot of the editable state, and two stacks of them. The element records a
-// pre-edit checkpoint at the start of each undo group (coalescing runs of the same
-// edit kind); undo/redo swap the live state against the stacks.
+// The editable state as it was, and two stacks of them. The element records a pre-edit
+// checkpoint at the start of each undo group (coalescing runs of the same edit kind);
+// undo/redo swap the live state against the stacks.
 struct EditSnapshot { std::string text; std::size_t cursor = 0, anchor = 0; };
 enum class EditKind { Insert, Delete, Boundary };
+
+// The newest of a stack is kept whole, each older one as what differs from the next: a long
+// document isn't copied for every word typed in it. Past `most` bytes the oldest are let go.
+class EditStack {
+public:
+    static constexpr std::size_t kMost = std::size_t{64} << 20;
+    explicit EditStack(std::size_t most = kMost) noexcept : most_(most) {}
+
+    [[nodiscard]] bool empty() const noexcept { return !any_; }
+    [[nodiscard]] std::size_t size() const noexcept { return any_ ? older_.size() + 1 : 0; }
+    [[nodiscard]] std::size_t keptBytes() const noexcept { return bytes_; }   // beside the whole one
+    void clear() noexcept { older_.clear(); bytes_ = 0; top_ = {}; any_ = false; }
+
+    void push(EditSnapshot s) {
+        if (any_) {
+            const std::string &was = top_.text, &now = s.text;
+            const std::size_t both = std::min(was.size(), now.size());
+            const std::size_t head = static_cast<std::size_t>(std::mismatch(was.begin(), was.begin() + static_cast<std::ptrdiff_t>(both), now.begin()).first - was.begin());
+            std::size_t tail = 0;
+            while (tail < both - head && was[was.size() - 1 - tail] == now[now.size() - 1 - tail]) ++tail;
+            older_.push_back({head, now.size() - head - tail, was.substr(head, was.size() - head - tail), top_.cursor, top_.anchor});
+            bytes_ += costOf(older_.back());
+            while (bytes_ > most_ && !older_.empty()) { bytes_ -= costOf(older_.front()); older_.pop_front(); }
+        }
+        top_ = std::move(s);
+        any_ = true;
+    }
+    // (Not of an empty one.)
+    EditSnapshot pop() {
+        EditSnapshot out = std::move(top_);
+        top_ = {};
+        any_ = !older_.empty();
+        if (any_) {
+            const Step& d = older_.back();
+            top_.text.reserve(out.text.size() - d.now + d.was.size());
+            top_.text.append(out.text, 0, d.at).append(d.was).append(out.text, d.at + d.now, std::string::npos);
+            top_.cursor = d.cursor;
+            top_.anchor = d.anchor;
+            bytes_ -= costOf(d);
+            older_.pop_back();
+        }
+        return out;
+    }
+
+private:
+    struct Step { std::size_t at, now; std::string was; std::size_t cursor, anchor; };   // `now` bytes at `at` of the newer were `was`
+    static std::size_t costOf(const Step& d) noexcept { return sizeof(Step) + d.was.size(); }
+    EditSnapshot top_;
+    bool any_ = false;
+    std::deque<Step> older_;
+    std::size_t bytes_ = 0, most_;
+};
 
 class UndoHistory {
 public:
     // Record the pre-edit state as a new undo checkpoint; a fresh edit invalidates
     // the redo stack.
-    void push(const EditSnapshot& pre) { undo_.push_back(pre); redo_.clear(); }
+    void push(const EditSnapshot& pre) { undo_.push(pre); redo_.clear(); }
     [[nodiscard]] bool canUndo() const noexcept { return !undo_.empty(); }
     [[nodiscard]] bool canRedo() const noexcept { return !redo_.empty(); }
     void clear() noexcept { undo_.clear(); redo_.clear(); }
@@ -59,14 +113,14 @@ public:
     // popped state in `out`. False (out untouched) when the stack is empty.
     bool undo(const EditSnapshot& cur, EditSnapshot& out) {
         if (undo_.empty()) return false;
-        redo_.push_back(cur); out = undo_.back(); undo_.pop_back(); return true;
+        redo_.push(cur); out = undo_.pop(); return true;
     }
     bool redo(const EditSnapshot& cur, EditSnapshot& out) {
         if (redo_.empty()) return false;
-        undo_.push_back(cur); out = redo_.back(); redo_.pop_back(); return true;
+        undo_.push(cur); out = redo_.pop(); return true;
     }
 private:
-    std::vector<EditSnapshot> undo_, redo_;
+    EditStack undo_, redo_;
 };
 
 // Greedy word-wrap `text` to `avail` px, measuring candidate substrings with
