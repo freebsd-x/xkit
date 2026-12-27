@@ -1,0 +1,3 @@
+build/
+Counter.xapp/bin/
+*.xpkg

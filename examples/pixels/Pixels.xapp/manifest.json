@@ -1,0 +1,6 @@
+{
+  "name": "Pixels",
+  "identifier": "org.example.pixels",
+  "version": "0.1.0",
+  "executable": "bin/pixels"
+}

@@ -1,0 +1,8 @@
+# The SDK's example apps, simplest first, as Code shows them: folder|name|what it shows.
+# The folders are from the SDK's own (share/freebsdx/sdk).
+examples/counter|Counter|A number and two buttons
+template|Hello|A field, a shortcut, a dialog and a saved file
+examples/todo|To Do|A list that is typed in, ticked off and kept
+examples/note|Note|Text opened from a file and saved to one
+examples/pixels|Pixels|A small picture painted square by square
+template-canvas|Board|Moving shapes, drawn by the graphics card

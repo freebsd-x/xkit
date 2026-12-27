@@ -1,0 +1,6 @@
+{
+  "name": "To Do",
+  "identifier": "org.example.todo",
+  "version": "0.1.0",
+  "executable": "bin/todo"
+}

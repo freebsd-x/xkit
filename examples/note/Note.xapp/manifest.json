@@ -1,0 +1,6 @@
+{
+  "name": "Note",
+  "identifier": "org.example.note",
+  "version": "0.1.0",
+  "executable": "bin/note"
+}
