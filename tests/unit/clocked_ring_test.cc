@@ -86,3 +86,22 @@ TEST(ClockedRing, TheGainIsApplied) {
     EXPECT_EQ(m.ring()[0], 500);
     EXPECT_EQ(m.ring()[1], -500);
 }
+
+TEST(ClockedRing, AStreamKeptAheadHasNoHoles) {
+    // As AudioStream does: topped up to a little ahead, between the mixer's blocks.
+    constexpr uint64_t kAhead = 1500;
+    Mixer m(kRing);
+    ClockedRing r(m.mem.data(), m.mem.size());
+    std::vector<int16_t> tone(kRing, 1000);
+    auto topUp = [&] { if (r.ahead() < kAhead) r.write(tone.data(), kAhead - r.ahead(), 1.0f, kLead); };
+    EXPECT_EQ(r.ahead(), 0u);
+    m.play(kBlock);                                          // (it plays already, silent)
+    topUp();
+    EXPECT_EQ(r.ahead(), kAhead + kLead);
+    m.play(kLead);
+    for (int i = 0; i < 200; ++i) {
+        topUp();
+        EXPECT_LE(r.ahead(), kAhead + kLead);
+        ASSERT_EQ(m.play(kBlock), kBlock) << "a hole in block " << i;
+    }
+}

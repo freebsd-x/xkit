@@ -26,6 +26,12 @@ public:
         return __atomic_load_n(&head_->played_samples, __ATOMIC_ACQUIRE);
     }
 
+    // How many samples are written and not played yet.
+    [[nodiscard]] uint64_t ahead() const noexcept {
+        const uint64_t now = played();
+        return next_ > now ? next_ - now : 0;
+    }
+
     // Writes `count` samples (times `gain`) after the last ones, or `lead` samples
     // ahead of what plays if those have been played already (a start, after a
     // pause, fallen behind). Returns how many fit: never more than the ring holds

@@ -35,6 +35,7 @@ xkit_srcs = files(
   'src/menu.cc',
   'src/toast.cc',
   'src/audio_player.cc',
+  'src/audio_stream.cc',
   'src/gpu_surface.cc',
   'src/video_surface.cc',
   'src/video_decoder.cc',
