@@ -315,7 +315,7 @@ TEST(EditorField, MarksAreBoxesBehindTheirLetters) {
             shared::RectData r{};
             if (c.type_ != shared::CommandType::DrawRect || c.data_offset_ + sizeof(r) > dl.getDataBuffer().size()) continue;
             std::memcpy(&r, dl.getDataBuffer().data() + c.data_offset_, sizeof(r));
-            if (r.a_ > 0.17f && r.a_ < 0.19f) out.push_back(r);
+            if ((r.a_ > 0.17f && r.a_ < 0.19f) || (r.width_ == 2.0f && !w->marks().empty() && w->marks()[0].first == w->marks()[0].second)) out.push_back(r);
         }
         return out;
     };
@@ -325,6 +325,11 @@ TEST(EditorField, MarksAreBoxesBehindTheirLetters) {
     ASSERT_EQ(2u, b.size());
     EXPECT_GT(b[1].y_, b[0].y_);
     EXPECT_GT(b[0].width_, 0.0f);
+    w->setMarks({{3, 3}});                                     // a caret's line, at the first line's end
+    const auto c = boxes();
+    ASSERT_EQ(1u, c.size());
+    EXPECT_EQ(b[0].y_, c[0].y_);
+    EXPECT_GT(c[0].x_, b[0].x_);
     w->setMarks({});
     EXPECT_TRUE(boxes().empty());
 }

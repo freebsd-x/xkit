@@ -761,6 +761,7 @@ public:
 
     // Pieces of the text with a light box behind them (a bracket and its partner, what's
     // searched for): bytes from and to, in the text as it is; set them again when it changes.
+    // One with nothing in it is a caret's line: where else what's typed goes.
     using Marks = std::vector<std::pair<std::size_t, std::size_t>>;
     void setMarks(Marks m) noexcept { marks_ = std::move(m); }
     [[nodiscard]] const Marks& marks() const noexcept { return marks_; }

@@ -161,13 +161,15 @@ private:
         const std::size_t line_end = std::min(sg.end, st_.text.size());
         for (const auto& [from, to] : st_.marks) {
             const std::size_t b = std::max(from, sg.start), e = std::min(to, line_end);
-            if (b >= e) continue;
+            const bool caret = from == to;
+            if (caret ? from < sg.start || from > line_end || (from == line_end && !sg.newline && sg.end < st_.text.size()) : b >= e) continue;
             const std::string before = st_.text.substr(sg.start, b - sg.start);
             const float left = fbx::xrender::FontManager::measureText(before, fs_);
             fbx::shared::RectData r{};
             r.x_ = x + left; r.y_ = y - kGap * 0.5f; r.height_ = lineHeight();
             r.width_ = fbx::xrender::FontManager::measureText(before + st_.text.substr(b, e - b), fs_) - left;
             r.r_ = st_.text_c.r; r.g_ = st_.text_c.g; r.b_ = st_.text_c.b; r.a_ = 0.18f;
+            if (caret) r.width_ = 2.0f, r.r_ = st_.caret_c.r, r.g_ = st_.caret_c.g, r.b_ = st_.caret_c.b, r.a_ = 1.0f;
             dl.addCommand(fbx::shared::CommandType::DrawRect, {reinterpret_cast<const uint8_t*>(&r), sizeof(r)});
         }
     }
