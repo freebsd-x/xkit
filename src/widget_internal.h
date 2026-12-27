@@ -64,6 +64,15 @@ inline bool keyForHidden(const shared::InputMessage& e, const std::shared_ptr<Re
     return false;
 }
 
+// Where the keyboard is, for it to be put back there (application.cc): the ring round it too.
+struct KeyboardPlace { std::weak_ptr<Element> at; bool ring = false; };
+KeyboardPlace keyboardPlace() noexcept;
+void leaveKeyboard() noexcept;                       // nothing has it
+void backToKeyboard(const KeyboardPlace& place) noexcept;
+// Whether `node` is in the tree under `root`, and nothing it's in is hidden. (One taken out still
+// knows what it was in.)
+bool isShownIn(const RenderNode& root, std::shared_ptr<RenderNode> node) noexcept;
+
 class SingleChildElement : public Element {
 public:
     SingleChildElement(std::shared_ptr<Widget> widget, std::shared_ptr<RenderNode> node) {

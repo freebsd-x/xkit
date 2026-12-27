@@ -64,6 +64,24 @@ public:
         rn->placement_.clear();
         if (content_element_) rn->addChild(content_element_->getRenderNode());  // child 0
 
+        // A question has the keyboard while it's up, and where that was gets it back: the
+        // window behind went on being typed in, and its button pressed again. (One question
+        // after another: back to where it was before the first.)
+        std::vector<Question> gone;
+        std::erase_if(questions_, [&](const Question& q) {
+            if (std::any_of(specs.begin(), specs.end(), [&](const OverlaySpec& s) { return s.id == q.id; })) return false;
+            gone.push_back(q);
+            return true;
+        });
+        bool asked = false;
+        for (const auto& s : specs) {
+            if (!s.interactive || !(s.modal || s.stays) || !s.content ||
+                std::any_of(questions_.begin(), questions_.end(), [&](const Question& q) { return q.id == s.id; })) continue;
+            questions_.push_back({s.id, !asked && !gone.empty() ? gone.front().back : keyboardPlace()});
+            if (!asked) leaveKeyboard();
+            asked = true;
+        }
+
         auto self = shared_from_this();
         std::vector<std::shared_ptr<Element>> rebuilt;
         for (auto& s : specs) {
@@ -89,6 +107,9 @@ public:
             e->unmount();
         }
         overlay_elements_ = std::move(rebuilt);
+        // (Unless something was given it meanwhile, or that isn't there any more.)
+        if (!gone.empty() && !asked && !XApplication::getFocusedElement())
+            if (const auto el = gone.front().back.at.lock(); el && isShownIn(*renderNode_, el->getRenderNode())) backToKeyboard(gone.front().back);
 
         if (content_element_) content_element_->syncState();
     }
@@ -99,6 +120,13 @@ public:
         const bool is_mouse = event.type_ == shared::InputEventType::MouseButton ||
                               event.type_ == shared::InputEventType::MouseMove   ||
                               event.type_ == shared::InputEventType::MouseWheel;
+        const bool is_key = event.type_ == shared::InputEventType::KeyPress || event.type_ == shared::InputEventType::ImePreedit ||
+                            event.type_ == shared::InputEventType::ImeCommit;
+        if (const int q = is_key ? OverlayManager::question(specs) : -1; q >= 0) {      // its field's, or nobody's
+            for (const auto& e : overlay_elements_)
+                if (e->sourceWidget() == specs[static_cast<size_t>(q)].content) return std::shared_ptr<Element>(e)->handleEvent(event);
+            return false;
+        }
         if (specs.empty() || !is_mouse)
             return content_element_ ? content_element_->handleEvent(event) : false;
         takeBounds();
@@ -133,6 +161,8 @@ private:
                 if (s.content == overlay_elements_[i]->sourceWidget()) { s.bounds = at[i]; break; }
     }
 
+    struct Question { uint64_t id; KeyboardPlace back; };
+    std::vector<Question> questions_;                    // those up, and where the keyboard was before each
     std::shared_ptr<Element> content_element_;
     std::vector<std::shared_ptr<Element>> overlay_elements_;
 };

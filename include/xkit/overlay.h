@@ -104,6 +104,12 @@ public:
         return -1;
     }
 
+    // The topmost one if it's a question (it waits for its answer), else -1: the keyboard is its.
+    [[nodiscard]] static int question(const std::vector<OverlaySpec>& v) noexcept {
+        const int top = topmostInteractive(v);
+        return top >= 0 && (v[static_cast<size_t>(top)].modal || v[static_cast<size_t>(top)].stays) ? top : -1;
+    }
+
     // Classify a pointer-down against the overlay stack. Tooltips are ignored
     // (clicks pass straight through them).
     [[nodiscard]] static ClickAction classifyClick(const std::vector<OverlaySpec>& v,

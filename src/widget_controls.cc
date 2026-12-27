@@ -388,9 +388,32 @@ public:
         renderNode_->setOpacity(disabled ? kDisabledOpacity : 1.0f);
         Element::syncState();
     }
+    // (Enter, as a click in its middle, set it to half.)
+    [[nodiscard]] bool takesEnter() const noexcept override { return true; }
+    // The arrows move it a twentieth, Home and End to its ends.
+    bool key(const shared::InputMessage& e) {
+        if (e.value_b_ == 0 || (e.modifiers_ & (2u | 4u | 8u))) return false;
+        auto w = std::static_pointer_cast<SliderWidget>(widget_);
+        const float step = (w->maxVal() - w->minVal()) / 20.0f, was = w->value();
+        switch (e.value_a_) {
+            case 105: case 108: w->setValue(was - step); break;                    // Left, Down
+            case 106: case 103: w->setValue(was + step); break;                    // Right, Up
+            case 102: w->setValue(w->minVal()); break;                             // Home
+            case 107: w->setValue(w->maxVal()); break;                             // End
+            default: return false;
+        }
+        const float now = w->value();
+        if (now == was) return true;
+        std::static_pointer_cast<RenderSlider>(renderNode_)->setValue(now);
+        if (w->onChanged()) w->onChanged()(now);
+        XApplication::announce(getSemanticTree().value);
+        XApplication::requestFrame();
+        return true;
+    }
     [[nodiscard]] bool handleEvent(const shared::InputMessage& event) noexcept override {
         auto node = std::static_pointer_cast<RenderSlider>(renderNode_);
         auto w = std::static_pointer_cast<SliderWidget>(widget_);
+        if (event.type_ == shared::InputEventType::KeyPress && !widget_->isDisabled() && XApplication::getFocusedElement().get() == this) return key(event);
         if (widget_->isDisabled()) {
             // Swallow presses/drags on a disabled slider; leave it inert.
             if (event.type_ == shared::InputEventType::MouseButton) return true;

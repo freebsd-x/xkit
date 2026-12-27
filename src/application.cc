@@ -1,5 +1,6 @@
 #include <cstdio>
 #include "xrender/font_manager.h"
+#include "widget_internal.h"
 #include "xkit/dialog.h"
 #include "xkit/app_settings.h"
 #include "xkit/application.h"
@@ -519,6 +520,40 @@ static void setFocusRing(const std::shared_ptr<Element>& el) {
     if (auto node = el->getRenderNode()) { node->setFocusRing(true); g_ring_node = node; }
 }
 
+KeyboardPlace keyboardPlace() noexcept {
+    const auto el = g_focused_element;
+    return {el, el && el->getRenderNode() && g_ring_node.lock() == el->getRenderNode()};
+}
+void leaveKeyboard() noexcept {
+    XApplication::requestFocus(nullptr);
+    setFocusRing(nullptr);
+}
+void backToKeyboard(const KeyboardPlace& place) noexcept {
+    const auto el = place.at.lock();
+    if (!el) return;
+    XApplication::requestFocus(el);
+    setFocusRing(place.ring ? el : nullptr);
+}
+bool isShownIn(const RenderNode& root, std::shared_ptr<RenderNode> node) noexcept {
+    for (; node; node = node->parent()) {
+        if (!node->isVisible()) return false;
+        if (node.get() == &root) return true;
+        const auto in = node->parent();
+        if (!in || std::find(in->children().begin(), in->children().end(), node) == in->children().end()) return false;
+    }
+    return false;
+}
+
+// What's asked over the window, if anything is: what's in it, null until it's drawn.
+struct Asked { bool any = false; std::shared_ptr<RenderNode> node; };
+static Asked asked() {
+    const auto& over = OverlayManager::instance().overlays();
+    const int top = OverlayManager::question(over);
+    if (top < 0) return {};
+    const auto el = elementOf(over[static_cast<size_t>(top)].content);
+    return {true, el ? el->getRenderNode() : nullptr};
+}
+
 // A click at the centre of `el` (press + release, left button).
 static void clickElement(const std::shared_ptr<Element>& el) {
     auto node = el->getRenderNode();
@@ -612,19 +647,19 @@ static bool handleFocusKeys(const shared::InputMessage& in, const RenderNode& ro
         if (auto cur = XApplication::getFocusedElement(); !shift && cur && cur->wantsTabKey())
             return false;   // the focused element's own (a terminal's completion)
         // A question over the window: among its answers, not in what's behind it.
-        const auto& over = OverlayManager::instance().overlays();
-        const int top = OverlayManager::topmostInteractive(over);
-        const auto asked = top >= 0 && (over[static_cast<size_t>(top)].modal || over[static_cast<size_t>(top)].stays)
-                               ? elementOf(over[static_cast<size_t>(top)].content) : nullptr;
-        const auto node = asked ? asked->getRenderNode() : nullptr;
-        moveFocusFrom(node ? *node : root, !shift);
+        const auto question = asked();
+        if (!question.any) moveFocusFrom(root, !shift);
+        else if (question.node) moveFocusFrom(*question.node, !shift);
         return true;
     }
     if (in.value_a_ == kEnter || in.value_a_ == kKpEnter || in.value_a_ == kSpace) {
         auto cur = XApplication::getFocusedElement();
         auto node = cur && !cur->takesEnter() ? cur->getRenderNode() : nullptr;
         // Text fields take Enter/Space themselves; activate buttons, switches…
-        if (node && node->cursor() == CursorShape::Pointer && g_ring_node.lock() == node) {
+        // (Only what's there to be seen: not a panel's that has closed, nor what a question is over.)
+        const auto question = asked();
+        if (node && node->cursor() == CursorShape::Pointer && g_ring_node.lock() == node &&
+            isShownIn(root, node) && (!question.any || (question.node && isShownIn(*question.node, node)))) {
             clickElement(cur);
             return true;
         }
@@ -1814,6 +1849,9 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
                                 // Keyboard and other events go to the focused element;
                                 // Page Up/Down, Home and End it doesn't use scroll.
                                 auto focused = getFocusedElement();
+                                // (A question's up: what has the keyboard behind it hears nothing.)
+                                if (const auto question = asked(); question.any && focused &&
+                                    !(question.node && isShownIn(*question.node, focused->getRenderNode()))) focused = nullptr;
                                 const bool used = focused ? focused->handleEvent(input_msg)
                                                           : root_element->handleEvent(input_msg);
                                 if (!used) (void)handleScrollKeys(input_msg, *root_element->getRenderNode(), focused);

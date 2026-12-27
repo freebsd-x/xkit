@@ -13,6 +13,7 @@
 #include <cstring>
 #include <memory>
 
+namespace fbx::xkit { bool isShownIn(const RenderNode& root, std::shared_ptr<RenderNode> node) noexcept; }   // widget_internal.h
 using namespace fbx::xkit;
 using overlay::Rect;
 using overlay::Point;
@@ -366,4 +367,135 @@ TEST(OverlayRender, DialogCardPaintsRoundedSurface) {
         if (nearf(r.border_radius_, 12) && r.width_ > 0 && r.height_ > 0) { rounded = true; break; }
     EXPECT_TRUE(rounded) << "dialog card's rounded surface not painted";
     OverlayManager::instance().dismissAll();
+}
+
+// ── The keyboard while something is asked ─────────────────────────────────────
+
+namespace {
+struct Window {
+    std::shared_ptr<TextInputWidget> field = std::make_shared<TextInputWidget>();
+    std::shared_ptr<SliderWidget> slider = std::make_shared<SliderWidget>(40.0f, 0.0f, 100.0f);
+    std::shared_ptr<Element> el;
+    Window() {
+        OverlayManager::instance().dismissAll();
+        field->setAutofocus(true);
+        el = std::make_shared<OverlayHostWidget>(std::make_shared<FlexColumn>(std::vector<std::shared_ptr<Widget>>{field, slider}))->createElement();
+        el->mount(nullptr);
+        frame();
+    }
+    ~Window() { OverlayManager::instance().dismissAll(); XApplication::requestFocus(nullptr); }
+    void frame() { el->syncState(); (void)el->getRenderNode()->layout({600, 600, 400, 400}); }
+    void type(char c) {
+        fbx::shared::InputMessage m{};
+        m.type_ = fbx::shared::InputEventType::KeyPress;
+        m.value_a_ = 30; m.value_b_ = 1; m.char_value_ = static_cast<uint32_t>(c);
+        const auto f = XApplication::getFocusedElement();
+        (void)(f ? f : el)->handleEvent(m);
+    }
+};
+}  // namespace
+
+TEST(AskedOverTheWindow, TheKeyboardIsItsAndGoesBack) {
+    Window w;
+    const auto before = XApplication::getFocusedElement();
+    ASSERT_TRUE(before);
+    w.type('a');
+    const auto id = Dialog::confirm("Delete it?", "It's gone then.", "Delete", [] {});
+    w.frame();
+    EXPECT_FALSE(XApplication::getFocusedElement());
+    w.type('b');
+    EXPECT_EQ("a", w.field->text()) << "typed behind the question";
+    OverlayManager::instance().dismiss(id);
+    w.frame();
+    EXPECT_EQ(before, XApplication::getFocusedElement());
+    w.type('c');
+    EXPECT_EQ("ac", w.field->text());
+}
+
+TEST(AskedOverTheWindow, OneAfterAnotherAndAFieldInIt) {
+    Window w;
+    const auto before = XApplication::getFocusedElement();
+    const auto first = Dialog::alert("One", "");
+    w.frame();
+    OverlayManager::instance().dismiss(first);             // its answer asks something else
+    auto name = std::make_shared<TextInputWidget>();
+    name->setAutofocus(true);
+    OverlaySpec s;
+    s.content = std::make_shared<FlexColumn>(std::vector<std::shared_ptr<Widget>>{name});
+    s.modal = s.centered = true;
+    const auto second = OverlayManager::instance().show(std::move(s));
+    w.frame();
+    w.type('x');
+    EXPECT_EQ("x", name->text());
+    EXPECT_EQ("", w.field->text());
+    const auto third = Dialog::alert("Over it", "");
+    w.frame();
+    w.type('y');
+    EXPECT_EQ("x", name->text());
+    OverlayManager::instance().dismiss(third);
+    w.frame();
+    w.type('z');
+    EXPECT_EQ("xz", name->text()) << "back to the one under it";
+    OverlayManager::instance().dismiss(second);
+    w.frame();
+    EXPECT_EQ(before, XApplication::getFocusedElement());
+}
+
+// What Enter may press (application.cc): a panel's button, not once the panel is hidden or gone.
+TEST(ShownIn, NotHiddenNorTakenOut) {
+    auto button = std::make_shared<ButtonWidget>("Lock", [] {});
+    auto panel = std::make_shared<FlexColumn>(std::vector<std::shared_ptr<Widget>>{button});
+    auto all = std::make_shared<FlexColumn>(std::vector<std::shared_ptr<Widget>>{panel});
+    auto el = all->createElement();
+    el->mount(nullptr);
+    const auto root = el->getRenderNode(), in = root->children().at(0), node = in->children().at(0);
+    EXPECT_TRUE(isShownIn(*root, node));
+    in->setVisibility(false);
+    EXPECT_FALSE(isShownIn(*root, node));
+    in->setVisibility(true);
+    EXPECT_FALSE(isShownIn(*node, root));
+    EXPECT_FALSE(isShownIn(*root, nullptr));
+    in->clearChildren();
+    EXPECT_FALSE(isShownIn(*root, node));
+}
+
+TEST(AskedOverTheWindow, AMenuLeavesItWhereItIs) {
+    Window w;
+    const auto before = XApplication::getFocusedElement();
+    Menu::showAt(10, 10, {{"Open", [] {}}});
+    w.frame();
+    EXPECT_EQ(before, XApplication::getFocusedElement());
+}
+
+TEST(Slider, Keys) {
+    Window w;
+    float told = -1;
+    w.slider->setOnChanged([&](float v) { told = v; });
+    const auto on = w.el->getRenderNode()->children().front()->children().at(1)->getOwnerElement();
+    ASSERT_TRUE(on);
+    XApplication::requestFocus(on);
+    auto key = [&](int code, uint32_t mods = 0) {
+        fbx::shared::InputMessage m{};
+        m.type_ = fbx::shared::InputEventType::KeyPress;
+        m.value_a_ = code; m.value_b_ = 1; m.modifiers_ = mods;
+        return on->handleEvent(m);
+    };
+    EXPECT_TRUE(on->takesEnter());
+    EXPECT_FALSE(key(28));
+    EXPECT_FLOAT_EQ(40, w.slider->value()) << "Enter moved it";
+    EXPECT_TRUE(key(106));
+    EXPECT_FLOAT_EQ(45, told);
+    EXPECT_TRUE(key(108));
+    EXPECT_FLOAT_EQ(40, told);
+    EXPECT_TRUE(key(107));
+    EXPECT_FLOAT_EQ(100, told);
+    told = -1;
+    EXPECT_TRUE(key(103));
+    EXPECT_FLOAT_EQ(-1, told) << "told of nothing new";
+    EXPECT_TRUE(key(102));
+    EXPECT_FLOAT_EQ(0, w.slider->value());
+    EXPECT_FALSE(key(106, 2));
+    w.slider->setDisabled(true);
+    EXPECT_FALSE(key(106));
+    EXPECT_FLOAT_EQ(0, w.slider->value());
 }
