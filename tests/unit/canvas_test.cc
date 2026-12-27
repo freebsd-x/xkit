@@ -80,6 +80,23 @@ TEST_F(CanvasTest, DrawsAtTheDisplaysScaleAndOnlyWhenAsked) {
     EXPECT_EQ(a.alpha(10, 10), 0);
 }
 
+// With setFlexGrow it fills what the others in a column leave (an app's board over a bar of
+// controls), and isn't the 150 it is where nothing bounds it.
+TEST_F(CanvasTest, FillsWhatIsLeftOfAColumn) {
+    float seen_w = 0, seen_h = 0;
+    auto canvas = std::make_shared<CanvasWidget>([&](Painter&, float width, float height) { seen_w = width, seen_h = height; });
+    canvas->setFlexGrow(1);
+    auto column = std::make_shared<FlexColumn>(std::vector<std::shared_ptr<Widget>>{canvas, std::make_shared<Spacer>(10, 60)});
+    auto el = column->createElement();
+    el->mount(nullptr);
+    const Shown s = frame(*el, 400, 500);
+    ASSERT_TRUE(s.any);
+    EXPECT_FLOAT_EQ(seen_w, 400);
+    EXPECT_FLOAT_EQ(seen_h, 440);
+    EXPECT_FLOAT_EQ(s.img.height_, 440);
+    el->unmount();
+}
+
 TEST_F(CanvasTest, OnlyThePartAskedForChanges) {
     Color now{1, 0, 0, 1};
     auto w = std::make_shared<CanvasWidget>([&](Painter& p, float width, float height) { p.fillRect(0, 0, width, height, now); });

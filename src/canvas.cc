@@ -197,6 +197,7 @@ public:
         renderNode_ = std::make_shared<RenderCanvas>(w);
         renderNode_->setAccessibilityRole("Image");
         renderNode_->setAccessibilityLabel(w->accessibilityLabel());
+        renderNode_->setFlexGrow(w->flexGrow());   // (a canvas that fills what's left of a row or a column)
         widget_ = std::move(w);
     }
     void mount(std::shared_ptr<Element> parent) noexcept override {
