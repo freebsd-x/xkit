@@ -180,6 +180,8 @@ public:
     // focusWidget returns false if the widget isn't on screen.
     static void moveFocus(bool forward) noexcept;
     static bool focusWidget(const std::shared_ptr<Widget>& widget) noexcept;
+    // Tab, or Shift+Tab, inside one widget only: a card over everything else.
+    static bool moveFocusWithin(const std::shared_ptr<Widget>& widget, bool forward) noexcept;
     // Scroll the view the widget is in (one below the fold too) so that it's at the top.
     static bool scrollTo(const std::shared_ptr<Widget>& widget) noexcept;
     // …or only as far as it takes to see it.

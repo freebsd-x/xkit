@@ -344,6 +344,15 @@ bool XApplication::focusWidget(const std::shared_ptr<Widget>& widget) noexcept {
     return true;
 }
 
+bool XApplication::moveFocusWithin(const std::shared_ptr<Widget>& widget, bool forward) noexcept {
+    const auto found = elementOf(widget);
+    const auto node = found ? found->getRenderNode() : nullptr;
+    if (!node) return false;
+    moveFocusFrom(*node, forward);
+    requestFrame();
+    return true;
+}
+
 bool XApplication::reveal(const std::shared_ptr<Widget>& widget) noexcept {
     const auto found = elementOf(widget);
     const auto node = found ? found->getRenderNode() : nullptr;
