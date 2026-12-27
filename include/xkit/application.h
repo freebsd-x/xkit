@@ -88,6 +88,9 @@ public:
     // BEFORE the event is routed to the focused element. Return true to consume
     // the event (e.g. Ctrl+S for save) so a focused text field never sees it.
     static void setOnShortcut(std::function<bool(const fbx::shared::InputMessage&)> cb) noexcept;
+    // Esc, when nothing else has used it: no menu, list or question is open, and what has the
+    // keyboard doesn't want it. To go back, or close a form or panel. True: used.
+    static void setOnEscape(std::function<bool()> cb) noexcept;
 
     // Every key, going down and coming up again, before shortcuts and before what has the
     // keyboard: for a game, which needs to know what is held. `code` is the key's number
@@ -193,6 +196,9 @@ public:
     // What Tab goes through first, wherever it's drawn: a bar over the rest comes last in its
     // stack, and is at the window's top all the same.
     static void setTabFirst(const std::shared_ptr<Widget>& widget) noexcept;
+    // Something has come up in the window (a panel, a question in a row of it): it doesn't take
+    // the keyboard from what's being typed, but the next Tab goes to its first control.
+    static void setTabNext(const std::shared_ptr<Widget>& widget) noexcept;
     // Scroll the view the widget is in (one below the fold too) so that it's at the top.
     static bool scrollTo(const std::shared_ptr<Widget>& widget) noexcept;
     // …or only as far as it takes to see it.

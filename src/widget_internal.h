@@ -67,6 +67,8 @@ inline bool keyForHidden(const shared::InputMessage& e, const std::shared_ptr<Re
 // Where the keyboard is, for it to be put back there (application.cc): the ring round it too.
 struct KeyboardPlace { std::weak_ptr<Element> at; bool ring = false; };
 KeyboardPlace keyboardPlace() noexcept;
+// What a widget in the window is drawn by, or null.
+std::shared_ptr<RenderNode> nodeOf(const std::shared_ptr<Widget>& widget) noexcept;
 void leaveKeyboard() noexcept;                       // nothing has it
 void backToKeyboard(const KeyboardPlace& place) noexcept;
 // A key while a menu is up, for the row it's on, lit as under the pointer: true if it was the

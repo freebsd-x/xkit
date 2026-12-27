@@ -76,6 +76,7 @@ struct Place {
     std::vector<focus_place::Stop> stops;            // all there were, and which of them it is
     size_t at = 0;
     std::optional<std::chrono::steady_clock::time_point> gone;
+    std::weak_ptr<RenderNode> list;                  // of rows (Widget::setArrowKeys), if it's in one
 };
 static Place g_place;
 static bool g_returning = false;                     // (what had the keyboard has it again: not said twice)
@@ -104,6 +105,7 @@ static bool g_dnd_source_active = false;  // true while we are the drag source
 static std::function<void(const XApplication::GamepadEvent&)> g_gamepad_cb;
 static std::function<bool(const shared::InputMessage&)> g_shortcut_cb;
 static std::function<bool(int, bool, uint32_t)> g_key_cb;
+static std::function<bool()> g_escape_cb;
 static bool g_fullscreen = false;
 static std::function<void(bool)> g_fullscreen_cb;
 static bool g_pointer_held = false;
@@ -359,6 +361,11 @@ static std::shared_ptr<Element> elementOf(const std::shared_ptr<Widget>& widget)
     return found;
 }
 
+std::shared_ptr<RenderNode> nodeOf(const std::shared_ptr<Widget>& widget) noexcept {
+    const auto el = widget ? elementOf(widget) : nullptr;
+    return el ? el->getRenderNode() : nullptr;
+}
+
 bool XApplication::focusWidget(const std::shared_ptr<Widget>& widget) noexcept {
     const auto found = elementOf(widget);
     if (!found) return false;
@@ -548,6 +555,12 @@ static std::vector<focus_place::Stop> stopsOf(const std::vector<std::shared_ptr<
     return out;
 }
 
+// The list of rows that `el` is one of (Widget::setArrowKeys), or null.
+static std::shared_ptr<RenderNode> listOf(const std::shared_ptr<Element>& el) {
+    for (auto n = el ? el->getRenderNode() : nullptr; n; n = n->parent()) if (n->arrowKeys()) return n;
+    return nullptr;
+}
+
 // `el` is where it is. (Not in a menu or a question over the window: they go, and it's behind them.)
 static void keepPlace(const RenderNode& root, const std::shared_ptr<Element>& el, bool pressed) {
     if (!el || root.children().empty() || !isShownIn(*root.children()[0], el->getRenderNode())) return;
@@ -555,7 +568,7 @@ static void keepPlace(const RenderNode& root, const std::shared_ptr<Element>& el
     collectFocusable(*root.children()[0], els);
     const auto it = std::find(els.begin(), els.end(), el);
     if (it == els.end()) return;
-    g_place = {el, pressed, stopsOf(els), static_cast<size_t>(it - els.begin()), std::nullopt};
+    g_place = {el, pressed, stopsOf(els), static_cast<size_t>(it - els.begin()), std::nullopt, listOf(el)};
 }
 
 // Where Tab goes on from when what had the place is gone, if the page is the same still.
@@ -608,12 +621,6 @@ static Asked asked() {
     return {true, el ? el->getRenderNode() : nullptr};
 }
 
-// The list of rows that `el` is one of (Widget::setArrowKeys), or null.
-static std::shared_ptr<RenderNode> listOf(const std::shared_ptr<Element>& el) {
-    for (auto n = el ? el->getRenderNode() : nullptr; n; n = n->parent()) if (n->arrowKeys()) return n;
-    return nullptr;
-}
-
 // After each layout: where the keyboard is is kept, and if what had it is gone, what's now of
 // that name has it. (A field isn't given it back: its text and caret are the app's to put back.)
 static void followPlace(const RenderNode& root) {
@@ -635,7 +642,14 @@ static void followPlace(const RenderNode& root) {
     collectFocusable(root, els);
     const auto stops = stopsOf(els);
     if (!focus_place::samePage(g_place.stops, g_place.at, stops)) return;
-    const auto it = focus_place::same(g_place.stops[g_place.at], stops);
+    auto it = focus_place::same(g_place.stops[g_place.at], stops);
+    // (A row that was deleted: the arrows go on from the one in its place.)
+    if (const auto list = g_place.list.lock(); !it && list && isShownIn(root, list)) {
+        std::vector<focus_place::Stop> rows;
+        std::vector<size_t> which;
+        for (size_t i = 0; i < els.size(); ++i) if (listOf(els[i]) == list) { rows.push_back(stops[i]); which.push_back(i); }
+        if (const auto near = focus_place::nearest(g_place.stops[g_place.at], rows)) it = which[*near];
+    }
     if (!it) return;
     g_returning = true;
     XApplication::requestFocus(els[*it]);
@@ -695,6 +709,8 @@ static void pressedAt(const std::shared_ptr<RenderNode>& root, Offset at) {
 // Move keyboard focus to the next / previous control under `root`.
 static std::weak_ptr<Widget> g_tab_first;
 void XApplication::setTabFirst(const std::shared_ptr<Widget>& widget) noexcept { g_tab_first = widget; }
+static std::weak_ptr<Widget> g_tab_next;
+void XApplication::setTabNext(const std::shared_ptr<Widget>& widget) noexcept { g_tab_next = widget; }
 
 // The row of `list` that Tab comes to: the one it left, or what's chosen, or the first.
 static std::shared_ptr<Element> rowForTab(const RenderNode& list) {
@@ -750,6 +766,10 @@ static void moveFocusFrom(const RenderNode& root, bool forward) {
             return false;
         });
     if (stops.empty()) return;
+    if (const auto up = nodeOf(std::exchange(g_tab_next, {}).lock()); up && isShownIn(root, up)) {
+        const auto first = std::find_if(stops.begin(), stops.end(), [&](const auto& el) { return isShownIn(*up, el->getRenderNode()); });
+        if (first != stops.end()) return focusElement(*first);
+    }
     auto it = stops.end();
     for (auto n = g_pressed_node.lock(); n && it == stops.end(); n = n->parent())
         it = std::find_if(stops.begin(), stops.end(), [&](const auto& el) { return el->getRenderNode() == n; });
@@ -2108,7 +2128,10 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
                                     !(question.node && isShownIn(*question.node, focused->getRenderNode()))) focused = nullptr;
                                 const bool used = focused ? focused->handleEvent(input_msg)
                                                           : root_element->handleEvent(input_msg);
-                                if (!used) (void)handleScrollKeys(input_msg, *root_element->getRenderNode(), focused);
+                                const bool esc = input_msg.type_ == shared::InputEventType::KeyPress && input_msg.value_a_ == 1 &&
+                                                 input_msg.value_b_ == 1 && !(input_msg.modifiers_ & (1u | 2u | 4u | 8u));
+                                if (!used && esc && g_escape_cb && !asked().any && g_escape_cb()) requestFrame();
+                                else if (!used) (void)handleScrollKeys(input_msg, *root_element->getRenderNode(), focused);
                             }
                         }
 
@@ -2383,6 +2406,7 @@ void XApplication::setOnShortcut(
 void XApplication::setOnKey(std::function<bool(int, bool, uint32_t)> cb) noexcept {
     g_key_cb = std::move(cb);
 }
+void XApplication::setOnEscape(std::function<bool()> cb) noexcept { g_escape_cb = std::move(cb); }
 
 void XApplication::setOnCloseRequest(std::function<void()> cb) noexcept {
     g_close_request_cb = std::move(cb);

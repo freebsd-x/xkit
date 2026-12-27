@@ -1,4 +1,6 @@
 #include "xkit/menu.h"
+#include "widget_internal.h"
+#include "xkit/application.h"
 #include "xkit/overlay.h"
 #include "xkit/widget.h"
 #include "xkit/theme.h"
@@ -62,6 +64,17 @@ uint64_t Menu::showAt(float x, float y, std::vector<MenuItem> items) noexcept {
 
 uint64_t Menu::showBelow(overlay::Rect anchor, std::vector<MenuItem> items) noexcept {
     return showMenu(anchor, std::move(items));
+}
+
+uint64_t Menu::showBelow(const std::shared_ptr<Widget>& trigger, std::vector<MenuItem> items) noexcept {
+    if (const auto node = nodeOf(trigger)) {
+        const Offset at = node->getAbsoluteOffset();
+        const Size sz = node->getSize();
+        return showMenu({at.x_, at.y_, sz.width_, sz.height_}, std::move(items));
+    }
+    float x = 0, y = 0;
+    XApplication::cursorPosition(x, y);
+    return showAt(x, y, std::move(items));
 }
 
 }  // namespace fbx::xkit

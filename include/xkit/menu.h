@@ -8,6 +8,8 @@
 
 namespace fbx::xkit {
 
+class Widget;
+
 // One menu entry. A separator draws a divider and ignores label/on_tap; a
 // disabled item is shown dimmed and does nothing. on_tap fires before dismiss.
 struct MenuItem {
@@ -31,6 +33,8 @@ public:
     // Menu anchored below a trigger's on-screen rect (auto-flips above near the
     // bottom edge, like Dropdown).
     static uint64_t showBelow(overlay::Rect anchor, std::vector<MenuItem> items) noexcept;
+    // …or below the button it belongs to (by keyboard, the pointer is anywhere).
+    static uint64_t showBelow(const std::shared_ptr<Widget>& trigger, std::vector<MenuItem> items) noexcept;
 };
 
 }  // namespace fbx::xkit
