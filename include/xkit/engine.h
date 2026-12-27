@@ -47,6 +47,9 @@ public:
     void waitForCommitFence() {}
 
     float damage_x_{0}, damage_y_{0}, damage_width_{0}, damage_height_{0};
+    // The parts of that which did change, if there's more than one (at most Areas::kMost).
+    struct Area { float x, y, width, height; };
+    std::vector<Area> areas_;
     // Which of the engine's two alternating render buffers this frame used.
     // Carried to the compositor in FrameReady.buffer_index_ so it composites
     // the buffer the client just finished, not the one it's about to draw into.
@@ -225,7 +228,17 @@ private:
         [[nodiscard]] bool empty() const noexcept { return x1 <= x0 || y1 <= y0; }
         [[nodiscard]] PixelRect united(const PixelRect& o) const noexcept;
         [[nodiscard]] PixelRect within(const PixelRect& o) const noexcept;
+        [[nodiscard]] int64_t area() const noexcept { return empty() ? 0 : static_cast<int64_t>(x1 - x0) * (y1 - y0); }
         bool operator==(const PixelRect&) const = default;
+    };
+    // A few rectangles that don't overlap: two small things that changed far apart are two,
+    // not all there is between them.
+    struct Areas {
+        static constexpr size_t kMost = 4;
+        std::vector<PixelRect> rects;
+        void add(PixelRect r);
+        [[nodiscard]] bool empty() const noexcept { return rects.empty(); }
+        [[nodiscard]] PixelRect around() const noexcept;
     };
     struct DrawnCommand {
         fbx::shared::CommandType type;
@@ -237,12 +250,12 @@ private:
     uint8_t device_uuid_[16]{}, driver_uuid_[16]{};
     std::vector<DrawnCommand> last_drawn_;
     float last_clear_[4]{};
-    PixelRect stale_[kBufferCount];   // what each buffer lacks of the frames since it was drawn in
+    Areas stale_[kBufferCount];   // what each buffer lacks of the frames since it was drawn in
     [[nodiscard]] std::vector<DrawnCommand> listCommands(const fbx::xrender::DisplayList& dl) const;
     [[nodiscard]] PixelRect boundsOf(const DrawnCommand& c, const uint8_t* data);
     // Fills in the commands' bounds; what differs from the last frame's.
-    [[nodiscard]] PixelRect findChanged(std::vector<DrawnCommand>& now, std::span<const uint8_t> data,
-                                        std::span<const uint8_t> last_data);
+    [[nodiscard]] Areas findChanged(std::vector<DrawnCommand>& now, std::span<const uint8_t> data,
+                                    std::span<const uint8_t> last_data);
     // Shaped text runs, kept across frames (see shapedRun).
     struct ShapedRun {
         std::vector<xrender::ShapedGlyph> glyphs;

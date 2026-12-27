@@ -128,7 +128,7 @@ static void followClock(const shared::XBusMessage& m) {
 bool XApplication::hour12() noexcept { return g_hour12; }
 static std::function<void()> g_close_request_cb;   // set: we ask before closing (kAsksToClose)
 static std::function<void(bool)> g_shown_cb;
-static bool g_window_hidden = false;   // another tab of the group is in front: nothing drawn
+static bool g_window_hidden = false;   // no one can see it (minimized, behind another tab): nothing drawn
 static std::vector<XApplication::BarTab> g_bar_tabs;   // setTitleBarTabs
 static float g_title_bar = 0.0f;                   // setTitleBar: how tall, 0 if it has none
 static float g_title_buttons = 0.0f;               // what the window's buttons take of it
@@ -1618,6 +1618,16 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
         auto dmabuf_fd = frame.exportDmabuf();
 
         if (dmabuf_fd.isValid()) {
+            for (const RenderResult::Area& a : frame.areas_) {
+                shared::RenderMessage m{};
+                m.surface_id_ = my_surface_id;
+                m.status_ = shared::RenderMessageStatus::ChangedArea;
+                m.damage_x_ = a.x;
+                m.damage_y_ = a.y;
+                m.damage_width_ = a.width;
+                m.damage_height_ = a.height;
+                if (!shared_socket->sendMessage({reinterpret_cast<const uint8_t*>(&m), sizeof(m)})) break;
+            }
             shared::RenderMessage frame_msg{
                 .surface_id_ = my_surface_id,
                 .status_ = shared::RenderMessageStatus::FrameReady,
@@ -1905,7 +1915,9 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
                         continue;
                     }
                     if (rm->status_ == shared::RenderMessageStatus::Visibility && rm->surface_id_ == my_surface_id) {
-                        g_window_hidden = rm->width_ == 0;
+                        // (Only an app that asked to be told stops drawing: others may do
+                        // more as they draw, a player its next song.)
+                        g_window_hidden = g_shown_cb && rm->width_ == 0;
                         if (g_shown_cb) g_shown_cb(!g_window_hidden);
                         requestFrame();   // (shown: drawn as it is now)
                         continue;

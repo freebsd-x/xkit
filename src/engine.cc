@@ -555,8 +555,33 @@ VulkanEngine::PixelRect VulkanEngine::boundsOf(const DrawnCommand& c, const uint
     return any ? around(x0, y0, x1, y1) : PixelRect{};
 }
 
-VulkanEngine::PixelRect VulkanEngine::findChanged(std::vector<DrawnCommand>& now, std::span<const uint8_t> data,
-                                                  std::span<const uint8_t> last_data) {
+void VulkanEngine::Areas::add(PixelRect r) {
+    if (r.empty()) return;
+    // One it overlaps, or that costs little more as one with it, joins it (and that may meet
+    // others then); so does the one it grows least, when there are too many.
+    for (size_t i = 0; i < rects.size();) {
+        const PixelRect u = r.united(rects[i]);
+        if (r.within(rects[i]).empty() && u.area() > r.area() + rects[i].area() + 4096) { ++i; continue; }
+        r = u;
+        rects.erase(rects.begin() + static_cast<std::ptrdiff_t>(i));
+        i = 0;
+    }
+    if (rects.size() < kMost) { rects.push_back(r); return; }
+    const auto grown = [&](const PixelRect& o) { return r.united(o).area() - o.area(); };
+    const auto best = std::min_element(rects.begin(), rects.end(), [&](const PixelRect& a, const PixelRect& b) { return grown(a) < grown(b); });
+    r = r.united(*best);
+    rects.erase(best);
+    add(r);
+}
+
+VulkanEngine::PixelRect VulkanEngine::Areas::around() const noexcept {
+    PixelRect all;
+    for (const PixelRect& r : rects) all = all.united(r);
+    return all;
+}
+
+VulkanEngine::Areas VulkanEngine::findChanged(std::vector<DrawnCommand>& now, std::span<const uint8_t> data,
+                                              std::span<const uint8_t> last_data) {
     const auto same = [&](const DrawnCommand& a, const DrawnCommand& b) {
         return a.type == b.type && a.size == b.size && a.clip == b.clip &&
                (a.size == 0 || std::memcmp(data.data() + a.offset, last_data.data() + b.offset, a.size) == 0);
@@ -572,15 +597,15 @@ VulkanEngine::PixelRect VulkanEngine::findChanged(std::vector<DrawnCommand>& now
     }
     const size_t now_end = now.size() - tail, was_end = was.size() - tail;
     const bool paired = now_end == was_end;
-    PixelRect changed;
+    Areas changed;
     for (size_t i = head; i < now_end; ++i) {
         if (paired && same(now[i], was[i])) { now[i].bounds = was[i].bounds; continue; }
         now[i].bounds = boundsOf(now[i], data.data());
-        changed = changed.united(now[i].bounds);
-        if (paired) changed = changed.united(was[i].bounds);
+        changed.add(now[i].bounds);
+        if (paired) changed.add(was[i].bounds);
     }
     if (!paired)
-        for (size_t i = head; i < was_end; ++i) changed = changed.united(was[i].bounds);
+        for (size_t i = head; i < was_end; ++i) changed.add(was[i].bounds);
     return changed;
 }
 
@@ -940,28 +965,35 @@ RenderResult VulkanEngine::paint(std::shared_ptr<RenderNode> root) {
     const PixelRect whole{0, 0, static_cast<int32_t>(w), static_cast<int32_t>(h)};
     std::vector<DrawnCommand> drawn = listCommands(dl);
     PixelRect changed = whole, region = whole;
+    Areas redo;         // the parts of `region` to draw, if not all of it
+    Areas differs;      // and of `changed`
     PixelRect behind;   // what this buffer lacks of the last frame
     Scrolled scrolled;
     bool scrolling = false;
     const bool partly = software_ && !whole_frames_;
     if (partly) {
-        changed = findChanged(drawn, dl.getDataBuffer(), old_data);
+        differs = findChanged(drawn, dl.getDataBuffer(), old_data);
         const bool anew = !comparable || std::memcmp(last_clear_, cv.color.float32, sizeof last_clear_) != 0;
-        if (anew) changed = whole;
+        if (anew) differs.rects.assign(1, whole);
+        changed = differs.around();
         std::memcpy(last_clear_, cv.color.float32, sizeof last_clear_);
         // Scrolled: the last frame's buffer has most of this one, some lines higher or lower.
-        behind = stale_[buf_idx].within(whole);
+        behind = stale_[buf_idx].around().within(whole);
         const int last = last_painted_buffer_;
         scrolling = !anew && last != buf_idx && !targets_[buf_idx].all_stale && !targets_[last].all_stale && stale_[last].empty() &&
                     static_cast<int64_t>(changed.x1 - changed.x0) * (changed.y1 - changed.y0) >= kWorthMoving &&
                     findScrolled(drawn, dl.getDataBuffer(), last_drawn_, old_data, scrolled) && scrolled.area.within(whole) == scrolled.area;
-        for (PixelRect& s : stale_) s = s.united(changed);
-        if (!targets_[buf_idx].all_stale) region = stale_[buf_idx];
+        for (Areas& s : stale_)
+            for (const PixelRect& r : differs.rects) s.add(r);
+        if (!targets_[buf_idx].all_stale) {
+            for (const PixelRect& r : stale_[buf_idx].rects) redo.add(r.within(whole));
+            region = redo.around();
+        }
         if (scrolling) {
             region = {};
             for (PixelRect& r : scrolled.redo) { r = r.within(whole); region = region.united(r); }
             scrolling = !region.empty();
-            if (!scrolling) region = stale_[buf_idx];
+            if (!scrolling) region = redo.around();
         }
         // What's kept from the last frames is in use as much as what's drawn.
         for (const DrawnCommand& c : drawn) {
@@ -988,7 +1020,7 @@ RenderResult VulkanEngine::paint(std::shared_ptr<RenderNode> root) {
     vkBeginCommandBuffer(command_buffer_, &bi);
     
     handOverShared(drawn, dl.getDataBuffer().data(), true);
-    const std::vector<PixelRect> parts = scrolling ? scrolled.redo : std::vector<PixelRect>{region};
+    const std::vector<PixelRect> parts = scrolling ? scrolled.redo : redo.empty() ? std::vector<PixelRect>{region} : redo.rects;
     if (scrolling) {
         ++moved_frames_;
         // This buffer as the last frame was, then the scrolled part where it is now.
@@ -1008,7 +1040,7 @@ RenderResult VulkanEngine::paint(std::shared_ptr<RenderNode> root) {
                                           VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, image, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
         vkCmdPipelineBarrier(command_buffer_, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, nullptr, 0, nullptr, 1, &copied);
     }
-    const bool over = region != whole;
+    const bool over = region != whole || parts.size() > 1;   // (parts in two corners: all of it around them)
     VkRenderPassBeginInfo rpb{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,0,over ? render_pass_over_ : render_pass_,targets_[buf_idx].framebuffer,region_rect,1,&cv};
     vkCmdBeginRenderPass(command_buffer_, &rpb, VK_SUBPASS_CONTENTS_INLINE);
     VkViewport vp{0, 0, (float)w, (float)h, 0, 1}; vkCmdSetViewport(command_buffer_, 0, 1, &vp);
@@ -1236,6 +1268,9 @@ RenderResult VulkanEngine::paint(std::shared_ptr<RenderNode> root) {
     current_buffer_ = (buf_idx + 1) % kBufferCount;
     RenderResult rr(targets_[buf_idx].fd, static_cast<float>(changed.x0), static_cast<float>(changed.y0),
                     static_cast<float>(changed.x1 - changed.x0), static_cast<float>(changed.y1 - changed.y0));
+    if (differs.rects.size() > 1)
+        for (const PixelRect& a : differs.rects)
+            rr.areas_.push_back({static_cast<float>(a.x0), static_cast<float>(a.y0), static_cast<float>(a.x1 - a.x0), static_cast<float>(a.y1 - a.y0)});
     rr.buffer_index_ = (generation_ << 1) | static_cast<uint32_t>(buf_idx);
     return rr;
 }
