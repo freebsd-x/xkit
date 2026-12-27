@@ -289,4 +289,5 @@ apps and the desktop is frozen. [`ABI.md`](ABI.md) has the details.
   game's board), in 3D with x3d (`sdk/x3d/docs/GUIDE.md`: scenes, models, shadows).
 - The system's own apps, in `apps/*.xapp` in the workspace. TextEditor is a
   complete one: files, find and replace, a close prompt, shortcuts.
-- The headers: `/usr/local/include/freebsdx/xkit/`.
+- Every class and function, on one page to search: `/usr/local/share/doc/freebsdx/reference.html`,
+  made from the headers, which are in `/usr/local/include/freebsdx/xkit/`.
