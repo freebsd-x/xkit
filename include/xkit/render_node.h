@@ -389,6 +389,12 @@ public:
     void setAlignment(Alignment a) noexcept { alignment_ = a; }
     void setStackAnchor(StackAnchor a) noexcept { stack_anchor_ = a; }
     [[nodiscard]] StackAnchor stackAnchor() const noexcept { return stack_anchor_; }
+    // Widget::setArrowKeys and setChosen; and the row the keyboard was on last.
+    void setArrowKeys(bool on, bool chosen) noexcept { arrow_keys_ = on; chosen_ = chosen; }
+    [[nodiscard]] bool arrowKeys() const noexcept { return arrow_keys_; }
+    [[nodiscard]] bool isChosen() const noexcept { return chosen_; }
+    void setLastRow(std::weak_ptr<RenderNode> row) noexcept { last_row_ = std::move(row); }
+    [[nodiscard]] std::shared_ptr<RenderNode> lastRow() const noexcept { return last_row_.lock(); }
     void setMinTouchSize(float px) noexcept { min_touch_ = px; }
     [[nodiscard]] float minTouchSize() const noexcept { return min_touch_; }
     void setVisibility(bool v) noexcept { visible_ = v; }
@@ -454,6 +460,8 @@ protected:
 
     CursorShape cursor_{CursorShape::Inherit};
     bool focus_ring_ = false;
+    bool arrow_keys_ = false, chosen_ = false;
+    std::weak_ptr<RenderNode> last_row_;
     float opacity_{1.0f};
 
     float padding_{0};

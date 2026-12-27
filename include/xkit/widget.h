@@ -24,7 +24,8 @@ public:
     [[nodiscard]] virtual std::shared_ptr<Element> createElement() noexcept = 0;
 
     // Which of its siblings this is, whatever its place: for the children of a Component's
-    // build() that come, go or move (xkit/component.h).
+    // build() that come, go or move (xkit/component.h). And for a row of a list made anew, so the
+    // keyboard is still on it when what it says has changed (a mail that's read now).
     void setKey(std::string key) noexcept { key_ = std::move(key); }
     [[nodiscard]] const std::string& key() const noexcept { return key_; }
 
@@ -75,6 +76,14 @@ public:
     // comfortably tappable (HIG/Material ~44–48px). 0 = no minimum.
     void setMinTouchSize(float px) noexcept { min_touch_size_ = px; }
     [[nodiscard]] float minTouchSize() const noexcept { return min_touch_size_; }
+
+    // A list of rows to choose from (a column of buttons): Tab comes to it once and goes on past
+    // it, and Up, Down, Home and End go through its rows. Tab comes to the row it left, or
+    // the one that's chosen, or the first.
+    void setArrowKeys(bool on) noexcept { arrow_keys_ = on; }
+    [[nodiscard]] bool arrowKeys() const noexcept { return arrow_keys_; }
+    void setChosen(bool on) noexcept { chosen_ = on; }        // on a row: what's open now
+    [[nodiscard]] bool isChosen() const noexcept { return chosen_; }
 
     void setVisibility(bool v) noexcept { visible_ = v; }
     [[nodiscard]] bool isVisible() const noexcept { return visible_; }
@@ -147,6 +156,7 @@ protected:
     Alignment alignment_{Alignment::Start};
     StackAnchor stack_anchor_{StackAnchor::Inherit};
     float min_touch_size_{0.0f};
+    bool  arrow_keys_{false}, chosen_{false};
     bool visible_{true};
     bool disabled_{false};
     CursorShape cursor_{CursorShape::Inherit};

@@ -539,7 +539,8 @@ static focus_place::Stop stopOf(const std::shared_ptr<Element>& el) {
     const SemanticNode what = el->getSemanticTree();
     const Offset o = node->getAbsoluteOffset();
     const Size sz = node->getSize();
-    return {what.role, what.label, o.x_, o.y_, sz.width_, sz.height_};
+    const auto widget = el->sourceWidget();
+    return {what.role, widget && !widget->key().empty() ? "#" + widget->key() : what.label, o.x_, o.y_, sz.width_, sz.height_};
 }
 static std::vector<focus_place::Stop> stopsOf(const std::vector<std::shared_ptr<Element>>& els) {
     std::vector<focus_place::Stop> out;
@@ -607,6 +608,12 @@ static Asked asked() {
     return {true, el ? el->getRenderNode() : nullptr};
 }
 
+// The list of rows that `el` is one of (Widget::setArrowKeys), or null.
+static std::shared_ptr<RenderNode> listOf(const std::shared_ptr<Element>& el) {
+    for (auto n = el ? el->getRenderNode() : nullptr; n; n = n->parent()) if (n->arrowKeys()) return n;
+    return nullptr;
+}
+
 // After each layout: where the keyboard is is kept, and if what had it is gone, what's now of
 // that name has it. (A field isn't given it back: its text and caret are the app's to put back.)
 static void followPlace(const RenderNode& root) {
@@ -634,6 +641,7 @@ static void followPlace(const RenderNode& root) {
     XApplication::requestFocus(els[*it]);
     g_returning = false;
     setFocusRing(els[*it]);
+    if (const auto list = listOf(els[*it])) list->setLastRow(els[*it]->getRenderNode());
     keepPlace(root, els[*it], false);
     g_moved_in_press = g_pressing;
 }
@@ -688,6 +696,51 @@ static void pressedAt(const std::shared_ptr<RenderNode>& root, Offset at) {
 static std::weak_ptr<Widget> g_tab_first;
 void XApplication::setTabFirst(const std::shared_ptr<Widget>& widget) noexcept { g_tab_first = widget; }
 
+// The row of `list` that Tab comes to: the one it left, or what's chosen, or the first.
+static std::shared_ptr<Element> rowForTab(const RenderNode& list) {
+    std::vector<std::shared_ptr<Element>> rows;
+    collectFocusable(list, rows);
+    if (const auto last = list.lastRow())
+        for (const auto& el : rows) if (el->getRenderNode() == last) return el;
+    for (const auto& el : rows) if (el->getRenderNode()->isChosen()) return el;
+    return rows.empty() ? nullptr : rows.front();
+}
+
+static void focusRow(const std::shared_ptr<RenderNode>& list, const std::shared_ptr<Element>& row) {
+    list->setLastRow(row->getRenderNode());
+    focusElement(row);
+}
+
+// Up, Down, Home and End in a list of rows: from the one that has the keyboard, or the one
+// pressed last (Up and Down only: the others scroll what's under the pointer).
+static bool moveInList(const RenderNode& root, int key) {
+    constexpr int kUp = 103, kDown = 108, kHome = 102, kEnd = 107;
+    if (key != kUp && key != kDown && key != kHome && key != kEnd) return false;
+    auto from = XApplication::getFocusedElement();
+    if (!from || g_ring_node.lock() != from->getRenderNode() || !isShownIn(root, from->getRenderNode()) || !listOf(from)) {
+        from.reset();
+        if (g_place.pressed && (key == kUp || key == kDown)) {
+            from = g_place.el.lock();
+            if (!from || !isShownIn(root, from->getRenderNode())) {      // (its list was made anew)
+                std::vector<std::shared_ptr<Element>> stops;
+                collectFocusable(root, stops);
+                const auto now = stopsOf(stops);
+                const auto it = focus_place::same(g_place.stops[g_place.at], now);
+                from = it ? stops[*it] : nullptr;
+            }
+        }
+    }
+    const auto list = listOf(from);
+    if (!list) return false;
+    std::vector<std::shared_ptr<Element>> rows;
+    collectFocusable(*list, rows);
+    const auto it = std::find(rows.begin(), rows.end(), from);
+    if (it == rows.end()) return false;
+    const size_t at = static_cast<size_t>(it - rows.begin()), last = rows.size() - 1;
+    focusRow(list, rows[key == kHome ? 0 : key == kEnd ? last : key == kUp ? (at ? at - 1 : 0) : std::min(at + 1, last)]);
+    return true;
+}
+
 static void moveFocusFrom(const RenderNode& root, bool forward) {
     std::vector<std::shared_ptr<Element>> stops;
     collectFocusable(root, stops);
@@ -704,13 +757,21 @@ static void moveFocusFrom(const RenderNode& root, bool forward) {
     if (it == stops.end() && g_place.pressed) place = placeAmong(root, stops);
     if (it == stops.end() && !place) it = std::find(stops.begin(), stops.end(), XApplication::getFocusedElement());
     if (it == stops.end() && !place) place = placeAmong(root, stops);
+    // (A list of rows is one stop: from a row, on past the others.)
+    const auto step = [&](size_t at) {
+        const auto list = listOf(stops[at]);
+        size_t to = at;
+        do to = forward ? (to + 1) % stops.size() : (to + stops.size() - 1) % stops.size();
+        while (list && to != at && listOf(stops[to]) == list);
+        return to;
+    };
     size_t i;
-    if (place) i = forward ? *place : (*place + stops.size() - 1) % stops.size();
+    if (place) i = forward ? *place : step(*place);
     else if (it == stops.end()) i = forward ? 0 : stops.size() - 1;
     else {
-        const size_t at = static_cast<size_t>(it - stops.begin());
-        i = forward ? (at + 1) % stops.size() : (at + stops.size() - 1) % stops.size();
+        i = step(static_cast<size_t>(it - stops.begin()));
     }
+    if (const auto list = listOf(stops[i])) return focusRow(list, place && forward ? stops[i] : rowForTab(*list));
     focusElement(stops[i]);
 }
 
@@ -810,6 +871,7 @@ static bool handleFocusKeys(const shared::InputMessage& in, const RenderNode& ro
         else if (question.node) moveFocusFrom(*question.node, !shift);
         return true;
     }
+    if (!(in.modifiers_ & (1u | 2u | 4u | 8u)) && !asked().any && moveInList(root, in.value_a_)) return true;
     if (in.value_a_ == kEnter || in.value_a_ == kKpEnter || in.value_a_ == kSpace) {
         auto cur = XApplication::getFocusedElement();
         auto node = cur && !cur->takesEnter() ? cur->getRenderNode() : nullptr;
