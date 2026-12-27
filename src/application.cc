@@ -64,6 +64,7 @@
 namespace fbx::xkit {
 
 static std::shared_ptr<Element> g_focused_element = nullptr;
+static std::weak_ptr<RenderNode>  g_pressed_node;     // what was pressed last, in case Tab comes next
 static std::weak_ptr<RenderNode>  g_root_node;        // the window's render tree (for focus moves)
 static std::function<void()>      g_frame_cb;         // XApplication::setOnFrame
 static std::mutex                         g_post_mu;  // XApplication::post queue
@@ -381,6 +382,7 @@ void XApplication::requestFocus(std::shared_ptr<Element> element) noexcept {
     // said once, or the screen reader starts it over.
     const bool again = element && element == g_focused_element;
     g_focused_element = element;
+    if (element) g_pressed_node.reset();          // (the later of the two is where Tab goes on from)
     if (element && !again) element->onFocused();
     // Auto-announce the focused element for screen readers, phrased the way a
     // screen reader speaks ("Save, button" / "Wi-Fi, switch, on").
@@ -547,13 +549,22 @@ static void focusElement(const std::shared_ptr<Element>& el) {
     if (node && revealInScrollViews(*node)) XApplication::requestFrame();
 }
 
+// A press, by mouse or finger: the ring is for the keyboard, and Tab goes on from what was pressed.
+// (Pressing a button doesn't give it the keyboard: a field being typed in keeps it.)
+static void pressedAt(const std::shared_ptr<RenderNode>& root, Offset at) {
+    setFocusRing(nullptr);
+    g_pressed_node = root ? root->hitTest(at) : nullptr;
+}
+
 // Move keyboard focus to the next / previous control under `root`.
 static void moveFocusFrom(const RenderNode& root, bool forward) {
     std::vector<std::shared_ptr<Element>> stops;
     collectFocusable(root, stops);
     if (stops.empty()) return;
-    auto cur = XApplication::getFocusedElement();
-    auto it = std::find(stops.begin(), stops.end(), cur);
+    auto it = stops.end();
+    for (auto n = g_pressed_node.lock(); n && it == stops.end(); n = n->parent())
+        it = std::find_if(stops.begin(), stops.end(), [&](const auto& el) { return el->getRenderNode() == n; });
+    if (it == stops.end()) it = std::find(stops.begin(), stops.end(), XApplication::getFocusedElement());
     size_t i;
     if (it == stops.end()) i = forward ? 0 : stops.size() - 1;
     else {
@@ -600,7 +611,13 @@ static bool handleFocusKeys(const shared::InputMessage& in, const RenderNode& ro
     if (in.value_a_ == kTab && !(in.modifiers_ & (2u | 4u | 8u))) {   // not Ctrl/Alt/Super+Tab
         if (auto cur = XApplication::getFocusedElement(); !shift && cur && cur->wantsTabKey())
             return false;   // the focused element's own (a terminal's completion)
-        moveFocusFrom(root, !shift);
+        // A question over the window: among its answers, not in what's behind it.
+        const auto& over = OverlayManager::instance().overlays();
+        const int top = OverlayManager::topmostInteractive(over);
+        const auto asked = top >= 0 && (over[static_cast<size_t>(top)].modal || over[static_cast<size_t>(top)].stays)
+                               ? elementOf(over[static_cast<size_t>(top)].content) : nullptr;
+        const auto node = asked ? asked->getRenderNode() : nullptr;
+        moveFocusFrom(node ? *node : root, !shift);
         return true;
     }
     if (in.value_a_ == kEnter || in.value_a_ == kKpEnter || in.value_a_ == kSpace) {
@@ -1286,7 +1303,7 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
             cursor_x = std::clamp(static_cast<float>(m.value_a_), 0.0f, static_cast<float>(window_w));
             cursor_y = std::clamp(static_cast<float>(m.value_b_), 0.0f, static_cast<float>(window_h));
             g_cursor_x = cursor_x; g_cursor_y = cursor_y;
-            if (m.type_ == shared::InputEventType::MouseButton && m.char_value_ != 0) setFocusRing(nullptr);
+            if (m.type_ == shared::InputEventType::MouseButton && m.char_value_ != 0) pressedAt(root_element->getRenderNode(), {cursor_x, cursor_y});
             // (A finger's tap, handed on as a click: pointerFromTouch() while widgets hear it.)
             struct Tapping { Tapping() { g_pointer_from_touch = true; } ~Tapping() { g_pointer_from_touch = false; } } tapping;
             if (auto capture = getPointerCapture()) {
@@ -1702,7 +1719,7 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
                             input_msg.value_b_ = g_capture_beyond ? real_y : static_cast<int32_t>(cursor_y);
                             g_cursor_x = cursor_x; g_cursor_y = cursor_y;
                         } else if (input_msg.type_ == shared::InputEventType::MouseButton) {
-                            if (input_msg.value_b_ != 0) setFocusRing(nullptr);   // the ring is for keyboard focus
+                            if (input_msg.value_b_ != 0) pressedAt(root_element->getRenderNode(), {cursor_x, cursor_y});
                             // Preserve the raw button state (1=down, 0=up) in
                             // char_value_ before overwriting value_a_/value_b_ with
                             // the cursor position for elements' bounds checks.
