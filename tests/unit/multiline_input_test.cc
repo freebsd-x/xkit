@@ -329,6 +329,36 @@ TEST(EditorField, MarksAreBoxesBehindTheirLetters) {
     EXPECT_TRUE(boxes().empty());
 }
 
+TEST(EditorField, LinesAreMarkedBesideTheirNumbers) {
+    using W = MultilineTextInputWidget;
+    auto w = std::make_shared<W>("one\ntwo\nthree\nfour\nfive");
+    Field f(w);
+    const auto bars = [&] {                                    // (the caret's line is a wide, faint one)
+        f.frame();
+        fbx::xrender::DisplayList dl;
+        f.el->getRenderNode()->paint(dl, {0.0f, 0.0f});
+        std::vector<shared::RectData> out;
+        for (const auto& c : dl.getCommands()) {
+            shared::RectData r{};
+            if (c.type_ != shared::CommandType::DrawRect || c.data_offset_ + sizeof(r) > dl.getDataBuffer().size()) continue;
+            std::memcpy(&r, dl.getDataBuffer().data() + c.data_offset_, sizeof(r));
+            if (r.width_ <= 7.0f && r.a_ > 0.9f && r.x_ > 0.0f && r.x_ < 60.0f) out.push_back(r);
+        }
+        return out;
+    };
+    w->setLineNumbers(true);
+    const size_t none = bars().size();                         // (the caret may be one)
+    w->setLineMarks({{1, 2, W::LineMark::Added}});
+    ASSERT_EQ(none + 2, bars().size());                        // a bar for each of the two lines
+    w->setLineMarks({{0, 1, W::LineMark::Changed}, {3, 0, W::LineMark::Removed}, {3, 1, W::LineMark::Added}, {90, 1, W::LineMark::Added}});
+    ASSERT_EQ(none + 4, bars().size());                        // two halves, the short one and a bar; the last isn't there
+    w->setLineNumbers(false);
+    EXPECT_EQ(none, bars().size());
+    w->setLineNumbers(true);
+    w->setLineMarks({});
+    EXPECT_EQ(none, bars().size());
+}
+
 TEST(EditorField, BigFilesStayQuick) {
     std::string t;
     for (int i = 0; i < 5000; ++i) t += "    return value_" + std::to_string(i) + " + 42; // a line of code, number " + std::to_string(i) + "\n";

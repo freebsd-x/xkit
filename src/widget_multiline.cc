@@ -45,6 +45,8 @@ public:
         std::vector<uint32_t> line_state;     // what each line starts in, as far as known
         std::array<Color, 7> style_c{};       // by TextStyle
         MultilineTextInputWidget::Marks marks;
+        std::vector<MultilineTextInputWidget::MarkedLines> line_marks;
+        std::array<Color, 3> line_mark_c{};   // by LineMark
     };
     explicit RenderEditorLines(float fs) noexcept : fs_(fs) {}
     void setFontSize(float fs) noexcept { fs_ = fs; }
@@ -183,11 +185,37 @@ private:
                 r.r_ = st_.text_c.r; r.g_ = st_.text_c.g; r.b_ = st_.text_c.b; r.a_ = 0.06f;
                 dl.addCommand(fbx::shared::CommandType::DrawRect, {reinterpret_cast<const uint8_t*>(&r), sizeof(r)});
             }
-            if (i > 0 && st_.line_of[i - 1] == st_.line_of[i]) continue;   // the rest of a wrapped line
+            const bool goes_on = i > 0 && st_.line_of[i - 1] == st_.line_of[i];   // the rest of a wrapped line
+            paintLineMark(dl, st_.line_of[i], goes_on, right + 4.0f, y - kGap * 0.5f);
+            if (goes_on) continue;
             const std::string s = std::to_string(st_.line_of[i] + 1);
             Color c = st_.text_c;
             if (!here) c.a *= 0.55f;
             text(dl, right - fbx::xrender::FontManager::measureText(s, fs_), y, fs_, s, c);
+        }
+    }
+    // Told apart by their shapes too: new lines a whole bar, changed ones a broken one, and
+    // where some were removed a short line across, between the two that are left.
+    void paintLineMark(fbx::xrender::DisplayList& dl, uint32_t line, bool goes_on, float x, float y) const {
+        using Mark = MultilineTextInputWidget::LineMark;
+        const auto box = [&](Mark m, float top, float width, float height) {
+            const Color& c = st_.line_mark_c[static_cast<std::size_t>(m)];
+            fbx::shared::RectData r{};
+            r.x_ = x; r.y_ = top; r.width_ = width; r.height_ = height;
+            r.r_ = c.r; r.g_ = c.g; r.b_ = c.b; r.a_ = c.a;
+            dl.addCommand(fbx::shared::CommandType::DrawRect, {reinterpret_cast<const uint8_t*>(&r), sizeof(r)});
+        };
+        auto it = std::upper_bound(st_.line_marks.begin(), st_.line_marks.end(), line, [](uint32_t l, const auto& m) { return l < m.line; });
+        const float h = lineHeight();
+        // (Lines can be gone above one that's new: both are looked at.)
+        for (int back = 0; back < 2 && it != st_.line_marks.begin(); ++back) {
+            const auto& m = *--it;
+            if (m.mark == Mark::Removed) {
+                if (m.line == line && !goes_on) box(m.mark, y - 1.0f, 7.0f, 2.0f);
+            } else if (line - m.line < m.lines) {
+                if (m.mark == Mark::Added) box(m.mark, y, 3.0f, h);
+                else box(m.mark, y + 1.0f, 3.0f, h * 0.5f - 2.0f), box(m.mark, y + h * 0.5f + 1.0f, 3.0f, h * 0.5f - 2.0f);
+            }
         }
     }
     // The logical line byte i is on.
@@ -616,6 +644,7 @@ private:
     void adoptOptions(const MultilineTextInputWidget& w) noexcept {
         auto& st = linesNode().state();
         if (st.marks != w.marks()) st.marks = w.marks();
+        if (st.line_marks != w.lineMarks()) st.line_marks = w.lineMarks();
         const bool colours = w.highlighterVersion() != highlighter_version_;
         if (!colours && st.numbers == w.lineNumbers() && st.wrap == w.wrap() && read_only_ == w.readOnly()) return;
         read_only_ = w.readOnly();
@@ -784,6 +813,8 @@ private:
                 if (st.line_state.size() > known) st.line_state.resize(known);
                 setStyleColours(st);
             }
+            const Theme& t = ThemeManager::getInstance().getCurrentTheme();
+            st.line_mark_c = {t.success, t.accent, t.danger};
             st.text = edit_.text;
             st.segments = segments_;
             st.placeholder = false;

@@ -764,6 +764,16 @@ public:
     using Marks = std::vector<std::pair<std::size_t, std::size_t>>;
     void setMarks(Marks m) noexcept { marks_ = std::move(m); }
     [[nodiscard]] const Marks& marks() const noexcept { return marks_; }
+    // A bar beside the numbers of some lines, from 0 and in order: what's new since the last
+    // version, say. Removed: something was there, above that line. Shown with setLineNumbers().
+    enum class LineMark : uint8_t { Added, Changed, Removed };
+    struct MarkedLines {
+        uint32_t line = 0, lines = 1;
+        LineMark mark = LineMark::Added;
+        bool operator==(const MarkedLines&) const = default;
+    };
+    void setLineMarks(std::vector<MarkedLines> m) noexcept { line_marks_ = std::move(m); }
+    [[nodiscard]] const std::vector<MarkedLines>& lineMarks() const noexcept { return line_marks_; }
     // Asked before a letter is typed ('\n' for Return, '\b' for Backspace), with text() and
     // caret() as they are then. True: the app did it its own way, with replaceRange() and
     // select() (a closing bracket added, a line's indent). Not asked for what an input method
@@ -821,6 +831,7 @@ private:
     std::function<Session(Session)> swap_hook_;
     std::optional<Session> waiting_;   // shown before the field was on screen
     Marks marks_;
+    std::vector<MarkedLines> line_marks_;
     OnTypingCallback onTyping_;
     float font_size_{16.0f};
     std::string tab_text_;
