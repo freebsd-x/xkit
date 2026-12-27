@@ -18,6 +18,7 @@ struct ListRow {
     std::vector<std::string> cells{};   // one for each column there is (setColumns)
     std::string glyph{};       // a sign of the font for an icon, in the same place: "⚡"
     std::string button{};      // at its very end, pressed by itself (setOnButton): "⏏"
+    bool        menu = true;   // with setOnMenu: false, this one has none (and no "⋯")
     bool operator==(const ListRow&) const = default;
 };
 
@@ -101,6 +102,7 @@ public:
     void open(size_t row) const { if (on_open_ && row < rows_.size()) on_open_(row); }
     void menu(size_t row, float x, float y) const { if (on_menu_ && row < rows_.size()) on_menu_(row, x, y); }
     [[nodiscard]] bool hasMenu() const noexcept { return on_menu_ != nullptr; }
+    [[nodiscard]] bool hasMenu(const ListRow& row) const noexcept { return on_menu_ && row.menu; }
     [[nodiscard]] std::optional<std::string> dragData(size_t row) const { return drag_data_ ? drag_data_(row) : std::nullopt; }
 
 private:

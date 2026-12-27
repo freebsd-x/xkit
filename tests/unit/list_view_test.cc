@@ -3,7 +3,9 @@
 #include "xkit/element.h"
 #include "xkit/list_view.h"
 #include "xkit/overlay.h"
+#include "shared/icons.h"
 #include <gtest/gtest.h>
+#include <algorithm>
 #include <chrono>
 
 using namespace fbx;
@@ -134,6 +136,23 @@ TEST(ListView, TheMenu) {
     f.mouse(380, 100, false);
     EXPECT_EQ(f.menus, (V{1, 2}));
     EXPECT_TRUE(f.opened.empty());
+}
+
+TEST(ListView, ARowWithoutAMenu) {
+    Fixture f(3);
+    auto rows = f.list->rows();
+    rows[1].menu = false;
+    f.list->setRows(std::move(rows));
+    f.frame();
+    const auto lines = f.el->getRenderNode()->children().front()->visibleLines();
+    EXPECT_EQ(std::count_if(lines.begin(), lines.end(), [](const auto& l) { return l.text == ICON_MORE; }), 2);
+    f.mouse(80, 60, true, kRight);
+    EXPECT_TRUE(f.menus.empty());
+    f.mouse(380, 60, true);                              // where the others have the "⋯": the row itself
+    f.mouse(380, 60, false);
+    EXPECT_EQ(f.opened, V{1});
+    f.mouse(380, 100, true);
+    EXPECT_EQ(f.menus, V{2});
 }
 
 TEST(ListView, ADragIsNotAClick) {

@@ -123,8 +123,7 @@ public:
 
     [[nodiscard]] static float rowHeight() noexcept { return 40.0f * std::max(1.0f, textScale()); }
     [[nodiscard]] size_t count() const noexcept { return list->rows().size(); }
-    [[nodiscard]] float moreWidth() const noexcept { return list->hasMenu() ? kMore : kSide; }
-    [[nodiscard]] float endWidth(const ListRow& row) const noexcept { return row.button.empty() ? moreWidth() : kMore; }
+    [[nodiscard]] float endWidth(const ListRow& row) const noexcept { return row.button.empty() && !list->hasMenu(row) ? kSide : kMore; }
 
     [[nodiscard]] Size performLayout(const Constraints& c) noexcept override {
         const float w = c.max_width_ < 50000.0f ? c.max_width_ : 600.0f;
@@ -153,7 +152,7 @@ public:
             if (!s.detail.empty()) text(dl, s.detail, 12.0f, o.x_ + s.detail_x, y, h, 0.6f);
             for (const auto& [cell, x] : s.cells) text(dl, cell, 12.0f, o.x_ + x, y, h, row.dim ? 0.35f : 0.7f);
             if (!row.button.empty()) text(dl, row.button, 14.0f, o.x_ + size_.width_ - kMore / 2 - 6, y, h, i == hover ? 1.0f : 0.7f);
-            else if (list->hasMenu()) text(dl, ICON_MORE, 15.0f, o.x_ + size_.width_ - kMore / 2 - 6, y, h, 0.8f);
+            else if (list->hasMenu(row)) text(dl, ICON_MORE, 15.0f, o.x_ + size_.width_ - kMore / 2 - 6, y, h, 0.8f);
         });
     }
 
@@ -169,7 +168,7 @@ public:
             if (!s.detail.empty()) out.push_back({{s.detail_x, top}, s.detail});
             for (const auto& [cell, x] : s.cells) if (!cell.empty()) out.push_back({{x, top}, cell});
             if (!row.button.empty()) out.push_back({{size_.width_ - kMore / 2 - 6, top}, row.button});
-            else if (list->hasMenu()) out.push_back({{size_.width_ - kMore / 2 - 6, top}, ICON_MORE});
+            else if (list->hasMenu(row)) out.push_back({{size_.width_ - kMore / 2 - 6, top}, ICON_MORE});
         });
         return out;
     }
@@ -390,7 +389,7 @@ private:
             list().button(row);
             return true;
         }
-        if (list().hasMenu() && (button == XApplication::PointerButton::Right || x >= more)) {
+        if (list().hasMenu(list().rows()[row]) && (button == XApplication::PointerButton::Right || x >= more)) {
             list().setCurrent(row);
             list().menu(row, x, y);
             return true;
@@ -482,6 +481,7 @@ private:
             case 127: case 139: {                                                                  // Menu
                 const size_t row = at == kNone ? 0 : at;
                 if (!l.rows()[row].button.empty()) { l.button(row); return true; }
+                if (!l.hasMenu(l.rows()[row])) return true;
                 l.setCurrent(row);
                 const Offset o = renderNode_->getAbsoluteOffset();
                 l.menu(row, o.x_ + 60.0f, o.y_ + (static_cast<float>(row) + 0.5f) * RenderListView::rowHeight());
