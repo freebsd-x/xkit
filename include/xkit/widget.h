@@ -576,11 +576,14 @@ public:
     // How much of it is still below what shows, in pixels: to bring more when that gets
     // little. Nothing is (0) until it's on screen.
     [[nodiscard]] float below() const { return below_hook_ ? below_hook_() : 0.0f; }
+    // How far it's scrolled: what comes in above or below doesn't change that, a person does.
+    [[nodiscard]] float above() const { return above_hook_ ? above_hook_() : 0.0f; }
     [[nodiscard]] bool onScreen() const noexcept { return below_hook_ != nullptr; }
     void scrollToTop() const { if (top_hook_) top_hook_(); }
     // For its element.
-    void setScrollHooks(std::function<float()> below, std::function<void()> top) noexcept {
+    void setScrollHooks(std::function<float()> below, std::function<float()> above, std::function<void()> top) noexcept {
         below_hook_ = std::move(below);
+        above_hook_ = std::move(above);
         top_hook_ = std::move(top);
     }
     // What's inside sees every turn of the wheel first, and what it takes doesn't scroll (a
@@ -590,7 +593,7 @@ public:
 private:
     std::shared_ptr<Widget> child_;
     bool fills_{false};
-    std::function<float()> below_hook_;
+    std::function<float()> below_hook_, above_hook_;
     std::function<void()>  top_hook_;
     bool wheel_inside_{false};
 };
