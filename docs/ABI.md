@@ -19,6 +19,20 @@ binary fails to load *loudly* rather than crashing subtly.
 - **minor/patch** — additive-only changes (new functions, new non-virtual
   members appended, bug fixes).
 
+**What an app can count on.** An app built with a release runs with every later one that has
+the same soversion. It holds for what the public headers of xkit and x2d declare (the
+reference page has them), but not for those the toolkit is made of (listed last there:
+`render_node.h`, `element.h` and so on). x3d is built into each app, so it isn't concerned.
+
+`scripts/sdk-abi.py` checks it, as the unit test "SDK promise": it compares the size and
+members of each public class, the order of virtual functions and the functions the library
+has with `scripts/sdk-abi.txt`, recorded at the last release. If it fails:
+
+1. raise `soversion` in `build/meson.build`, once between two releases;
+2. with the release, record: `python3 scripts/sdk-abi.py BUILD --record`, and commit it.
+
+It can't see a function that keeps its shape and does something else.
+
 Public headers are the installed trees only (`sdk/xkit/include`,
 `sdk/xrender/include`, `include/shared`, the app-facing subset of
 `core/xserver/include`). Anything not installed is private and may change freely.
