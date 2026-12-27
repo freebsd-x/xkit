@@ -16,7 +16,7 @@
 
 namespace fbx::xkit::syntax {
 
-enum class Language : uint8_t { None, C, JavaScript, Python, Shell, Json, Markdown, Html, Css };
+enum class Language : uint8_t { None, C, JavaScript, Python, Shell, Json, Markdown, Html, Css, Rust, Go, Meson, Toml, Yaml, Make };
 
 [[nodiscard]] inline const char* nameOf(Language l) noexcept {
     switch (l) {
@@ -28,6 +28,12 @@ enum class Language : uint8_t { None, C, JavaScript, Python, Shell, Json, Markdo
         case Language::Markdown:   return "Markdown";
         case Language::Html:       return "HTML";
         case Language::Css:        return "CSS";
+        case Language::Rust:       return "Rust";
+        case Language::Go:         return "Go";
+        case Language::Meson:      return "Meson";
+        case Language::Toml:       return "TOML";
+        case Language::Yaml:       return "YAML";
+        case Language::Make:       return "Makefile";
         case Language::None:       break;
     }
     return "Plain text";
@@ -36,6 +42,9 @@ enum class Language : uint8_t { None, C, JavaScript, Python, Shell, Json, Markdo
 // By the file's name, else by its first line ("#!/bin/sh").
 [[nodiscard]] inline Language languageOf(std::string_view name, std::string_view text = {}) {
     if (const auto slash = name.rfind('/'); slash != std::string_view::npos) name.remove_prefix(slash + 1);
+    if (name == "meson.build" || name == "meson.options" || name == "meson_options.txt") return Language::Meson;
+    if (name == "Makefile" || name == "makefile" || name == "GNUmakefile" || name.starts_with("Makefile.")) return Language::Make;
+    if (name == "Cargo.lock") return Language::Toml;
     std::string ext;
     if (const auto dot = name.rfind('.'); dot != std::string_view::npos) ext = name.substr(dot + 1);
     for (char& c : ext) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + 32);
@@ -49,7 +58,8 @@ enum class Language : uint8_t { None, C, JavaScript, Python, Shell, Json, Markdo
         {"shrc", Language::Shell}, {"profile", Language::Shell}, {"bashrc", Language::Shell}, {"zshrc", Language::Shell},
         {"json", Language::Json}, {"md", Language::Markdown}, {"markdown", Language::Markdown},
         {"html", Language::Html}, {"htm", Language::Html}, {"xml", Language::Html}, {"svg", Language::Html},
-        {"css", Language::Css}};
+        {"css", Language::Css}, {"rs", Language::Rust}, {"go", Language::Go}, {"mk", Language::Make},
+        {"toml", Language::Toml}, {"ini", Language::Toml}, {"yaml", Language::Yaml}, {"yml", Language::Yaml}};
     for (const Known& k : known) if (k.ext == ext) return k.lang;
     if (!text.starts_with("#!")) return Language::None;
     const std::string_view first = text.substr(0, text.find('\n'));
@@ -242,7 +252,10 @@ inline uint32_t shell(uint32_t state, SV s, Spans& out) {
     uint32_t next = 0;
     while (i < s.size()) {
         const char c = s[i];
-        if (c == '\\') { i += 2; continue; }
+        if (c == '\\') {                                        // hides the next character, all its bytes
+            for (i += 2; i < s.size() && (static_cast<unsigned char>(s[i]) & 0xC0) == 0x80;) ++i;
+            continue;
+        }
         if (c == '#' && (i == 0 || blank(s[i - 1]) || s[i - 1] == ';')) { add(out, i, s.size(), TextStyle::Comment); break; }
         if (c == '\'' || c == '"') { if (!string(i, i + 1, c)) return c == '"' ? 2u : 1u; continue; }
         if (c == '$') {
@@ -483,6 +496,269 @@ inline uint32_t html(uint32_t state, SV s, Spans& out) {
         }
     }
 }
+inline constexpr auto kRust = sorted(std::to_array<SV>({
+    "as", "async", "await", "break", "const", "continue", "crate", "dyn", "else", "enum", "extern", "false", "fn", "for", "if",
+    "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub", "ref", "return", "self", "static", "struct", "super",
+    "trait", "true", "type", "unsafe", "use", "where", "while"}));
+inline constexpr auto kRustTypes = sorted(std::to_array<SV>({
+    "Box", "Err", "None", "Ok", "Option", "Result", "Self", "Some", "String", "Vec", "bool", "char", "f32", "f64", "i128", "i16",
+    "i32", "i64", "i8", "isize", "str", "u128", "u16", "u32", "u64", "u8", "usize"}));
+inline constexpr auto kGo = sorted(std::to_array<SV>({
+    "break", "case", "chan", "const", "continue", "default", "defer", "else", "fallthrough", "false", "for", "func", "go", "goto",
+    "if", "import", "interface", "iota", "map", "nil", "package", "range", "return", "select", "struct", "switch", "true", "type",
+    "var"}));
+inline constexpr auto kGoTypes = sorted(std::to_array<SV>({
+    "any", "append", "bool", "byte", "cap", "close", "complex128", "complex64", "copy", "delete", "error", "float32", "float64",
+    "int", "int16", "int32", "int64", "int8", "len", "make", "new", "panic", "print", "println", "recover", "rune", "string",
+    "uint", "uint16", "uint32", "uint64", "uint8", "uintptr"}));
+inline constexpr auto kMeson = sorted(std::to_array<SV>({
+    "and", "break", "continue", "elif", "else", "endforeach", "endif", "false", "foreach", "if", "in", "not", "or", "true"}));
+inline constexpr auto kMake = sorted(std::to_array<SV>({
+    "define", "elif", "else", "endef", "endfor", "endif", "error", "export", "for", "if", "ifdef", "ifeq", "ifndef", "ifneq",
+    "include", "override", "undef", "unexport", "warning"}));
+
+// Rust and Go. 1: in /* */. 2: in Go's `…`. 8 and up: in Rust's r"…", with that many less 8
+// of # after its end.
+inline uint32_t rustOrGo(uint32_t state, SV s, Spans& out, bool rust) {
+    std::size_t i = 0;
+    const auto rest = [&](std::size_t from, std::size_t end, TextStyle st) {   // true: closed on this line
+        add(out, from, std::min(end, s.size()), st);
+        i = std::min(end, s.size());
+        return end != SV::npos;
+    };
+    const auto rawEnd = [&](std::size_t from, uint32_t marks) { return past(s, from, "\"" + std::string(marks, '#')); };
+    if (state == 1 && !rest(0, past(s, 0, "*/"), TextStyle::Comment)) return 1;
+    if (state == 2 && !rest(0, past(s, 0, "`"), TextStyle::String)) return 2;
+    if (state >= 8 && !rest(0, rawEnd(0, state - 8), TextStyle::String)) return state;
+    while (i < s.size()) {
+        const char c = s[i];
+        const SV here = s.substr(i);
+        if (here.starts_with("//")) { add(out, i, s.size(), TextStyle::Comment); return 0; }
+        if (here.starts_with("/*")) { if (!rest(i, past(s, i + 2, "*/"), TextStyle::Comment)) return 1; continue; }
+        if (!rust && c == '`') { if (!rest(i, past(s, i + 1, "`"), TextStyle::String)) return 2; continue; }
+        if (rust && (here.starts_with("#[") || here.starts_with("#!["))) {                  // an attribute
+            (void)rest(i, past(s, i, "]"), TextStyle::Meta);
+            continue;
+        }
+        if (rust && c == 'r') {
+            std::size_t q = i + 1;
+            while (q < s.size() && s[q] == '#' && q - i <= 16) ++q;
+            if (q < s.size() && s[q] == '"') {
+                const auto marks = static_cast<uint32_t>(q - i - 1);
+                if (!rest(i, rawEnd(q + 1, marks), TextStyle::String)) return 8 + marks;
+                continue;
+            }
+        }
+        if (rust && c == '\'' && i + 1 < s.size() && letter(s[i + 1])) {      // 'a' is a letter, 'a alone a lifetime
+            const std::size_t e = wordEnd(s, i + 1);
+            const bool closed = e < s.size() && s[e] == '\'';
+            add(out, i, closed ? e + 1 : e, closed ? TextStyle::String : TextStyle::Meta);
+            i = closed ? e + 1 : e;
+            continue;
+        }
+        if (c == '"' || c == '\'') { (void)rest(i, closeQuote(s, i + 1, c), TextStyle::String); continue; }
+        if (digit(c)) {
+            std::size_t e = i;                                                // (0..9 is two numbers)
+            while (e < s.size() && (word(s[e]) || (s[e] == '.' && e + 1 < s.size() && digit(s[e + 1])))) ++e;
+            (void)rest(i, e, TextStyle::Number);
+            continue;
+        }
+        if (letter(c)) {
+            std::size_t e = wordEnd(s, i);
+            const SV w = s.substr(i, e - i);
+            if (rust ? oneOf(w, kRust) : oneOf(w, kGo)) add(out, i, e, TextStyle::Keyword);
+            else if (rust && e + 1 < s.size() && s[e] == '!' && s[e + 1] != '=') add(out, i, ++e, TextStyle::Type);   // println!
+            else if (rust ? oneOf(w, kRustTypes) : oneOf(w, kGoTypes)) add(out, i, e, TextStyle::Type);
+            i = e;
+            continue;
+        }
+        ++i;
+    }
+    return 0;
+}
+
+// 1: in a string of three quotes.
+inline uint32_t meson(uint32_t state, SV s, Spans& out) {
+    std::size_t i = 0;
+    if (state == 1) {
+        const std::size_t e = past(s, 0, "\'\'\'");
+        add(out, 0, std::min(e, s.size()), TextStyle::String);
+        if (e == SV::npos) return 1;
+        i = e;
+    }
+    while (i < s.size()) {
+        const char c = s[i];
+        if (c == '#') { add(out, i, s.size(), TextStyle::Comment); break; }
+        if (c == '\'') {
+            const bool block = s.substr(i).starts_with("\'\'\'");
+            const std::size_t e = block ? past(s, i + 3, "\'\'\'") : closeQuote(s, i + 1, c);
+            add(out, i, std::min(e, s.size()), TextStyle::String);
+            if (e == SV::npos) return block ? 1 : 0;
+            i = e;
+        } else if (digit(c)) {
+            const std::size_t e = numberEnd(s, i);
+            add(out, i, e, TextStyle::Number);
+            i = e;
+        } else if (letter(c)) {
+            const std::size_t e = wordEnd(s, i), after = skipBlank(s, e);
+            if (oneOf(s.substr(i, e - i), kMeson)) add(out, i, e, TextStyle::Keyword);
+            else if (after < s.size() && s[after] == '(') add(out, i, e, TextStyle::Type);     // what's called
+            i = e;
+        } else {
+            ++i;
+        }
+    }
+    return 0;
+}
+
+// TOML, and the .ini and .conf files that look like it. 1: in """. 2: in three single quotes.
+inline uint32_t toml(uint32_t state, SV s, Spans& out) {
+    constexpr SV kThree[] = {"\"\"\"", "\'\'\'"};
+    std::size_t i = 0;
+    if (state == 1 || state == 2) {
+        const std::size_t e = past(s, 0, kThree[state - 1]);
+        add(out, 0, std::min(e, s.size()), TextStyle::String);
+        if (e == SV::npos) return state;
+        i = e;
+    } else if (const std::size_t a = skipBlank(s, 0); a < s.size()) {
+        if (s[a] == '#' || s[a] == ';') { add(out, a, s.size(), TextStyle::Comment); return 0; }
+        const std::size_t end = s[a] == '[' ? s.rfind(']') : SV::npos;
+        if (end != SV::npos) { add(out, a, end + 1, TextStyle::Meta); i = end + 1; }
+        else if (word(s[a]) || s[a] == '"' || s[a] == '\'') {
+            std::size_t e = a;                                                // a.b-c."d e" = …
+            while (e < s.size() && (word(s[e]) || s[e] == '.' || s[e] == '-' || s[e] == '"' || s[e] == '\'' || blank(s[e]))) ++e;
+            if (e < s.size() && s[e] == '=') {
+                std::size_t to = e;
+                while (to > a && blank(s[to - 1])) --to;
+                add(out, a, to, TextStyle::Type);
+                i = e + 1;
+            }
+        }
+    }
+    while (i < s.size()) {
+        const char c = s[i];
+        if (c == '#') { add(out, i, s.size(), TextStyle::Comment); break; }
+        if (c == '"' || c == '\'') {
+            const uint32_t kind = c == '"' ? 1 : 2;
+            const bool block = s.substr(i).starts_with(kThree[kind - 1]);
+            const std::size_t e = block ? past(s, i + 3, kThree[kind - 1]) : c == '"' ? closeQuote(s, i + 1, c) : past(s, i + 1, "'");
+            add(out, i, std::min(e, s.size()), TextStyle::String);
+            if (e == SV::npos) return block ? kind : 0;
+            i = e;
+        } else if (digit(c)) {                                                // (a date and time too)
+            std::size_t e = i;
+            while (e < s.size() && (word(s[e]) || s[e] == '.' || ((s[e] == '-' || s[e] == ':' || s[e] == '+') && e + 1 < s.size() && digit(s[e + 1])))) ++e;
+            add(out, i, e, TextStyle::Number);
+            i = e;
+        } else if (letter(c)) {
+            const std::size_t e = wordEnd(s, i);
+            if (const SV w = s.substr(i, e - i); w == "true" || w == "false") add(out, i, e, TextStyle::Keyword);
+            i = e;
+        } else {
+            ++i;
+        }
+    }
+    return 0;
+}
+
+// 1 and up: in the text after a "|" or ">", which goes on while lines are further in than the
+// state less 1.
+inline uint32_t yaml(uint32_t state, SV s, Spans& out) {
+    const std::size_t in = std::min(s.find_first_not_of(' '), s.size());
+    if (state) {
+        if (skipBlank(s, 0) == s.size()) return state;
+        if (in > state - 1) { add(out, in, s.size(), TextStyle::String); return state; }
+    }
+    if (s == "---" || s == "..." || s.starts_with("--- ") || s.starts_with("%")) { add(out, 0, s.size(), TextStyle::Meta); return 0; }
+    std::size_t i = in;
+    while (i + 1 < s.size() && s[i] == '-' && blank(s[i + 1])) { add(out, i, i + 1, TextStyle::Meta); i = skipBlank(s, i + 1); }
+    bool first = true;                                                        // what's next may be a key, or a value
+    while (i < s.size()) {
+        const char c = s[i];
+        if (blank(c)) { ++i; continue; }
+        if (c == '#' && (i == 0 || blank(s[i - 1]))) { add(out, i, s.size(), TextStyle::Comment); break; }
+        if (c == '{' || c == '[' || c == ',' || c == '}' || c == ']') { first = true; ++i; continue; }
+        std::size_t e;
+        const bool quoted = c == '"' || c == '\'';
+        if (quoted) {
+            e = std::min(c == '"' ? closeQuote(s, i + 1, c) : past(s, i + 1, "'"), s.size());
+        } else {
+            e = i;                                                            // a plain word or several, to ": " or " #"
+            while (e < s.size() && SV("{}[],").find(s[e]) == SV::npos && !(s[e] == ':' && (e + 1 == s.size() || blank(s[e + 1]))) &&
+                   !(s[e] == '#' && e > i && blank(s[e - 1]))) ++e;
+            if (e == i) { ++i; continue; }
+        }
+        std::size_t to = e;
+        while (!quoted && to > i && blank(s[to - 1])) --to;
+        const SV w = s.substr(i, to - i);
+        const std::size_t colon = skipBlank(s, e);
+        if (first && colon < s.size() && s[colon] == ':' && (colon + 1 == s.size() || blank(s[colon + 1]))) {
+            add(out, i, to, TextStyle::Type);
+            i = colon + 1;
+            first = false;
+            continue;
+        }
+        if (quoted) add(out, i, to, TextStyle::String);
+        else if (c == '&' || c == '*' || c == '!') add(out, i, std::min(to, s.find(' ', i)), TextStyle::Meta);
+        else if (w == "true" || w == "false" || w == "null" || w == "yes" || w == "no" || w == "~") add(out, i, to, TextStyle::Keyword);
+        else if ((c == '|' || c == '>') && w.size() <= 3) { add(out, i, to, TextStyle::Meta); return static_cast<uint32_t>(in) + 1; }
+        else if (w.find_first_not_of("0123456789.-+eExXabcdefABCDEF_:") == SV::npos && (digit(c) || (w.size() > 1 && c == '-' && digit(w[1])))) add(out, i, to, TextStyle::Number);
+        i = std::max(e, i + 1);
+        first = false;
+    }
+    return 0;
+}
+
+// A Makefile: make's own lines, and the shell's under a target. 1: a line that goes on.
+inline uint32_t makefile(uint32_t state, SV s, Spans& out) {
+    const auto goesOn = [&] { return !s.empty() && s.back() == '\\' ? 1u : 0u; };
+    if (s.starts_with("\t")) { (void)shell(0, s, out); return 0; }
+    std::size_t i = skipBlank(s, 0);
+    if (!state && i < s.size()) {
+        if (s[i] == '#') { add(out, i, s.size(), TextStyle::Comment); return 0; }
+        const std::size_t name = s[i] == '.' ? skipBlank(s, i + 1) : i;       // (.if of BSD's make, .PHONY)
+        const std::size_t e = wordEnd(s, name);
+        if (oneOf(s.substr(name, e - name), kMake)) {
+            add(out, i, e, TextStyle::Keyword);
+            i = e;
+        } else {
+            // NAME = …, NAME != …, or the targets before a colon; whichever comes first.
+            const std::size_t eq = s.find('=', i), colon = s.find(':', i), hash = s.find('#', i);
+            if (eq != SV::npos && eq < hash && (colon == SV::npos || eq < colon || eq == colon + 1)) {
+                std::size_t to = eq;
+                while (to > i && (blank(s[to - 1]) || SV(":?+!").find(s[to - 1]) != SV::npos)) --to;
+                add(out, i, to, TextStyle::Type);
+                i = eq + 1;
+            } else if (colon != SV::npos && colon < hash && s.find('$', i) > colon) {
+                add(out, i, colon, s[i] == '.' ? TextStyle::Meta : TextStyle::Keyword);
+                i = colon + 1;
+            }
+        }
+    }
+    while (i < s.size()) {
+        if (s[i] == '#' && (i == 0 || s[i - 1] != '\\')) { add(out, i, s.size(), TextStyle::Comment); return 0; }
+        if (s[i] == '$' && i + 1 < s.size()) {
+            const char open = s[i + 1];
+            std::size_t e = i + 1;
+            if (open == '(' || open == '{') {
+                int depth = 0;
+                for (; e < s.size(); ++e) {
+                    if (s[e] == open) ++depth;
+                    else if (s[e] == (open == '(' ? ')' : '}') && --depth == 0) { ++e; break; }
+                }
+            } else if (word(open) && static_cast<unsigned char>(open) < 0x80) {
+                e = i + 2;
+            } else if (SV("@<*^?$!.").find(open) != SV::npos) {
+                e = i + 2;
+            }
+            if (e > i + 1) add(out, i, e, TextStyle::Number);
+            i = e;
+            continue;
+        }
+        ++i;
+    }
+    return goesOn();
+}
 }  // namespace detail
 
 // One line's coloured pieces; returns what the next line starts in.
@@ -496,6 +772,12 @@ inline uint32_t colour(Language l, uint32_t state, std::string_view line, std::v
         case Language::Markdown:   return detail::markdown(state, line, out);
         case Language::Html:       return detail::html(state, line, out);
         case Language::Css:        return detail::css(state, line, out);
+        case Language::Rust:       return detail::rustOrGo(state, line, out, true);
+        case Language::Go:         return detail::rustOrGo(state, line, out, false);
+        case Language::Meson:      return detail::meson(state, line, out);
+        case Language::Toml:       return detail::toml(state, line, out);
+        case Language::Yaml:       return detail::yaml(state, line, out);
+        case Language::Make:       return detail::makefile(state, line, out);
         case Language::None:       break;
     }
     return 0;

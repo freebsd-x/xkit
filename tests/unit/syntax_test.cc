@@ -37,6 +37,9 @@ TEST(Syntax, LanguageByNameOrFirstLine) {
     EXPECT_EQ(Language::Python, syntax::languageOf("x.py"));
     EXPECT_EQ(Language::Shell, syntax::languageOf("configure", "#!/bin/sh\necho"));
     EXPECT_EQ(Language::Python, syntax::languageOf("tool", "#!/usr/bin/env python3\n"));
+    EXPECT_EQ(Language::Meson, syntax::languageOf("a/meson.build"));
+    EXPECT_EQ(Language::Make, syntax::languageOf("GNUmakefile"));
+    EXPECT_EQ(Language::Toml, syntax::languageOf("Cargo.toml"));
     EXPECT_EQ(Language::None, syntax::languageOf("notes.txt", "c is a letter"));
     EXPECT_EQ(Language::None, syntax::languageOf("dir.py/readme"));
 }
@@ -71,11 +74,30 @@ TEST(Syntax, JsonMarkdownCssHtml) {
     EXPECT_EQ("{k:<p} {t:title}={s:\"a}\n{s:b\"}{k:>}", show(Language::Html, "<p title=\"a\nb\">"));
 }
 
+TEST(Syntax, RustAndGo) {
+    EXPECT_EQ("{m:#[test]}\n{k:fn} f<{m:'a}>(x: &{m:'a} {t:str}) { {t:println!}({s:\"{}\"}, {s:'x'}); }",
+              show(Language::Rust, "#[test]\nfn f<'a>(x: &'a str) { println!(\"{}\", 'x'); }"));
+    EXPECT_EQ("{k:for} i {k:in} {n:0}..{n:10} {c:/* a}\n{c:b */} a != {n:1.5}", show(Language::Rust, "for i in 0..10 /* a\nb */ a != 1.5"));
+    EXPECT_EQ("{s:r#\"if \"}\n{s:x\"#};", show(Language::Rust, "r#\"if \"\nx\"#;"));
+    EXPECT_EQ("{k:func} f() {t:error} { {k:return} {s:`a}\n{s:\\`} } {c:// end}", show(Language::Go, "func f() error { return `a\n\\` } // end"));
+}
+
+TEST(Syntax, MesonTomlYamlMake) {
+    EXPECT_EQ("{t:project}({s:'a'}, {s:'cpp'})  {c:# why}\n{k:if} x.{t:found}() {k:and} n == {n:3}\n{s:'''if}\n{s:it's'''}",
+              show(Language::Meson, "project('a', 'cpp')  # why\nif x.found() and n == 3\n'''if\nit's'''"));
+    EXPECT_EQ("{m:[a.b]} {c:# c}\n{t:name} = {s:\"x # y\"}\n{t:on} = {k:true}\n{t:at} = {n:2026-12-28}",
+              show(Language::Toml, "[a.b] # c\nname = \"x # y\"\non = true\nat = 2026-12-28"));
+    EXPECT_EQ("{m:-} {t:name}: Build it {c:# c}\n  {t:run}: {m:|}\n    {s:make: all}\n\n  {t:on}: [{k:true}, {n:12}, a:b, {s:\"c\"}]",
+              show(Language::Yaml, "- name: Build it # c\n  run: |\n    make: all\n\n  on: [true, 12, a:b, \"c\"]"));
+    EXPECT_EQ("{t:CC} ?= cc {c:# c}\n{k:all}: {n:$(OBJ:.c=.o)} x\n\t{t:echo} {s:\"$@\"}\n{m:.PHONY}: all\n{k:.if} {n:${A}}",
+              show(Language::Make, "CC ?= cc # c\nall: $(OBJ:.c=.o) x\n\techo \"$@\"\n.PHONY: all\n.if ${A}"));
+}
+
 TEST(Syntax, AnythingIsSafeAndNoCharacterIsCutInTwo) {
     std::mt19937 r(7);
     const std::string bits[] = {"\"", "'", "`", "\\", "/*", "*/", "//", "<", ">", "</script", "<script>", "<style>", "<<", "EOF", "#", "-", "$",
-                                "{", "}", ":", "@", "한글", "é", "a", "1", ".", " ", "\t", "'''", "\"\"\"", "```", "[", "](", ")", "&", ";", "R\"(", "\xff", "<!--", "-->"};
-    for (int l = 0; l <= static_cast<int>(Language::Css); ++l)
+                                "{", "}", ":", "@", "한글", "é", "a", "1", ".", " ", "\t", "'''", "\"\"\"", "```", "[", "](", ")", "&", ";", "R\"(", "r#\"", "#[", "|", "=", ".if", ",", "$(", "- ", "---", "\xff", "<!--", "-->"};
+    for (int l = 0; l <= static_cast<int>(Language::Make); ++l)
         for (int n = 0; n < 3000; ++n) {
             uint32_t state = 0;
             for (int line = 0; line < 4; ++line) {
