@@ -759,6 +759,19 @@ public:
     [[nodiscard]] const Highlighter& highlighter() const noexcept { return highlighter_; }
     [[nodiscard]] uint32_t highlighterVersion() const noexcept { return highlighter_version_; }
 
+    // Pieces of the text with a light box behind them (a bracket and its partner, what's
+    // searched for): bytes from and to, in the text as it is; set them again when it changes.
+    using Marks = std::vector<std::pair<std::size_t, std::size_t>>;
+    void setMarks(Marks m) noexcept { marks_ = std::move(m); }
+    [[nodiscard]] const Marks& marks() const noexcept { return marks_; }
+    // Asked before a letter is typed ('\n' for Return, '\b' for Backspace), with text() and
+    // caret() as they are then. True: the app did it its own way, with replaceRange() and
+    // select() (a closing bracket added, a line's indent). Not asked for what an input method
+    // composes, what's pasted, or keys held with Ctrl.
+    using OnTypingCallback = std::function<bool(char32_t)>;
+    void setOnTyping(OnTypingCallback cb) noexcept { onTyping_ = std::move(cb); }
+    [[nodiscard]] const OnTypingCallback& onTyping() const noexcept { return onTyping_; }
+
     // All of one text being edited, to change between several in one field (tabs):
     // the text, the caret, what can be undone and where it's scrolled.
     struct Session {
@@ -807,6 +820,8 @@ private:
     uint32_t highlighter_version_{0};
     std::function<Session(Session)> swap_hook_;
     std::optional<Session> waiting_;   // shown before the field was on screen
+    Marks marks_;
+    OnTypingCallback onTyping_;
     float font_size_{16.0f};
     std::string tab_text_;
     Caret caret_{};

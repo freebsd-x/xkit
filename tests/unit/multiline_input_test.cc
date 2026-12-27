@@ -272,6 +272,63 @@ TEST(EditorField, ATextGivenWhileItIsOffTheScreenIsTheOneShownNext) {
     EXPECT_TRUE(has(again.draw(), "the next one's"));
 }
 
+TEST(EditorField, TheAppMayTypeItsOwnWay) {
+    auto w = std::make_shared<MultilineTextInputWidget>("ab");
+    std::u32string asked;
+    w->setOnTyping([&](char32_t c) {
+        asked += c;
+        if (c != U'(' && c != U'\b') return false;
+        const std::size_t at = w->caret().cursor;
+        w->replaceRange(at, at, c == U'(' ? "()" : "<");
+        w->select(at + 1, at + 1);
+        return true;
+    });
+    Field f(w);
+    w->select(1, 1);
+    f.key(10, '(', 1);
+    EXPECT_EQ("a()b", w->text());
+    EXPECT_EQ(2u, w->caret().cursor);
+    f.key(45, 'x');                                            // told, and typed as ever
+    EXPECT_EQ("a(x)b", w->text());
+    f.key(14);
+    EXPECT_EQ("a(x<)b", w->text());
+    f.key(28);
+    EXPECT_EQ("a(x<\n)b", w->text());
+    f.key(106);                                                // an arrow types nothing
+    EXPECT_EQ(U"(x\b\n", asked);
+    f.key(44, 0, 2);
+    f.key(44, 0, 2);
+    f.key(44, 0, 2);
+    f.key(44, 0, 2);
+    EXPECT_EQ("ab", w->text());                                // each taken back
+}
+
+TEST(EditorField, MarksAreBoxesBehindTheirLetters) {
+    auto w = std::make_shared<MultilineTextInputWidget>("f(a\nb)");
+    Field f(w);
+    const auto boxes = [&] {
+        f.frame();
+        fbx::xrender::DisplayList dl;
+        f.el->getRenderNode()->paint(dl, {0.0f, 0.0f});
+        std::vector<shared::RectData> out;
+        for (const auto& c : dl.getCommands()) {
+            shared::RectData r{};
+            if (c.type_ != shared::CommandType::DrawRect || c.data_offset_ + sizeof(r) > dl.getDataBuffer().size()) continue;
+            std::memcpy(&r, dl.getDataBuffer().data() + c.data_offset_, sizeof(r));
+            if (r.a_ > 0.17f && r.a_ < 0.19f) out.push_back(r);
+        }
+        return out;
+    };
+    EXPECT_TRUE(boxes().empty());
+    w->setMarks({{1, 2}, {5, 6}, {90, 91}});                   // the last isn't there
+    const auto b = boxes();
+    ASSERT_EQ(2u, b.size());
+    EXPECT_GT(b[1].y_, b[0].y_);
+    EXPECT_GT(b[0].width_, 0.0f);
+    w->setMarks({});
+    EXPECT_TRUE(boxes().empty());
+}
+
 TEST(EditorField, BigFilesStayQuick) {
     std::string t;
     for (int i = 0; i < 5000; ++i) t += "    return value_" + std::to_string(i) + " + 42; // a line of code, number " + std::to_string(i) + "\n";

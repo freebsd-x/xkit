@@ -44,6 +44,7 @@ public:
         MultilineTextInputWidget::Highlighter highlighter;
         std::vector<uint32_t> line_state;     // what each line starts in, as far as known
         std::array<Color, 7> style_c{};       // by TextStyle
+        MultilineTextInputWidget::Marks marks;
     };
     explicit RenderEditorLines(float fs) noexcept : fs_(fs) {}
     void setFontSize(float fs) noexcept { fs_ = fs; }
@@ -101,6 +102,7 @@ public:
             const float y = o.y_ + lineTop(i);
             if (y > bottom) break;
             const WrapSegment sg = i < st_.segments.size() ? st_.segments[i] : WrapSegment{0, 0, false};
+            if (!st_.placeholder) paintMarks(dl, sg, o.x_ + textX(), y);
             RenderTextField tf(fs_);
             tf.setDisplay(st_.text.substr(sg.start, sg.end - sg.start));
             const bool caret_here = st_.focused && !st_.placeholder && caretOn(i);
@@ -151,6 +153,21 @@ private:
         tf.setDisplay(s);
         tf.setColors(c, c, c);
         tf.paintSelf(dl, {x, y});
+    }
+    // What's marked of one visual line.
+    void paintMarks(fbx::xrender::DisplayList& dl, const WrapSegment& sg, float x, float y) const {
+        const std::size_t line_end = std::min(sg.end, st_.text.size());
+        for (const auto& [from, to] : st_.marks) {
+            const std::size_t b = std::max(from, sg.start), e = std::min(to, line_end);
+            if (b >= e) continue;
+            const std::string before = st_.text.substr(sg.start, b - sg.start);
+            const float left = fbx::xrender::FontManager::measureText(before, fs_);
+            fbx::shared::RectData r{};
+            r.x_ = x + left; r.y_ = y - kGap * 0.5f; r.height_ = lineHeight();
+            r.width_ = fbx::xrender::FontManager::measureText(before + st_.text.substr(b, e - b), fs_) - left;
+            r.r_ = st_.text_c.r; r.g_ = st_.text_c.g; r.b_ = st_.text_c.b; r.a_ = 0.18f;
+            dl.addCommand(fbx::shared::CommandType::DrawRect, {reinterpret_cast<const uint8_t*>(&r), sizeof(r)});
+        }
     }
     void paintNumbers(fbx::xrender::DisplayList& dl, Offset o, std::size_t first, float bottom) {
         const std::size_t n = std::min(st_.segments.size(), st_.line_of.size());
@@ -394,6 +411,8 @@ public:
                 return true;
             } else if (ctrl && kc == 30) {       // Ctrl+A
                 edit_.selectAll(); last_kind_ = EditKind::Boundary; refresh(); return true;
+            } else if (!ctrl && appTyped(kc, event.char_value_)) {
+                last_kind_ = EditKind::Boundary; return true;
             } else if (kc == 28 || kc == 96) {   // Return / KP-Enter
                 if (ctrl) {   // Ctrl+Return submits; plain Return inserts a newline
                     auto w = std::static_pointer_cast<MultilineTextInputWidget>(widget_);
@@ -498,6 +517,17 @@ private:
         }
     }
 
+    // Whether the app does what this key would (setOnTyping).
+    [[nodiscard]] bool appTyped(int kc, int64_t character) noexcept {
+        const auto w = std::static_pointer_cast<MultilineTextInputWidget>(widget_);
+        if (!w->onTyping() || !preedit_.empty()) return false;
+        const char32_t c = kc == 28 || kc == 96 ? U'\n' : kc == 14 ? U'\b'
+                         : kc == 15 || kc == 111 || character < 32 ? U'\0' : static_cast<char32_t>(character);
+        if (c == U'\0') return false;
+        const auto cb = w->onTyping();                         // (it may set another)
+        return cb(c);
+    }
+
     // The leading spaces and tabs of the line holding byte i, up to i.
     [[nodiscard]] std::string indentBefore(std::size_t i) const {
         const std::string& t = edit_.text;
@@ -585,6 +615,7 @@ private:
     // Line numbers, wrapping and colours, as the app has them now.
     void adoptOptions(const MultilineTextInputWidget& w) noexcept {
         auto& st = linesNode().state();
+        if (st.marks != w.marks()) st.marks = w.marks();
         const bool colours = w.highlighterVersion() != highlighter_version_;
         if (!colours && st.numbers == w.lineNumbers() && st.wrap == w.wrap() && read_only_ == w.readOnly()) return;
         read_only_ = w.readOnly();
