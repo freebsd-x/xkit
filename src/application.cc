@@ -88,6 +88,7 @@ static std::function<void(float, float, const std::string&)> g_drop_cb;
 static bool g_dnd_source_active = false;  // true while we are the drag source
 static std::function<void(const XApplication::GamepadEvent&)> g_gamepad_cb;
 static std::function<bool(const shared::InputMessage&)> g_shortcut_cb;
+static std::function<bool(int, bool, uint32_t)> g_key_cb;
 static bool g_fullscreen = false;
 static std::function<void(bool)> g_fullscreen_cb;
 static bool g_pointer_held = false;
@@ -1919,6 +1920,9 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
                             // (An open menu's keys are its before that.)
                             if (menuKey(input_msg, *root_element->getRenderNode())) {
                                 // the menu's
+                            } else if (g_key_cb && input_msg.type_ == shared::InputEventType::KeyPress &&
+                                       g_key_cb(input_msg.value_a_, input_msg.value_b_ != 0, input_msg.modifiers_)) {
+                                // the app's own (a game's: every key, down and up)
                             } else if (g_shortcut_cb &&
                                 input_msg.type_ == shared::InputEventType::KeyPress &&
                                 input_msg.value_b_ != 0 && g_shortcut_cb(input_msg)) {
@@ -2203,6 +2207,10 @@ void XApplication::setOnDrop(
 void XApplication::setOnShortcut(
     std::function<bool(const shared::InputMessage&)> cb) noexcept {
     g_shortcut_cb = std::move(cb);
+}
+
+void XApplication::setOnKey(std::function<bool(int, bool, uint32_t)> cb) noexcept {
+    g_key_cb = std::move(cb);
 }
 
 void XApplication::setOnCloseRequest(std::function<void()> cb) noexcept {

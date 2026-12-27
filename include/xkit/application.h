@@ -89,6 +89,14 @@ public:
     // the event (e.g. Ctrl+S for save) so a focused text field never sees it.
     static void setOnShortcut(std::function<bool(const fbx::shared::InputMessage&)> cb) noexcept;
 
+    // Every key, going down and coming up again, before shortcuts and before what has the
+    // keyboard: for a game, which needs to know what is held. `code` is the key's number
+    // (as setOnShortcut's value_a_), `down` false when it is let go, `modifiers` Shift 1,
+    // Ctrl 2, Alt 4, Super 8. A key held may come down more than once (its repeats). Return
+    // true to take it: nothing else hears of it then. An open menu's keys stay the menu's,
+    // and the desktop's own (Super+Q, Alt+Tab) never come here.
+    static void setOnKey(std::function<bool(int code, bool down, uint32_t modifiers)> cb) noexcept;
+
     // The user asked to close the window (its close button, Super+Q): called instead
     // of the app ending, so it can ask "Save changes?" first; closeWindow() then ends
     // it. Set it before Run(): the compositor is told at the window's creation. (An
