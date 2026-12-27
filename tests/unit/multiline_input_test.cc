@@ -256,6 +256,22 @@ TEST(EditorField, SessionsKeepTextCaretAndUndoApart) {
     EXPECT_EQ("first", w->text());
 }
 
+TEST(EditorField, ATextGivenWhileItIsOffTheScreenIsTheOneShownNext) {
+    auto w = std::make_shared<MultilineTextInputWidget>("");
+    const auto textOf = [](const char* t) { MultilineTextInputWidget::Session s; s.edit.text = t; return s; };
+    {
+        Field f(w);
+        (void)w->swapSession(textOf("one project's"));
+    }                                                          // another page is in its place
+    EXPECT_EQ("one project's", w->swapSession({}).edit.text);
+    EXPECT_EQ("", w->text());
+    (void)w->swapSession(textOf("the next one's"));
+    EXPECT_EQ("the next one's", w->text());
+    Field again(w);
+    EXPECT_EQ("the next one's", w->text());
+    EXPECT_TRUE(has(again.draw(), "the next one's"));
+}
+
 TEST(EditorField, BigFilesStayQuick) {
     std::string t;
     for (int i = 0; i < 5000; ++i) t += "    return value_" + std::to_string(i) + " + 42; // a line of code, number " + std::to_string(i) + "\n";

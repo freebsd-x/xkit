@@ -542,9 +542,14 @@ private:
             return std::static_pointer_cast<MultilineTextInputElement>(weak.lock());
         };
         if (auto s = w.takeWaiting()) (void)swapSession(std::move(*s));
-        w.setSwapHook([self](MultilineTextInputWidget::Session next) {
-            auto e = self();
-            return e ? e->swapSession(std::move(next)) : MultilineTextInputWidget::Session{};
+        w.setSwapHook([self, widget = &w](MultilineTextInputWidget::Session next) {
+            if (auto e = self()) return e->swapSession(std::move(next));
+            // Its element is gone (another page is in its place): `next` waits for the one
+            // to come, as before the first. (Dropped, the text of a file closed since came
+            // back under the next one's name.)
+            auto* const field = widget;
+            field->setSwapHook(nullptr);                       // (this function, and all it holds)
+            return field->swapSession(std::move(next));
         });
         w.setEditHooks(
             [self](std::size_t anchor, std::size_t cursor) {
