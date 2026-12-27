@@ -1,4 +1,4 @@
-// The PDFs that are printed, read back with Poppler.
+// The PDFs that are printed, read back with pdfium.
 #include "xkit/print_pdf.h"
 #include "xrender/font_manager.h"
 
@@ -6,42 +6,101 @@
 #include <cstdlib>
 #include <gtest/gtest.h>
 #include <memory>
-#include <poppler/cpp/poppler-document.h>
-#include <poppler/cpp/poppler-page-renderer.h>
-#include <poppler/cpp/poppler-page.h>
+#include <fpdf_doc.h>
+#include <fpdf_text.h>
+#include <fpdfview.h>
+#include <tuple>
+#include <vector>
 
 using namespace fbx::xkit;
 
 namespace {
 
-std::unique_ptr<poppler::document> read(const std::string& pdf, const char* keep = nullptr) {
-    if (const char* dir = std::getenv("PRINT_PDF_KEEP"); dir && keep)
-        if (FILE* f = std::fopen((std::string(dir) + "/" + keep).c_str(), "wb")) { std::fwrite(pdf.data(), 1, pdf.size(), f); std::fclose(f); }
-    poppler::byte_array data(pdf.begin(), pdf.end());
-    return std::unique_ptr<poppler::document>(poppler::document::load_from_data(&data));
+struct Image {
+    int w = 0, h = 0;
+    std::vector<unsigned char> bgrx;
+    [[nodiscard]] int width() const { return w; }
+    [[nodiscard]] int height() const { return h; }
+    [[nodiscard]] const unsigned char* at(int x, int y) const { return &bgrx[(static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 4]; }
+};
+
+std::string utf8(const std::u16string& s) {
+    std::string out;
+    for (const char16_t c : s) {
+        if (c < 0x80) out += static_cast<char>(c);
+        else if (c < 0x800) { out += static_cast<char>(0xC0 | c >> 6); out += static_cast<char>(0x80 | (c & 63)); }
+        else { out += static_cast<char>(0xE0 | c >> 12); out += static_cast<char>(0x80 | (c >> 6 & 63)); out += static_cast<char>(0x80 | (c & 63)); }
+    }
+    return out;
 }
 
-std::string textOf(poppler::document& d, int page) {
-    std::unique_ptr<poppler::page> p(d.create_page(page));
-    const auto b = p->text().to_utf8();
-    std::string t(b.begin(), b.end());
-    for (size_t i; (i = t.find(" / ")) != std::string::npos;) t.replace(i, 3, "/");   // (Poppler may close it up)
+class Pdf {
+public:
+    explicit Pdf(std::string bytes) : bytes_(std::move(bytes)), doc_(FPDF_LoadMemDocument64(bytes_.data(), bytes_.size(), nullptr)) {}
+    ~Pdf() { if (doc_) FPDF_CloseDocument(doc_); }
+    Pdf(const Pdf&) = delete;
+    Pdf& operator=(const Pdf&) = delete;
+    [[nodiscard]] bool good() const { return doc_ != nullptr; }
+    [[nodiscard]] int pages() const { return FPDF_GetPageCount(doc_); }
+    [[nodiscard]] FS_SIZEF size(int page) const { FS_SIZEF s{}; FPDF_GetPageSizeByIndexF(doc_, page, &s); return s; }
+    [[nodiscard]] std::string title() const {
+        std::u16string t(FPDF_GetMetaText(doc_, "Title", nullptr, 0) / 2, u'\0');
+        if (!t.empty()) FPDF_GetMetaText(doc_, "Title", t.data(), t.size() * 2);
+        while (!t.empty() && !t.back()) t.pop_back();
+        return utf8(t);
+    }
+    [[nodiscard]] std::string text(int page) const {
+        const FPDF_PAGE p = FPDF_LoadPage(doc_, page);
+        const FPDF_TEXTPAGE t = FPDFText_LoadPage(p);
+        std::u16string s;
+        for (int i = 0, n = FPDFText_CountChars(t); i < n; ++i)
+            if (const unsigned c = FPDFText_GetUnicode(t, i); c && c != '\r') s += static_cast<char16_t>(c);
+        FPDFText_ClosePage(t);
+        FPDF_ClosePage(p);
+        return utf8(s);
+    }
+    // At 72 dpi.
+    [[nodiscard]] Image draw(int page) const {
+        const FS_SIZEF s = size(page);
+        Image img{static_cast<int>(s.width + 0.5f), static_cast<int>(s.height + 0.5f), {}};
+        img.bgrx.assign(static_cast<size_t>(img.w) * static_cast<size_t>(img.h) * 4, 255);
+        const FPDF_PAGE p = FPDF_LoadPage(doc_, page);
+        const FPDF_BITMAP to = FPDFBitmap_CreateEx(img.w, img.h, FPDFBitmap_BGRx, img.bgrx.data(), img.w * 4);
+        FPDF_RenderPageBitmap(to, p, 0, 0, img.w, img.h, 0, 0);
+        FPDFBitmap_Destroy(to);
+        FPDF_ClosePage(p);
+        return img;
+    }
+
+private:
+    std::string bytes_;   // (read as it's needed)
+    FPDF_DOCUMENT doc_;
+};
+
+std::unique_ptr<Pdf> read(const std::string& pdf, const char* keep = nullptr) {
+    if (const char* dir = std::getenv("PRINT_PDF_KEEP"); dir && keep)
+        if (FILE* f = std::fopen((std::string(dir) + "/" + keep).c_str(), "wb")) { std::fwrite(pdf.data(), 1, pdf.size(), f); std::fclose(f); }
+    auto d = std::make_unique<Pdf>(pdf);
+    return d->good() ? std::move(d) : nullptr;
+}
+
+std::string textOf(const Pdf& d, int page) {
+    std::string t = d.text(page);
+    for (size_t i; (i = t.find(" / ")) != std::string::npos;) t.replace(i, 3, "/");   // (a gap may be read as a space)
     return t;
 }
 
 // Dark spots in a strip of the page at 72 dpi: is anything drawn there?
-int ink(poppler::document& d, int page, int x0, int y0, int x1, int y1) {
-    std::unique_ptr<poppler::page> p(d.create_page(page));
-    const auto img = poppler::page_renderer().render_page(p.get(), 72, 72);
+int ink(const Pdf& d, int page, int x0, int y0, int x1, int y1) {
+    const Image img = d.draw(page);
     int n = 0;
     for (int y = std::max(0, y0); y < std::min(img.height(), y1); ++y)
-        for (int x = std::max(0, x0); x < std::min(img.width(), x1); ++x)
-            n += static_cast<unsigned char>(img.const_data()[y * img.bytes_per_row() + x * 4 + 1]) < 200;
+        for (int x = std::max(0, x0); x < std::min(img.width(), x1); ++x) n += img.at(x, y)[1] < 200;
     return n;
 }
 
 struct PrintPdf : testing::Test {
-    static void SetUpTestSuite() { fbx::xrender::FontManager::init(); }
+    static void SetUpTestSuite() { fbx::xrender::FontManager::init(); FPDF_InitLibrary(); }
     std::string error;
 };
 
@@ -50,15 +109,13 @@ TEST_F(PrintPdf, TextComesBackAsItWas) {
     auto d = read(pdf, "text.pdf");
     ASSERT_TRUE(d) << error;
     EXPECT_EQ(d->pages(), 1);
-    const auto title = d->get_title().to_utf8();
-    EXPECT_EQ(std::string(title.begin(), title.end()), "메모.txt");
+    EXPECT_EQ(d->title(), "메모.txt");
     const std::string t = textOf(*d, 0);
     for (const char* want : {"메모.txt", "Hello, printer! fi ffi (a\\b)", "안녕하세요 프린터 漢字", "tabbed", "1/1"})
         EXPECT_NE(t.find(want), std::string::npos) << want << " in: " << t;
     EXPECT_GT(ink(*d, 0, 54, 70, 300, 120), 150);      // and it's drawn
-    std::unique_ptr<poppler::page> p(d->create_page(0));
-    EXPECT_NEAR(p->page_rect().width(), 595.28, 0.1);
-    EXPECT_NEAR(p->page_rect().height(), 841.89, 0.1);
+    EXPECT_NEAR(d->size(0).width, 595.28, 0.1);
+    EXPECT_NEAR(d->size(0).height, 841.89, 0.1);
 }
 
 TEST_F(PrintPdf, LongLinesWrapInsideTheMargins) {
@@ -146,11 +203,9 @@ TEST_F(PrintPdf, Pictures) {
     for (size_t i = 0; i < 400; ++i) { px[(199 * 400 + i) * 4] = 0; px[(199 * 400 + i) * 4 + 3] = 0; }   // see-through: white
     auto d = read(picturePdf("p.png", px.data(), 400, 200, Paper::A4, error), "picture.pdf");
     ASSERT_TRUE(d) << error;
-    std::unique_ptr<poppler::page> p(d->create_page(0));
-    EXPECT_NEAR(p->page_rect().width(), 841.89, 0.1);   // lying, as the picture does
-    const auto img = poppler::page_renderer().render_page(p.get(), 72, 72);
-    auto at = [&](int x, int y) { const auto* b = reinterpret_cast<const unsigned char*>(img.const_data()) + y * img.bytes_per_row() + x * 4;
-                                  return std::make_tuple(+b[2], +b[1], +b[0]); };
+    EXPECT_NEAR(d->size(0).width, 841.89, 0.1);   // lying, as the picture does
+    const Image img = d->draw(0);
+    auto at = [&](int x, int y) { const unsigned char* b = img.at(x, y); return std::make_tuple(+b[2], +b[1], +b[0]); };
     const int cx = img.width() / 2, cy = img.height() / 2;   // 300 x 150 points, in the middle
     EXPECT_EQ(at(cx - 100, cy - 40), std::make_tuple(255, 0, 0));
     EXPECT_EQ(at(cx + 100, cy - 40), std::make_tuple(255, 255, 255));
