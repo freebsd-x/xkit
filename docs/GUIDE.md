@@ -1,8 +1,11 @@
 # Writing a FreeBSD-X app
 
 This guide takes you from nothing to an app in the launcher. It starts from
-the template in [`template/`](../template), which builds outside the FreeBSD-X
-source tree against the installed SDK.
+a starter app that `xpkg new` makes for you, which builds outside the FreeBSD-X
+source tree against the installed SDK. (The starters are in the package, in
+`/usr/local/share/freebsdx/sdk`, and this guide is in
+`/usr/local/share/doc/freebsdx`; in the source tree they are
+[`template/`](../template) and `template-canvas/`.)
 
 ## What you need
 
@@ -12,13 +15,18 @@ source tree against the installed SDK.
 - `pkg install meson ninja pkgconf`. The compiler in FreeBSD's base system
   (clang) is enough: the SDK needs C++23.
 
-## Build and run the template
+## Make, build and run an app
 
 ```sh
-cp -R template ~/src/hello && cd ~/src/hello
+xpkg new Hello            # a plain window; `xpkg new Hello --canvas`: one that draws for itself
+cd hello
 meson setup build && ninja -C build
 ./build/hello
 ```
+
+`xpkg new Timer` makes the folder `timer` with an app named Timer in it
+(`org.example.timer`; change that in `Timer.xapp/manifest.json` to a name of
+your own). The rest of this guide says Hello.
 
 Run `./build/hello` in the Terminal on the desktop. The window opens beside
 your other apps.
