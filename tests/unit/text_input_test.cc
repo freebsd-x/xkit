@@ -179,6 +179,33 @@ void typeInto(const std::shared_ptr<Element>& el, std::string_view s) {
 }
 }  // namespace
 
+// A text the app sets and chooses all of at once (the Browser's address field, the page
+// going on by itself just after Alt+D): what's typed next replaces it, not adds to it.
+TEST_F(TextInputTest, SetThenAllChosenIsTypedOver) {
+    auto w = std::make_shared<TextInputWidget>("https://a.example/");
+    auto element = w->createElement();
+    element->mount(nullptr);
+    XApplication::requestFocus(element);
+    const auto type = [&](char c) {
+        shared::InputMessage key{.type_ = shared::InputEventType::KeyPress, .value_a_ = 30, .value_b_ = 1};
+        key.char_value_ = static_cast<int32_t>(c);
+        (void)element->handleEvent(key);
+    };
+    w->selectAll();
+    w->setText("https://a.example/a-longer-one?with=more");
+    w->selectAll();
+    element->syncState();   // (the next frame)
+    type('x');
+    EXPECT_EQ(w->text(), "x");
+    type('y');
+    EXPECT_EQ(w->text(), "xy");
+    // Set and not chosen: the caret at its end, as before.
+    w->setText("ab");
+    element->syncState();
+    type('c');
+    EXPECT_EQ(w->text(), "abc");
+}
+
 TEST_F(TextInputTest, ShortcutExpandsOnBoundaryButNotInPasswordFields) {
     char tmpl[] = "/tmp/xkit-textrepl.XXXXXX";
     ASSERT_NE(::mkdtemp(tmpl), nullptr);

@@ -168,22 +168,14 @@ public:
         tw->setFocusHook([weak]() {
             if (auto e = weak.lock()) XApplication::requestFocus(e);
         });
-        tw->setSelectAllHook([this]() {
-            edit_.selectAll();
-            last_kind_ = EditKind::Boundary;
-            refreshField();
-        });
+        tw->setSelectAllHook([this]() { chooseAll(); });
         if (tw->autofocus()) XApplication::requestFocus(shared_from_this());
     }
     void update(std::shared_ptr<Widget> newWidget) noexcept override {
         std::static_pointer_cast<TextInputWidget>(widget_)->setSelectAllHook(nullptr);
         widget_ = std::move(newWidget);
         auto text_widget = std::static_pointer_cast<TextInputWidget>(widget_);
-        text_widget->setSelectAllHook([this]() {
-            edit_.selectAll();
-            last_kind_ = EditKind::Boundary;
-            refreshField();
-        });
+        text_widget->setSelectAllHook([this]() { chooseAll(); });
         // Adopt an externally-set value (e.g. a URL bar rewritten by code) but keep
         // the caret valid.
         if (text_widget->text() != edit_.text) {
@@ -383,6 +375,17 @@ public:
     }
 
 private:
+    // All of it chosen, a text the app has just set too: that's adopted here, or it would
+    // be at the next frame, with nothing chosen (the Browser's address field, a page going
+    // on by itself: an address typed then was added to the new one).
+    void chooseAll() noexcept {
+        const auto tw = std::static_pointer_cast<TextInputWidget>(widget_);
+        const bool set = tw->text() != edit_.text;
+        if (set) edit_.text = tw->text();
+        edit_.selectAll();
+        last_kind_ = EditKind::Boundary;
+        refreshField(/*force=*/set);
+    }
     void sendImeActivate() noexcept {
         auto tw = std::static_pointer_cast<TextInputWidget>(widget_);
         imeActivate(this, tw ? tw->locale() : 0, tw && tw->passwordMode());
