@@ -527,7 +527,7 @@ static std::weak_ptr<RenderNode> g_ring_node;
 static void collectFocusable(const RenderNode& n, std::vector<std::shared_ptr<Element>>& out) {
     if (!n.isVisible()) return;
     const Size sz = n.getSize();
-    if ((n.cursor() == CursorShape::Pointer || n.cursor() == CursorShape::Text) &&
+    if ((n.cursor() == CursorShape::Pointer || n.cursor() == CursorShape::Text || n.holdsStops()) &&
         sz.width_ > 0 && sz.height_ > 0) {
         if (auto el = n.getOwnerElement()) { out.push_back(el); return; }   // its label isn't a separate stop
     }
@@ -753,6 +753,8 @@ static void moveFocusFrom(const RenderNode& root, bool forward) {
     auto it = stops.end();
     for (auto n = g_pressed_node.lock(); n && it == stops.end(); n = n->parent())
         it = std::find_if(stops.begin(), stops.end(), [&](const auto& el) { return el->getRenderNode() == n; });
+    if (it != stops.end() && *it != XApplication::getFocusedElement() && (*it)->getRenderNode()->holdsStops() &&
+        (*it)->tabInto(forward, true)) return;       // (a page pressed on: on from there, in it)
     std::optional<size_t> place;                     // what's now where the one that's gone was
     if (it == stops.end() && g_place.pressed) place = placeAmong(root, stops);
     if (it == stops.end() && !place) it = std::find(stops.begin(), stops.end(), XApplication::getFocusedElement());
@@ -771,6 +773,12 @@ static void moveFocusFrom(const RenderNode& root, bool forward) {
     else {
         i = step(static_cast<size_t>(it - stops.begin()));
     }
+    // What has stops of its own: to one of them; past it, when it has none.
+    for (size_t n = 0; n < stops.size() && stops[i]->getRenderNode()->holdsStops(); ++n) {
+        if (stops[i]->tabInto(forward, false)) return setFocusRing(nullptr);
+        i = step(i);
+    }
+    if (stops[i]->getRenderNode()->holdsStops()) return;
     if (const auto list = listOf(stops[i])) return focusRow(list, place && forward ? stops[i] : rowForTab(*list));
     focusElement(stops[i]);
 }
@@ -863,7 +871,7 @@ static bool handleFocusKeys(const shared::InputMessage& in, const RenderNode& ro
         return false;
     }
     if (in.value_a_ == kTab && !(in.modifiers_ & (2u | 4u | 8u))) {   // not Ctrl/Alt/Super+Tab
-        if (auto cur = XApplication::getFocusedElement(); !shift && cur && cur->wantsTabKey())
+        if (auto cur = XApplication::getFocusedElement(); cur && cur->wantsTabKey() && (!shift || cur->wantsShiftTab()))
             return false;   // the focused element's own (a terminal's completion)
         // A question over the window: among its answers, not in what's behind it.
         const auto question = asked();
@@ -906,7 +914,7 @@ static void dumpControls(const RenderNode& root) {
     collectFocusable(root, stops);
     for (const auto& el : stops) {
         const auto node = el->getRenderNode();
-        if (!node) continue;
+        if (!node || node->holdsStops()) continue;
         const Offset o = node->getAbsoluteOffset();
         const Size sz = node->getSize();
         const float cx = o.x_ + sz.width_ / 2, cy = o.y_ + sz.height_ / 2;

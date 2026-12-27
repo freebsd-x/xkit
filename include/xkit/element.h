@@ -76,6 +76,14 @@ public:
     // a keyboard user can always leave.
     [[nodiscard]] virtual bool wantsTabKey() const noexcept { return false; }
 
+    // And Shift+Tab: only what sees to it that the keyboard gets out again (moveFocus) at its
+    // own first and last, as a web page does.
+    [[nodiscard]] virtual bool wantsShiftTab() const noexcept { return false; }
+
+    // Tab has come to it, and it has stops of its own (RenderNode::holdsStops): to its first,
+    // or from below its last; or, when it was `pressed`, on from there. False: it has none now.
+    [[nodiscard]] virtual bool tabInto(bool /*forward*/, bool /*pressed*/) noexcept { return false; }
+
     // Does it take Enter and Space itself (a list opens its current row) instead of
     // being clicked in its middle?
     [[nodiscard]] virtual bool takesEnter() const noexcept { return false; }

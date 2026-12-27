@@ -389,6 +389,8 @@ public:
     void setAlignment(Alignment a) noexcept { alignment_ = a; }
     void setStackAnchor(StackAnchor a) noexcept { stack_anchor_ = a; }
     [[nodiscard]] StackAnchor stackAnchor() const noexcept { return stack_anchor_; }
+    // Has it stops for Tab of its own (a web page's links)? Its element's tabInto is asked.
+    [[nodiscard]] virtual bool holdsStops() const noexcept { return false; }
     // Widget::setArrowKeys and setChosen; and the row the keyboard was on last.
     void setArrowKeys(bool on, bool chosen) noexcept { arrow_keys_ = on; chosen_ = chosen; }
     [[nodiscard]] bool arrowKeys() const noexcept { return arrow_keys_; }
