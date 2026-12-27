@@ -1579,6 +1579,7 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
         // longer re-renders and re-sends a full FrameReady 60x/second for no
         // visual change.
         bool only_woken = false;   // nothing but wakeIn's time having come
+        bool only_messages = false;   // nothing but the compositor having something to say, before any time has come
         {
             int timeout_ms = ticker.hasActiveAnimations() ? kActiveFrameMs : kIdleFrameMs;
             for (const auto& at : {g_wake_at, g_frame_at}) {
@@ -1599,6 +1600,8 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
                 if (*at && std::chrono::steady_clock::now() >= **at) due = true, at->reset();
             only_woken = due && !posted_pending && held.empty() && !(pfd[0].revents & POLLIN) && !ticker.hasActiveAnimations() &&
                          !(g_wake_pipe[0] >= 0 && (pfd[1].revents & POLLIN));
+            only_messages = !due && !posted_pending && held.empty() && (pfd[0].revents & POLLIN) &&
+                            !(g_wake_pipe[0] >= 0 && (pfd[1].revents & POLLIN));
             if (g_wake_pipe[0] >= 0 && (pfd[1].revents & POLLIN)) {
                 char buf[64];
                 while (::read(g_wake_pipe[0], buf, sizeof(buf)) > 0) {}
@@ -1607,6 +1610,7 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
 
         auto frame_start = std::chrono::steady_clock::now();
         float dt = std::chrono::duration<float>(frame_start - last_time).count();
+        const auto time_before = last_time;
         last_time = frame_start;
 
         int new_w = window_w, new_h = window_h;   // what the compositor says the window is now
@@ -1967,6 +1971,18 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
                 LOG_ERROR("Display Server disconnected. Reason: {}", msg_res.error().message());
                 return 0;
             }
+        }
+
+        // A frame that was asked for (requestFrame) comes at its time, not sooner. Each frame
+        // drawn makes the compositor give a buffer back, which wakes this loop at once: a
+        // pass for that alone ran the app's onFrame, which asked for the next frame, which
+        // was drawn there and then, and brought the next buffer back. A canvas that moves
+        // drew some 250 times a second that way. Such a pass goes back to waiting.
+        if (only_messages && messages > 0 && messages == releases && g_frame_at && new_w == window_w && new_h == window_h &&
+            new_scale == renderer.scale() && !ticker.hasActiveAnimations() && !g_window_hidden &&
+            std::getenv("FBX_NO_QUIET_SKIP") == nullptr) {
+            last_time = time_before;   // (the time that passed is the next pass's)
+            continue;
         }
 
         // FBX_LOOP_TIMING=<ms>: a pass that takes longer says where the time went (what

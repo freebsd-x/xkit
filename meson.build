@@ -164,4 +164,11 @@ if gtest_dep.found()
     include_directories : xkit_inc,
     dependencies        : [xkit_dep, vulkan_dep],
   )
+
+  # Not a test by itself — the app of the scenario "frame-pace": it draws again from
+  # every frame and says how many times a second it was drawn.
+  executable('xkit_frame_pace', 'tests/runtime/frame_pace.cc',
+    include_directories : xkit_inc,
+    dependencies        : [xkit_dep, vulkan_dep],
+  )
 endif
