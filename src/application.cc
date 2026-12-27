@@ -1653,26 +1653,33 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
     };
 
     // FBX_FRAME_STATS=1: once a second, how many frames were sent, how many areas each said
-    // had changed and how much of the window those were (for finding what an app redraws).
+    // had changed and how much of the window those were (for finding what an app redraws);
+    // and how many times it was painted to find nothing changed, which sends nothing.
     struct FrameStats {
         bool on = std::getenv("FBX_FRAME_STATS") != nullptr;
         std::chrono::steady_clock::time_point since = std::chrono::steady_clock::now();
-        int frames = 0, areas = 0, most_areas = 0, nothing = 0, large = 0;
+        int frames = 0, areas = 0, most_areas = 0, same = 0, large = 0;
         double share = 0, most = 0, draw_ms = 0;
-        void add(size_t n, double part, double ms) {
-            ++frames;
-            areas += static_cast<int>(n);
-            most_areas = std::max(most_areas, static_cast<int>(n));
-            nothing += part <= 0;
-            large += part > 0.5;
-            share += part;
-            most = std::max(most, part);
+        // `sent`: a frame went to the compositor (not one found the same as the last).
+        void add(bool sent, size_t n, double part, double ms) {
             draw_ms += ms;
+            if (sent) {
+                ++frames;
+                areas += static_cast<int>(n);
+                most_areas = std::max(most_areas, static_cast<int>(n));
+                large += part > 0.5;
+                share += part;
+                most = std::max(most, part);
+            } else {
+                ++same;
+            }
             const auto now = std::chrono::steady_clock::now();
             const double s = std::chrono::duration<double>(now - since).count();
             if (s < 1) return;
-            std::fprintf(stderr, "[frames] %.1f s: %d frames, %.1f areas each (at most %d), %.1f%% of the window each (at most %.1f%%); %d of more than half, %d of nothing; drawn in %.0f ms\n",
-                         s, frames, static_cast<double>(areas) / frames, most_areas, 100 * share / frames, 100 * most, large, nothing, draw_ms);
+            const int sent_n = std::max(frames, 1);
+            std::fprintf(stderr, "[frames] %.1f s: %d frames sent, %.1f areas each (at most %d), %.1f%% of the window each (at most %.1f%%), %d of more than half; "
+                                 "%d more painted and found unchanged (nothing sent); all in %.0f ms\n",
+                         s, frames, static_cast<double>(areas) / sent_n, most_areas, 100 * share / sent_n, 100 * most, large, same, draw_ms);
             *this = {};
         }
     } frame_stats;
@@ -1687,7 +1694,7 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
             double changed = 0;
             for (const RenderResult::Area& a : frame.areas_) changed += static_cast<double>(a.width) * a.height;
             if (frame.areas_.empty()) changed = static_cast<double>(frame.damage_width_) * frame.damage_height_;
-            frame_stats.add(frame.areas_.empty() ? (changed > 0 ? 1 : 0) : frame.areas_.size(), changed / all,
+            frame_stats.add(dmabuf_fd.isValid(), frame.areas_.empty() ? 1 : frame.areas_.size(), changed / all,
                             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - paint_from).count());
         }
 
