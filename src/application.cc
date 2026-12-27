@@ -4,6 +4,7 @@
 #include "xkit/dialog.h"
 #include "xkit/app_settings.h"
 #include "xkit/application.h"
+#include "xkit/canvas.h"
 #include "xkit/focus_place.h"
 #include "xkit/overlay.h"
 #include "xkit/fetch.h"
@@ -1216,6 +1217,14 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
     // $XBUS_SOCKET, set by the compositor that started us, wins over what the app was
     // built to ask for (every app names the desktop's usual socket): a headless run's
     // apps reach its compositor, not the live one.
+    // The canvas's own graphics device (CanvasWidget::prepareCard) is closed when Run ends,
+    // whichever way it ends, after everything below that draws with it. It was closed from
+    // an exit handler: the graphics driver was unloaded while the program was running its
+    // exit handlers, one of the driver's own was called afterwards, and every app with a
+    // canvas on the card ended with a crash (seen first when the shaders weren't found).
+    struct CardClosed {
+        ~CardClosed() { CanvasWidget::closeCard(); }
+    } card_closed;
     const char* env_socket = std::getenv("XBUS_SOCKET");
     const std::string socket_path = env_socket && *env_socket ? std::string(env_socket) : socket_path_arg;
     g_ui_thread = std::this_thread::get_id();

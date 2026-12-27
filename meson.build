@@ -172,6 +172,11 @@ if gtest_dep.found()
     include_directories : xkit_inc,
     dependencies        : [xkit_dep, vulkan_dep],
   )
+  # The scenario canvas-exit's app: a canvas on the card, closed after twenty frames.
+  executable('xkit_card_probe', 'tests/runtime/card_probe.cc',
+    include_directories : xkit_inc,
+    dependencies        : [xkit_dep, vulkan_dep],
+  )
   # The scenario app-keys' app (scripts/e2e/system.py): it says every key setOnKey gives it.
   executable('xkit_key_probe', 'tests/runtime/key_probe.cc',
     include_directories : xkit_inc,

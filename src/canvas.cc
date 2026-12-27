@@ -27,7 +27,7 @@ struct Card {
     x2d::GpuRenderer* renderer = nullptr;
     std::string problem;
     uint64_t frames = 0;
-    bool asked = false, at_exit = false;
+    bool asked = false;
 };
 Card& card() {
     static Card c;
@@ -244,7 +244,8 @@ bool CanvasWidget::prepareCard(bool even_the_processors) {
         return false;
     }
     c.renderer = made->release();
-    if (!std::exchange(c.at_exit, true)) std::atexit([] { CanvasWidget::closeCard(); });
+    // (Closed when XApplication::Run ends: not from an exit handler, where unloading the
+    // graphics driver leaves the driver's own handlers pointing at nothing.)
     return true;
 }
 

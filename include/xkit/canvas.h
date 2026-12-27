@@ -55,7 +55,7 @@ public:
     [[nodiscard]] static const std::string& cardProblem();
     // How many frames the card has drawn.
     [[nodiscard]] static uint64_t cardFrames() noexcept;
-    // The device given back (it is, by itself, as the program ends).
+    // The device given back (it is, by itself, when XApplication::Run ends).
     static void closeCard() noexcept;
 
 private:
