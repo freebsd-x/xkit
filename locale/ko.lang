@@ -3370,3 +3370,26 @@ Or make a new app=또는 새 앱 만들기
 New App=새 앱
 New Drawing App=새 그리기 앱
 The new app's name=새 앱의 이름
+
+# ── Settings: Printers ──
+Printers=프린터
+Your Printers=내 프린터
+Add a Printer=프린터 추가
+No printers yet=아직 프린터가 없습니다
+Save as PDF is always there when you print.=인쇄할 때 PDF로 저장은 언제나 고를 수 있습니다.
+Used unless you choose another=따로 고르지 않으면 사용
+Printers on this network=이 네트워크의 프린터
+Those that need no driver: most sold since about 2015 (AirPrint, IPP Everywhere). Turn the printer on first.=2015년쯤부터 나온 프린터는 대부분 드라이버 없이 됩니다(AirPrint, IPP Everywhere). 먼저 프린터를 켜세요.
+Look for Printers=프린터 찾기
+Added=추가됨
+Black and white=흑백
+No printer answered. Is it on, and on the same network as this computer?=응답한 프린터가 없습니다. 프린터가 켜져 있고 이 컴퓨터와 같은 네트워크에 있나요?
+The print system is off. Adding a printer turns it on, now and whenever the computer starts.=인쇄 시스템이 꺼져 있습니다. 프린터를 추가하면 지금부터 컴퓨터를 켤 때마다 켜집니다.
+Everyone who uses this computer can print to a printer you add. Only an administrator can add one.=추가한 프린터는 이 컴퓨터를 쓰는 누구나 쓸 수 있습니다. 추가는 관리자만 할 수 있습니다.
+Asking {0} what it can do. This can take a minute if it's asleep…={0}에 무엇을 할 수 있는지 묻는 중입니다. 절전 중이면 1분쯤 걸릴 수 있습니다…
+{0} is added: choose it when you print.={0}을(를) 추가했습니다. 인쇄할 때 고르세요.
+Only an administrator can add a printer.=관리자만 프린터를 추가할 수 있습니다.
+The printer didn't answer, or can't print without a driver. Nothing was added.=프린터가 응답하지 않거나 드라이버 없이는 인쇄할 수 없습니다. 추가된 것은 없습니다.
+That was found a while ago. Look again.=찾은 지 오래되었습니다. 다시 찾아 주세요.
+The print system (CUPS) isn't installed.=인쇄 시스템(CUPS)이 설치되어 있지 않습니다.
+The printer couldn't be added.=프린터를 추가하지 못했습니다.
