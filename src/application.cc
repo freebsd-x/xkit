@@ -903,6 +903,8 @@ static bool handleFocusKeys(const shared::InputMessage& in, const RenderNode& ro
     if (in.value_a_ == kEnter || in.value_a_ == kKpEnter || in.value_a_ == kSpace) {
         auto cur = XApplication::getFocusedElement();
         auto node = cur && !cur->takesEnter() ? cur->getRenderNode() : nullptr;
+        // (Held since it pressed something: not typed into a field that has the keyboard by now.)
+        if (!node && g_pressing && in.value_b_ == 2) return true;
         // Text fields take Enter/Space themselves; activate buttons, switches…
         // (Only what's there to be seen: not a panel's that has closed, nor what a question is over.)
         const auto question = asked();

@@ -371,6 +371,8 @@ public:
             } else if (isRedoKey(ctrl, shift, kc)) {
                 if (applyRedo(history_, edit_)) commitEdit();
                 last_kind_ = EditKind::Boundary; return true;
+            } else if (kc == 1) {                // Esc: the app's (XApplication::setOnEscape)
+                return false;
             } else if (ctrl && kc == 46) {       // Ctrl+C
                 if (auto bus = XApplication::getBus())
                     Clipboard::setString(*bus, edit_.hasSelection() ? edit_.selectedText() : edit_.text);
@@ -467,7 +469,7 @@ private:
         const int kc = event.value_a_;
         const bool ctrl = (event.modifiers_ & 2) != 0;
         if (ctrl) return kc == 46 || kc == 30;                 // Ctrl+C, Ctrl+A
-        return kc == 105 || kc == 106 || kc == 103 || kc == 108 || kc == 102 || kc == 107;   // ← → ↑ ↓ Home End
+        return kc == 1 || kc == 105 || kc == 106 || kc == 103 || kc == 108 || kc == 102 || kc == 107;   // ← → ↑ ↓ Home End
     }
 
     // The keyboard came here: the input method on, or off in a read-only field. (It
