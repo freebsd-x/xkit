@@ -40,6 +40,8 @@ public:
     // than from 0, and sought by decoding on to the time (not back).
     using Source = std::function<int64_t(int64_t offset, uint8_t* out, int64_t size)>;
     bool open(Source read, int64_t total, const std::string& name) noexcept;
+    // (A file with sound and no pictures opens too, for a page's <audio>: width() and
+    // height() are 0, frame() gives nothing, and on_frame says its time has moved on.)
     // Before open(): its sound comes from another stream (read as a stream, as above),
     // not from the video's own: a MediaSource with sound and pictures in buffers apart.
     void setAudioSource(Source read) noexcept { audio_source_ = std::move(read); }
@@ -115,6 +117,7 @@ private:
     void publish(double at) noexcept;
     void rewind() noexcept;
     void openAudioApart(Ff& f, Source read) noexcept;
+    bool openSoundOnly(std::unique_ptr<Ff> ff) noexcept;
 
     std::unique_ptr<Ff> ff_;
     Source audio_source_;

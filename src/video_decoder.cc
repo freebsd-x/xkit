@@ -156,6 +156,7 @@ namespace {
 constexpr int kRate = 44100;
 constexpr double kAudioLead = 0.2;    // how far ahead of what's playing sound is written at the start
 constexpr size_t kRingSeconds = 4;
+constexpr double kSoundAhead = 0.5;   // how long before it's heard a sound-only file's sound is read
 }
 
 bool VideoDecoder::hasAudio() const noexcept { return ff_ && ff_->aud; }
@@ -420,7 +421,10 @@ bool VideoDecoder::open(Source read, int64_t total, const std::string& name) noe
     if (avformat_find_stream_info(ff->fmt, nullptr) < 0) return false;
     const AVCodec* codec = nullptr;
     ff->stream = av_find_best_stream(ff->fmt, AVMEDIA_TYPE_VIDEO, -1, -1, &codec, 0);
-    if (ff->stream < 0 || !codec) return false;
+    // (A song's cover is a "video" of one picture: not what's played.)
+    if (ff->stream >= 0 && (ff->fmt->streams[ff->stream]->disposition & AV_DISPOSITION_ATTACHED_PIC)) ff->stream = -1;
+    if (ff->stream < 0) return openSoundOnly(std::move(ff));
+    if (!codec) return false;
     AVStream* st = ff->fmt->streams[ff->stream];
     ff->codec = avcodec_alloc_context3(codec);
     if (!ff->codec || avcodec_parameters_to_context(ff->codec, st->codecpar) < 0) return false;
@@ -479,6 +483,35 @@ bool VideoDecoder::open(Source read, int64_t total, const std::string& name) noe
         return false;
     }
     publish(at);
+    try {
+        thread_ = std::thread([this] { run(); });
+    } catch (...) {
+        ff_.reset();
+        return false;
+    }
+    return true;
+}
+
+// A file with sound and no pictures (a page's <audio>): played the same way, its sound
+// written kSoundAhead before it's heard, and no frame to show.
+bool VideoDecoder::openSoundOnly(std::unique_ptr<Ff> ff) noexcept {
+    if (ff->streaming) return false;
+    const AVCodec* acodec = nullptr;
+    const int as = av_find_best_stream(ff->fmt, AVMEDIA_TYPE_AUDIO, -1, -1, &acodec, 0);
+    if (as < 0 || !acodec || !openSound(*ff, ff->fmt, as, acodec)) return false;
+    AVStream* st = ff->fmt->streams[as];
+    ff->start = st->start_time != AV_NOPTS_VALUE ? static_cast<double>(st->start_time) * ff->aud_tb : 0;
+    if (ff->fmt->duration != AV_NOPTS_VALUE) duration_ = static_cast<double>(ff->fmt->duration) / AV_TIME_BASE;
+    else if (st->duration != AV_NOPTS_VALUE) duration_ = static_cast<double>(st->duration) * ff->aud_tb;
+    ff->pkt = av_packet_alloc();
+    if (!ff->pkt) return false;
+    ff_ = std::move(ff);
+    double at = 0;
+    if (!next(at)) {   // (something of it decodes)
+        ff_.reset();
+        return false;
+    }
+    rewind();
     try {
         thread_ = std::thread([this] { run(); });
     } catch (...) {
@@ -594,6 +627,25 @@ void VideoDecoder::readSubtitle() noexcept {
 
 bool VideoDecoder::next(double& at, bool with_audio) noexcept {
     Ff& f = *ff_;
+    if (!f.codec) {   // sound only: a piece of sound is its "frame"
+        if (!f.aud || !f.aud_frame) return false;
+        for (;;) {
+            const int got = avcodec_receive_frame(f.aud, f.aud_frame);
+            if (got == 0) break;
+            if (got != AVERROR(EAGAIN)) return false;
+            if (av_read_frame(f.fmt, f.pkt) < 0) {
+                avcodec_send_packet(f.aud, nullptr);
+                continue;
+            }
+            if (f.pkt->stream_index == f.aud_stream) avcodec_send_packet(f.aud, f.pkt);
+            av_packet_unref(f.pkt);
+        }
+        const int64_t ts = f.aud_frame->best_effort_timestamp;
+        at = ts != AV_NOPTS_VALUE ? std::max(0.0, static_cast<double>(ts) * f.aud_tb - f.start) : position_.load();
+        if (with_audio) writeAudio();
+        av_frame_unref(f.aud_frame);
+        return true;
+    }
     av_frame_unref(f.frame);
     for (;;) {
         const int got = avcodec_receive_frame(f.codec, f.frame);
@@ -625,6 +677,11 @@ bool VideoDecoder::next(double& at, bool with_audio) noexcept {
 // That frame, shown: what frame() gives from now on.
 void VideoDecoder::publish(double at) noexcept {
     Ff& f = *ff_;
+    if (!f.codec) {   // sound only: the time, and no picture
+        position_ = at;
+        if (on_frame) on_frame();
+        return;
+    }
     // (Adaptive streaming changes size as it goes: a scaler for what this one is.)
     if (!f.scaleFrom(f.frame->width, f.frame->height, f.frame->format)) return;
     std::vector<uint8_t> out(static_cast<size_t>(f.out_w) * f.out_h * 4);
@@ -649,7 +706,7 @@ void VideoDecoder::publish(double at) noexcept {
 // Back to the start of the file.
 void VideoDecoder::rewind() noexcept {
     if (ff_->streaming || av_seek_frame(ff_->fmt, -1, static_cast<int64_t>(ff_->start * AV_TIME_BASE), AVSEEK_FLAG_BACKWARD) < 0) return;
-    avcodec_flush_buffers(ff_->codec);
+    if (ff_->codec) avcodec_flush_buffers(ff_->codec);
     if (ff_->aud) avcodec_flush_buffers(ff_->aud);
 }
 
@@ -663,7 +720,7 @@ void VideoDecoder::run() noexcept {
     while (!quit_.load()) {
         if (const double to = seek_to_.exchange(-1); to >= 0) {
             if (!f.streaming && av_seek_frame(f.fmt, -1, static_cast<int64_t>((to + f.start) * AV_TIME_BASE), AVSEEK_FLAG_BACKWARD) >= 0) {
-                avcodec_flush_buffers(f.codec);
+                if (f.codec) avcodec_flush_buffers(f.codec);
                 if (f.aud) avcodec_flush_buffers(f.aud);
             }
             // A stream: read again from the fragment with that time (it may wait for the page
@@ -726,7 +783,7 @@ void VideoDecoder::run() noexcept {
                 // was read before the sound was wanted went unheard; a file often has the
                 // sound for a stretch ahead of its pictures).
                 if (!f.streaming && av_seek_frame(f.fmt, -1, static_cast<int64_t>((pts_start + f.start) * AV_TIME_BASE), AVSEEK_FLAG_BACKWARD) >= 0) {
-                    avcodec_flush_buffers(f.codec);
+                    if (f.codec) avcodec_flush_buffers(f.codec);
                     if (f.aud) avcodec_flush_buffers(f.aud);
                 }
                 double at = 0;
@@ -757,10 +814,12 @@ void VideoDecoder::run() noexcept {
         }
         // Wait until it's due (one that's late is shown at once): by the sound being played,
         // when there's sound (unless it isn't moving: no device), else by the clock.
-        const double due = std::max(0.0, at - pts_start) / rate_.load();
+        // (Sound alone is read that much before it's heard, to be in the ring in time.)
+        const double ahead = f.codec ? 0.0 : kSoundAhead;
+        const double due = std::max(0.0, at - ahead - pts_start) / rate_.load();
         const auto when = wall_start + std::chrono::duration_cast<clock::duration>(std::chrono::duration<double>(due));
         if (audio_clock_) {
-            const uint64_t target = audio_base_ + static_cast<uint64_t>(std::max(0.0, at - pts_start_) / play_rate_ * kRate) * 2;
+            const uint64_t target = audio_base_ + static_cast<uint64_t>(std::max(0.0, at - ahead - pts_start_) / play_rate_ * kRate) * 2;
             while (!quit_.load() && seek_to_.load() < 0 && playing_.load() && !resync_.load()) {
                 const uint64_t p = played();
                 if (p >= target) break;
@@ -777,7 +836,7 @@ void VideoDecoder::run() noexcept {
         if (!audio_clock_)
             while (!quit_.load() && clock::now() < when && seek_to_.load() < 0 && playing_.load())
                 std::this_thread::sleep_for(std::min<clock::duration>(when - clock::now(), std::chrono::milliseconds(20)));
-        if (seek_to_.load() < 0) publish(at);
+        if (seek_to_.load() < 0) publish(std::max(pts_start, at - ahead));
     }
 }
 
