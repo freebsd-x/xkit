@@ -4,6 +4,7 @@
 #include "xkit/dialog.h"
 #include "xkit/app_settings.h"
 #include "xkit/application.h"
+#include "xkit/focus_place.h"
 #include "xkit/overlay.h"
 #include "xkit/fetch.h"
 #include <sys/socket.h>
@@ -67,6 +68,20 @@ namespace fbx::xkit {
 static std::shared_ptr<Element> g_focused_element = nullptr;
 static std::weak_ptr<RenderNode>  g_pressed_node;     // what was pressed last, in case Tab comes next
 static std::weak_ptr<RenderNode>  g_root_node;        // the window's render tree (for focus moves)
+// Where the keyboard is, kept for when a list is made anew and the control that had it goes:
+// what's of the same name takes it, or else Tab goes on from what's in its place.
+struct Place {
+    std::weak_ptr<Element> el;
+    bool pressed = false;                            // by mouse or finger: only where Tab goes on from
+    std::vector<focus_place::Stop> stops;            // all there were, and which of them it is
+    size_t at = 0;
+    std::optional<std::chrono::steady_clock::time_point> gone;
+};
+static Place g_place;
+static bool g_returning = false;                     // (what had the keyboard has it again: not said twice)
+// Enter or Space is held and the control it pressed is another now: what it repeats isn't for that one.
+static bool g_pressing = false, g_moved_in_press = false;
+
 static std::function<void()>      g_frame_cb;         // XApplication::setOnFrame
 static std::mutex                         g_post_mu;  // XApplication::post queue
 static std::vector<std::function<void()>> g_posted;
@@ -389,11 +404,11 @@ void XApplication::requestFocus(std::shared_ptr<Element> element) noexcept {
     const bool again = element && element == g_focused_element;
     g_focused_element = element;
     if (!element) setFocusRing(nullptr);          // (the ring stayed round what had it)
-    if (element) g_pressed_node.reset();          // (the later of the two is where Tab goes on from)
+    if (element) { g_pressed_node.reset(); g_place.pressed = false; }   // (the later of the two is where Tab goes on from)
     if (element && !again) element->onFocused();
     // Auto-announce the focused element for screen readers, phrased the way a
     // screen reader speaks ("Save, button" / "Wi-Fi, switch, on").
-    if (element && !again) {
+    if (element && !again && !g_returning) {
         auto tree = element->getSemanticTree();
         // No name of its own (or only a generic one — "Switch", "Text field"):
         // use the text around it.
@@ -519,6 +534,38 @@ static void collectFocusable(const RenderNode& n, std::vector<std::shared_ptr<El
     for (const auto& c : n.children()) collectFocusable(*c, out);
 }
 
+static focus_place::Stop stopOf(const std::shared_ptr<Element>& el) {
+    const auto node = el->getRenderNode();
+    const SemanticNode what = el->getSemanticTree();
+    const Offset o = node->getAbsoluteOffset();
+    const Size sz = node->getSize();
+    return {what.role, what.label, o.x_, o.y_, sz.width_, sz.height_};
+}
+static std::vector<focus_place::Stop> stopsOf(const std::vector<std::shared_ptr<Element>>& els) {
+    std::vector<focus_place::Stop> out;
+    for (const auto& el : els) out.push_back(stopOf(el));
+    return out;
+}
+
+// `el` is where it is. (Not in a menu or a question over the window: they go, and it's behind them.)
+static void keepPlace(const RenderNode& root, const std::shared_ptr<Element>& el, bool pressed) {
+    if (!el || root.children().empty() || !isShownIn(*root.children()[0], el->getRenderNode())) return;
+    std::vector<std::shared_ptr<Element>> els;
+    collectFocusable(*root.children()[0], els);
+    const auto it = std::find(els.begin(), els.end(), el);
+    if (it == els.end()) return;
+    g_place = {el, pressed, stopsOf(els), static_cast<size_t>(it - els.begin()), std::nullopt};
+}
+
+// Where Tab goes on from when what had the place is gone, if the page is the same still.
+static std::optional<size_t> placeAmong(const RenderNode& root, const std::vector<std::shared_ptr<Element>>& stops) {
+    if (g_place.stops.empty()) return std::nullopt;
+    if (const auto el = g_place.el.lock(); el && isShownIn(root, el->getRenderNode())) return std::nullopt;
+    const auto now = stopsOf(stops);
+    if (!focus_place::samePage(g_place.stops, g_place.at, now)) return std::nullopt;
+    return focus_place::nearest(g_place.stops[g_place.at], now);
+}
+
 static void setFocusRing(const std::shared_ptr<Element>& el) {
     if (auto old = g_ring_node.lock()) old->setFocusRing(false);
     g_ring_node.reset();
@@ -558,6 +605,37 @@ static Asked asked() {
     if (top < 0) return {};
     const auto el = elementOf(over[static_cast<size_t>(top)].content);
     return {true, el ? el->getRenderNode() : nullptr};
+}
+
+// After each layout: where the keyboard is is kept, and if what had it is gone, what's now of
+// that name has it. (A field isn't given it back: its text and caret are the app's to put back.)
+static void followPlace(const RenderNode& root) {
+    const auto el = g_focused_element;
+    if (!el) return;
+    if (isShownIn(root, el->getRenderNode())) {
+        if (!g_place.pressed && g_place.el.lock() != el) keepPlace(root, el, false);
+        g_place.gone.reset();
+        return;
+    }
+    const auto node = el->getRenderNode();
+    if (g_place.pressed || g_place.stops.empty() || g_place.el.lock() != el || !node ||
+        node->cursor() != CursorShape::Pointer || g_ring_node.lock() != node || asked().any) return;
+    // (The new list may come a little later, from a service. Not much later: the user's elsewhere.)
+    const auto now = std::chrono::steady_clock::now();
+    if (!g_place.gone) g_place.gone = now;
+    if (now - *g_place.gone > std::chrono::seconds(2)) return;
+    std::vector<std::shared_ptr<Element>> els;
+    collectFocusable(root, els);
+    const auto stops = stopsOf(els);
+    if (!focus_place::samePage(g_place.stops, g_place.at, stops)) return;
+    const auto it = focus_place::same(g_place.stops[g_place.at], stops);
+    if (!it) return;
+    g_returning = true;
+    XApplication::requestFocus(els[*it]);
+    g_returning = false;
+    setFocusRing(els[*it]);
+    keepPlace(root, els[*it], false);
+    g_moved_in_press = g_pressing;
 }
 
 // A click at the centre of `el` (press + release, left button).
@@ -602,6 +680,8 @@ static void focusElement(const std::shared_ptr<Element>& el) {
 static void pressedAt(const std::shared_ptr<RenderNode>& root, Offset at) {
     setFocusRing(nullptr);
     g_pressed_node = root ? root->hitTest(at) : nullptr;
+    for (auto n = g_pressed_node.lock(); n; n = n->parent())
+        if (isControl(*n)) { keepPlace(*root, n->getOwnerElement(), true); break; }
 }
 
 // Move keyboard focus to the next / previous control under `root`.
@@ -620,9 +700,13 @@ static void moveFocusFrom(const RenderNode& root, bool forward) {
     auto it = stops.end();
     for (auto n = g_pressed_node.lock(); n && it == stops.end(); n = n->parent())
         it = std::find_if(stops.begin(), stops.end(), [&](const auto& el) { return el->getRenderNode() == n; });
-    if (it == stops.end()) it = std::find(stops.begin(), stops.end(), XApplication::getFocusedElement());
+    std::optional<size_t> place;                     // what's now where the one that's gone was
+    if (it == stops.end() && g_place.pressed) place = placeAmong(root, stops);
+    if (it == stops.end() && !place) it = std::find(stops.begin(), stops.end(), XApplication::getFocusedElement());
+    if (it == stops.end() && !place) place = placeAmong(root, stops);
     size_t i;
-    if (it == stops.end()) i = forward ? 0 : stops.size() - 1;
+    if (place) i = forward ? *place : (*place + stops.size() - 1) % stops.size();
+    else if (it == stops.end()) i = forward ? 0 : stops.size() - 1;
     else {
         const size_t at = static_cast<size_t>(it - stops.begin());
         i = forward ? (at + 1) % stops.size() : (at + stops.size() - 1) % stops.size();
@@ -702,8 +786,9 @@ static bool handleScrollKeys(const shared::InputMessage& in, RenderNode& root,
 
 // Handle Tab / Shift+Tab / Enter / Space / Esc. True if consumed.
 static bool handleFocusKeys(const shared::InputMessage& in, const RenderNode& root) {
-    if (in.type_ != shared::InputEventType::KeyPress || in.value_b_ == 0) return false;
     constexpr int kTab = 15, kEnter = 28, kSpace = 57, kKpEnter = 96;
+    if (in.type_ == shared::InputEventType::KeyPress && in.value_b_ != 2) g_pressing = g_moved_in_press = false;   // (not a repeat)
+    if (in.type_ != shared::InputEventType::KeyPress || in.value_b_ == 0) return false;
     const bool shift = (in.modifiers_ & 1u) != 0;
     if (in.value_a_ == 1) {                       // Esc closes a menu or the like; a dialog wants an answer
         auto& over = OverlayManager::instance();
@@ -733,6 +818,9 @@ static bool handleFocusKeys(const shared::InputMessage& in, const RenderNode& ro
         const auto question = asked();
         if (node && node->cursor() == CursorShape::Pointer && g_ring_node.lock() == node &&
             isShownIn(root, node) && (!question.any || (question.node && isShownIn(*question.node, node)))) {
+            if (g_moved_in_press) return true;
+            g_pressing = true;
+            keepPlace(root, cur, false);             // (what it does may make this list anew)
             clickElement(cur);
             return true;
         }
@@ -2061,6 +2149,7 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
         g_root_node = root_node;
         root_element->syncState();
         (void)root_node->layout(c);
+        followPlace(*root_node);
         t_layout = Clock::now();
 
         {

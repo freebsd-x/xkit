@@ -2514,11 +2514,15 @@ Nothing yet. Say “Remember …” (“… 기억해 줘”) and it's kept here
 Couldn't save what it remembers.=기억한 것을 저장할 수 없었어요.
 Forget: {0}=삭제: {0}
 Forget everything=모두 삭제
+Forget everything?=기억한 것을 모두 삭제할까요?
+What the Assistant remembers will be gone for good.=어시스턴트가 기억한 것이 영구히 사라져요.
 Chats=대화
 No chats yet. They're kept here, on this computer only.=아직 대화가 없어요. 대화는 여기, 이 컴퓨터에만 보관돼요.
 Open: {0}=열기: {0}
 Delete: {0}=삭제: {0}
 Delete all chats=모든 대화 삭제
+Delete all chats?=모든 대화를 삭제할까요?
+All of them will be gone for good.=대화가 모두 영구히 사라져요.
 {0} bytes={0}바이트
 {0} byte={0}바이트
 Let the Assistant {0}?=어시스턴트가 {0}?
