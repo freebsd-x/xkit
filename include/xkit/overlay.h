@@ -25,6 +25,8 @@ struct OverlaySpec {
                                                 //   receives clicks, never click-dismissed
     bool                    stays = false;      // a question that waits for its answer: neither a click
                                                 //   beside it nor another window closes it (no scrim)
+    bool                    escapes = false;    // Esc closes it, as its Cancel would (a question's own
+                                                //   Esc is nobody's: it wants an answer)
     bool                    menu = false;       // a list to choose from: the arrows, Enter, Tab and Esc
                                                 //   are its while it's up (application.h, menuKey)
     std::shared_ptr<Widget> chosen;             // its row that's chosen now, for the arrows to go on from

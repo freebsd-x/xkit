@@ -224,6 +224,7 @@ static std::string nearestLabel(const RenderNode& node) {
 
 static void moveFocusFrom(const RenderNode& root, bool forward);   // keyboard focus traversal, below
 static void focusElement(const std::shared_ptr<Element>& el);
+static void setFocusRing(const std::shared_ptr<Element>& el);
 
 void XApplication::setOnFrame(std::function<void()> cb) noexcept { g_frame_cb = std::move(cb); }
 
@@ -386,6 +387,7 @@ void XApplication::requestFocus(std::shared_ptr<Element> element) noexcept {
     // said once, or the screen reader starts it over.
     const bool again = element && element == g_focused_element;
     g_focused_element = element;
+    if (!element) setFocusRing(nullptr);          // (the ring stayed round what had it)
     if (element) g_pressed_node.reset();          // (the later of the two is where Tab goes on from)
     if (element && !again) element->onFocused();
     // Auto-announce the focused element for screen readers, phrased the way a
@@ -698,7 +700,7 @@ static bool handleFocusKeys(const shared::InputMessage& in, const RenderNode& ro
         auto& over = OverlayManager::instance();
         for (auto it = over.overlays().rbegin(); it != over.overlays().rend(); ++it) {
             if (!it->interactive) continue;
-            if (it->modal || it->stays) return false;
+            if ((it->modal || it->stays) && !it->escapes) return false;
             over.dismiss(it->id);
             XApplication::requestFrame();
             return true;
