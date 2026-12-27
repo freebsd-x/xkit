@@ -109,9 +109,50 @@ trust.
 Read the template's [`src/main.cc`](../template/src/main.cc) alongside this
 section.
 
-**Widgets.** You build a tree of widgets once and keep it. Changing a widget
-(its text, whether it is shown, its children) shows on the next frame.
-Layout is flex: `FlexColumn` and `FlexRow`, with `Spacer`, padding,
+**The screen, from the state.** An app says what its screen *is* for what it
+knows, and the toolkit works out what changed, as in Flutter. That's a
+`Component` (`xkit/component.h`): its members are the state, `build()` returns
+the tree, and `setState()` changes the state and has `build()` called again
+before the next frame.
+
+```cpp
+#include <xkit/component.h>
+#include <xkit/ui.h>
+using namespace fbx::xkit;
+using namespace fbx::xkit::ui;
+
+class Counter : public Component {
+    int n_ = 0;
+    std::shared_ptr<Widget> build() override {
+        return Column{
+            Text("Pressed " + std::to_string(n_), TextRole::Title),
+            Row{ Button("Add one", [this] { setState([this] { ++n_; }); }),
+                 Button("Clear", [this] { setState([this] { n_ = 0; }); }).enabled(n_ > 0) }.gap(8),
+            when(n_ >= 10, Text("That's a lot")),
+        }.padding(16).gap(12);
+    }
+};
+```
+
+What the user is doing stays: the keyboard's focus, the caret, half-typed text
+and how far a list is scrolled, because an element goes on as the one at its
+place if it has the same type and key. So give each of a list's rows a key:
+`each(notes_, [](const Note& n) { return Text(n.title).key(n.id); })`. A child
+that's there only sometimes goes in `when(…)`, which keeps its place. A
+canvas, a video or a drawing surface is kept in a member and returned again.
+
+`xkit/ui.h` is the short way to write a tree: `Column`, `Row`, `Stack`,
+`Scroll`, `Text`, `Button`, `Field`, `Switch`, `Checkbox`, `Slider`, `Image`,
+`Space`, `Fill`, and after any of them `.padding()`, `.gap()`, `.grow()`,
+`.size()`, `.margin()`, `.main()`, `.cross()`, `.key()`, `.enabled()`,
+`.visible()`, `.label()`. Each is the widget with the long name (`Column` is a
+`FlexColumn`), so they mix: wrap a widget with no short name in `of(…)` to
+write the same after it, and use `.with([](auto& w) { … })` for what only that
+widget has.
+
+**By hand.** You can also build a tree of widgets once, keep it and change it
+(`label->setText(…)`); it shows on the next frame. Older apps are written so.
+Layout is flex either way: `FlexColumn` and `FlexRow`, with `Spacer`, padding,
 `setFlexGrow` and fixed sizes. The headers in `xkit/widget.h` and the other
 `xkit/*.h` files are the reference.
 
