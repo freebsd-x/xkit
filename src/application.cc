@@ -1652,10 +1652,44 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
         return true;
     };
 
+    // FBX_FRAME_STATS=1: once a second, how many frames were sent, how many areas each said
+    // had changed and how much of the window those were (for finding what an app redraws).
+    struct FrameStats {
+        bool on = std::getenv("FBX_FRAME_STATS") != nullptr;
+        std::chrono::steady_clock::time_point since = std::chrono::steady_clock::now();
+        int frames = 0, areas = 0, most_areas = 0, nothing = 0, large = 0;
+        double share = 0, most = 0, draw_ms = 0;
+        void add(size_t n, double part, double ms) {
+            ++frames;
+            areas += static_cast<int>(n);
+            most_areas = std::max(most_areas, static_cast<int>(n));
+            nothing += part <= 0;
+            large += part > 0.5;
+            share += part;
+            most = std::max(most, part);
+            draw_ms += ms;
+            const auto now = std::chrono::steady_clock::now();
+            const double s = std::chrono::duration<double>(now - since).count();
+            if (s < 1) return;
+            std::fprintf(stderr, "[frames] %.1f s: %d frames, %.1f areas each (at most %d), %.1f%% of the window each (at most %.1f%%); %d of more than half, %d of nothing; drawn in %.0f ms\n",
+                         s, frames, static_cast<double>(areas) / frames, most_areas, 100 * share / frames, 100 * most, large, nothing, draw_ms);
+            *this = {};
+        }
+    } frame_stats;
+
     // Render and export a frame.
     const auto present = [&](const std::shared_ptr<RenderNode>& root_node) {
+        const auto paint_from = std::chrono::steady_clock::now();
         auto frame = renderer.paint(root_node);
         auto dmabuf_fd = frame.exportDmabuf();
+        if (frame_stats.on && renderer.window_w_ && renderer.window_h_) {
+            const double all = static_cast<double>(renderer.window_w_) * renderer.window_h_;
+            double changed = 0;
+            for (const RenderResult::Area& a : frame.areas_) changed += static_cast<double>(a.width) * a.height;
+            if (frame.areas_.empty()) changed = static_cast<double>(frame.damage_width_) * frame.damage_height_;
+            frame_stats.add(frame.areas_.empty() ? (changed > 0 ? 1 : 0) : frame.areas_.size(), changed / all,
+                            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - paint_from).count());
+        }
 
         if (dmabuf_fd.isValid()) {
             for (const RenderResult::Area& a : frame.areas_) {
