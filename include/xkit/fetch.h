@@ -53,6 +53,11 @@ WebFetchResult fetchWebBlocking(const std::string& url,
 // page's own site's files.
 WebFetchResult fetchWebBlocking(const std::string& url, bool cookies,
                                 std::chrono::milliseconds timeout = std::chrono::seconds(60)) noexcept;
+// A page's file (a script, style sheet, picture or font): the same, but it may come from
+// those kept between visits, and be kept, as its server allows (kFetchKeep). `referrer`:
+// the Referer it's sent with, if any.
+WebFetchResult fetchFileBlocking(const std::string& url, bool cookies, const std::string& referrer = {},
+                                 std::chrono::milliseconds timeout = std::chrono::seconds(60)) noexcept;
 // A form's POST, the same way, cookies with it: `content_type` is one a form sends (form-urlencoded,
 // multipart/form-data or text/plain). The answer is followed like any page's.
 WebFetchResult postWebBlocking(const std::string& url, const std::string& content_type, const std::string& body,
@@ -78,6 +83,8 @@ void startDownload(const std::string& url, const std::string& name, bool cookies
                    std::function<void(std::optional<DownloadInfo>)> done, bool ask = false) noexcept;
 // Every site's cookies forgotten (the Browser's settings). `done(ok)` on the UI thread.
 void clearCookies(std::function<void(bool)> done) noexcept;
+// The pages' files kept between visits removed (the same).
+void clearKeptFiles(std::function<void(bool)> done) noexcept;
 void listDownloads(std::function<void(std::vector<DownloadInfo>)> done) noexcept;
 void cancelDownload(uint32_t id) noexcept;
 // The finished file opened with its app (`file`), or the Downloads folder in Files.

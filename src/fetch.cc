@@ -222,7 +222,7 @@ void fetch(const std::string& url, std::function<void(FetchResult)> done) noexce
 namespace {
 
 WebFetchResult webBlocking(const std::string& url, std::optional<std::string> post, std::chrono::milliseconds timeout, bool cookies = false,
-                           bool script = false, bool navigate = false) noexcept {
+                           bool script = false, bool navigate = false, bool keep = false) noexcept {
     WebFetchResult out;
     // On the UI thread only through the channel, answered on a thread of its own (the
     // window's connection would be waiting on this thread).
@@ -231,7 +231,7 @@ WebFetchResult webBlocking(const std::string& url, std::optional<std::string> po
     auto promise = std::make_shared<std::promise<FetchResult>>();
     auto future = promise->get_future();
     const uint32_t flags = shared::kFetchWeb | (cookies ? shared::kFetchCookies : 0u) | (script ? shared::kFetchScript : 0u) |
-                           (navigate ? shared::kFetchNavigate : 0u);
+                           (navigate ? shared::kFetchNavigate : 0u) | (keep ? shared::kFetchKeep : 0u);
     bool sent = false;
     if (FetchChannel* channel = g_channel.load()) {
         shared::FetchRequest req{};
@@ -446,6 +446,12 @@ void clearCookies(std::function<void(bool)> done) noexcept {
     });
 }
 
+void clearKeptFiles(std::function<void(bool)> done) noexcept {
+    downloadCall(shared::FetchOpcode::ClearKept, {}, std::nullopt, [done = std::move(done)](FetchResult r) {
+        if (done) done(r.ok());
+    });
+}
+
 void cancelDownload(uint32_t id) noexcept {
     shared::FetchRequest req{};
     req.flags_ = id;
@@ -457,6 +463,12 @@ void openDownload(uint32_t id, bool file) noexcept {
     req.flags_ = id;
     req.url_[0] = file ? shared::kDownloadOpenFile : '\0';
     downloadCall(shared::FetchOpcode::DownloadOpen, req, std::nullopt, nullptr);
+}
+
+WebFetchResult fetchFileBlocking(const std::string& url, bool cookies, const std::string& referrer, std::chrono::milliseconds timeout) noexcept {
+    if (referrer.empty()) return webBlocking(url, std::nullopt, timeout, cookies, false, false, true);
+    if (url.find('\n') != std::string::npos || referrer.find_first_of("\r\n") != std::string::npos) return {};
+    return webBlocking(url, "GET\n" + url + "\nReferer: " + referrer + "\n\n", timeout, cookies, true, false, true);
 }
 
 WebFetchResult postWebBlocking(const std::string& url, const std::string& content_type, const std::string& body,
