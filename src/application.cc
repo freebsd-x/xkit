@@ -623,6 +623,13 @@ static Asked asked() {
 
 // After each layout: where the keyboard is is kept, and if what had it is gone, what's now of
 // that name has it. (A field isn't given it back: its text and caret are the app's to put back.)
+static bool isIn(const RenderNode& root, std::shared_ptr<RenderNode> node) {      // (hidden or not)
+    for (; node && node.get() != &root; node = node->parent()) {
+        const auto in = node->parent();
+        if (!in || std::find(in->children().begin(), in->children().end(), node) == in->children().end()) return false;
+    }
+    return node != nullptr;
+}
 static void followPlace(const RenderNode& root) {
     const auto el = g_focused_element;
     if (!el) return;
@@ -632,6 +639,8 @@ static void followPlace(const RenderNode& root) {
         return;
     }
     const auto node = el->getRenderNode();
+    // A field that has gone with its form hears no more keys: an Enter would send it again.
+    if (node && node->cursor() == CursorShape::Text && !isIn(root, node)) return XApplication::requestFocus(nullptr);
     if (g_place.pressed || g_place.stops.empty() || g_place.el.lock() != el || !node ||
         node->cursor() != CursorShape::Pointer || g_ring_node.lock() != node || asked().any) return;
     // (The new list may come a little later, from a service. Not much later: the user's elsewhere.)
@@ -903,8 +912,6 @@ static bool handleFocusKeys(const shared::InputMessage& in, const RenderNode& ro
     if (in.value_a_ == kEnter || in.value_a_ == kKpEnter || in.value_a_ == kSpace) {
         auto cur = XApplication::getFocusedElement();
         auto node = cur && !cur->takesEnter() ? cur->getRenderNode() : nullptr;
-        // (Held since it pressed something: not typed into a field that has the keyboard by now.)
-        if (!node && g_pressing && in.value_b_ == 2) return true;
         // Text fields take Enter/Space themselves; activate buttons, switches…
         // (Only what's there to be seen: not a panel's that has closed, nor what a question is over.)
         const auto question = asked();
@@ -916,6 +923,8 @@ static bool handleFocusKeys(const shared::InputMessage& in, const RenderNode& ro
             clickElement(cur);
             return true;
         }
+        // (Held since it pressed something: not typed into a field that has the keyboard by now.)
+        if (g_pressing && in.value_b_ == 2) return true;
     }
     return false;
 }
