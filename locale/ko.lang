@@ -2135,6 +2135,7 @@ Where you are couldn't be found out.=위치를 알아내지 못했습니다.
 Roughly here: by this internet connection's address (ip-api.com), which can be a town or two off.=대략 이곳입니다. 인터넷 주소(ip-api.com)로 찾은 위치라 한두 동네쯤 차이 날 수 있습니다.
 Roughly here, near {0}: by this internet connection's address (ip-api.com), which can be a town or two off.=대략 {0} 근처입니다. 인터넷 주소(ip-api.com)로 찾은 위치라 한두 동네쯤 차이 날 수 있습니다.
 Click the map, point after point.=지도를 차례로 눌러 지점을 찍으세요.
+Or by the arrow keys and Enter.=화살표 키와 Enter로도 찍을 수 있습니다.
 In straight lines, not along roads.=길을 따라서가 아닌 직선거리입니다.
 Start Again=다시 시작
 This place=이 장소

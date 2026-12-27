@@ -604,9 +604,17 @@ static void pressedAt(const std::shared_ptr<RenderNode>& root, Offset at) {
 }
 
 // Move keyboard focus to the next / previous control under `root`.
+static std::weak_ptr<Widget> g_tab_first;
+void XApplication::setTabFirst(const std::shared_ptr<Widget>& widget) noexcept { g_tab_first = widget; }
+
 static void moveFocusFrom(const RenderNode& root, bool forward) {
     std::vector<std::shared_ptr<Element>> stops;
     collectFocusable(root, stops);
+    if (const auto bar = elementOf(g_tab_first.lock()); bar && bar->getRenderNode())
+        std::stable_partition(stops.begin(), stops.end(), [&](const auto& el) {
+            for (auto n = el->getRenderNode(); n; n = n->parent()) if (n == bar->getRenderNode()) return true;
+            return false;
+        });
     if (stops.empty()) return;
     auto it = stops.end();
     for (auto n = g_pressed_node.lock(); n && it == stops.end(); n = n->parent())
