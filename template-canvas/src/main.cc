@@ -1,19 +1,23 @@
 // Board: a small FreeBSD-X app that draws for itself, to start a game, a moving
 // chart or a drawing tool from. It shows: a canvas (xkit/canvas.h) drawn with a
 // Painter, redrawn every frame while things move, drawn by the graphics card
-// where there is one, and told where the pointer is.
+// where there is one, and told where the pointer is; and beside it a screen described
+// from the app's state (xkit/ui.h).
 
 #include <xkit/application.h>
 #include <xkit/canvas.h>
+#include <xkit/component.h>
 #include <xkit/theme.h>
-#include <xkit/widget.h>
+#include <xkit/ui.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <memory>
 #include <vector>
 
 using namespace fbx::xkit;
+using namespace fbx::xkit::ui;
 
 namespace {
 
@@ -54,45 +58,59 @@ struct Board {
 
 }  // namespace
 
+// The app's window. The canvas is kept, not made again each time build() says the screen:
+// what's drawn on it is the board's, and redraw() is all it needs to be told.
+class Screen : public Component {
+public:
+    Screen() {
+        canvas_ = std::make_shared<CanvasWidget>([this](Painter& p, float w, float h) { board_.draw(p, w, h); });
+        canvas_->setOnCard(true);   // by the graphics card, where prepareCard() below found one
+        // A screen reader sees one picture: say what it is.
+        canvas_->setAccessibilityLabel("A board of moving balls");
+        canvas_->setOnPointer([this](float x, float y, bool over) {
+            board_.pointer_x = over ? x : -1, board_.pointer_y = over ? y : -1;
+            canvas_->redraw();      // (while it stands still too)
+        });
+    }
+
+    // Before each frame: the board a step on, and the canvas drawn again. Nothing moving,
+    // no frames asked for: the processor (and the battery) rest.
+    void frame() {
+        const auto now = std::chrono::steady_clock::now();
+        const float seconds = std::min(std::chrono::duration<float>(now - last_).count(), 0.1f);
+        last_ = now;
+        if (!board_.moving) return;
+        board_.step(seconds);
+        canvas_->redraw();          // (asks for the next frame)
+    }
+
+private:
+    Board board_;
+    std::shared_ptr<CanvasWidget> canvas_;
+    std::chrono::steady_clock::time_point last_ = std::chrono::steady_clock::now();
+
+    std::shared_ptr<Widget> build() override {
+        return Column{
+            of(canvas_).grow(),
+            Row{
+                Text("Moving"),
+                Switch(board_.moving, [this](bool on) {
+                    setState([&] { board_.moving = on; });
+                    canvas_->redraw();
+                }).label("Moving"),
+            }.padding(12).gap(8).cross(CrossAxisAlignment::Center),
+        };
+    }
+};
+
 int main() {
-    auto board = std::make_shared<Board>();
+    auto screen = std::make_shared<Screen>();
 
-    auto canvas = std::make_shared<CanvasWidget>([board](Painter& p, float w, float h) { board->draw(p, w, h); });
-    canvas->setFlexGrow(1);
-    canvas->setOnCard(true);   // by the graphics card, where prepareCard() below found one
-    // A screen reader sees one picture: say what it is.
-    canvas->setAccessibilityLabel("A board of moving balls");
-    canvas->setOnPointer([board, canvas](float x, float y, bool over) {
-        board->pointer_x = over ? x : -1, board->pointer_y = over ? y : -1;
-        canvas->redraw();      // (while it stands still too)
-    });
-
-    auto moving = std::make_shared<SwitchWidget>(true, [board, canvas](bool on) {
-        board->moving = on;
-        canvas->redraw();
-    });
-    moving->setAccessibilityLabel("Moving");
-    auto bar = std::make_shared<FlexRow>(std::vector<std::shared_ptr<Widget>>{
-        std::make_shared<TextWidget>("Moving", textSize(TextRole::Body)), std::make_shared<Spacer>(8, 1), moving});
-    bar->setCrossAxisAlignment(CrossAxisAlignment::Center);
-    bar->setPadding(12);
-
-    auto root = std::make_shared<FlexColumn>(std::vector<std::shared_ptr<Widget>>{canvas, bar});
-
-    return XApplication::Run(root, "/tmp/freebsdx.sock", false, false, [board, canvas](XBusClient&) {
+    return XApplication::Run(screen, "/tmp/freebsdx.sock", false, false, [screen](XBusClient&) {
         XApplication::setTitle("Board");
         // The graphics device is opened here, before the sandbox closes. False: no card,
         // and the processor draws; nothing else changes.
         (void)CanvasWidget::prepareCard();
-        // Every frame while it moves: the board a step on, and the canvas drawn again.
-        // Nothing moving, no frames asked for: the processor (and the battery) rest.
-        XApplication::setOnFrame([board, canvas, last = std::chrono::steady_clock::now()]() mutable {
-            const auto now = std::chrono::steady_clock::now();
-            const float seconds = std::min(std::chrono::duration<float>(now - last).count(), 0.1f);
-            last = now;
-            if (!board->moving) return;
-            board->step(seconds);
-            canvas->redraw();   // (asks for the next frame)
-        });
+        XApplication::setOnFrame([screen] { screen->frame(); });
     });
 }
