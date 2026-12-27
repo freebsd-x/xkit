@@ -13,7 +13,10 @@
 #include <cstring>
 #include <memory>
 
-namespace fbx::xkit { bool isShownIn(const RenderNode& root, std::shared_ptr<RenderNode> node) noexcept; }   // widget_internal.h
+namespace fbx::xkit {                                 // widget_internal.h
+bool isShownIn(const RenderNode& root, std::shared_ptr<RenderNode> node) noexcept;
+bool menuKey(const fbx::shared::InputMessage& in, const RenderNode& root) noexcept;
+}
 using namespace fbx::xkit;
 using overlay::Rect;
 using overlay::Point;
@@ -498,4 +501,84 @@ TEST(Slider, Keys) {
     w.slider->setDisabled(true);
     EXPECT_FALSE(key(106));
     EXPECT_FLOAT_EQ(0, w.slider->value());
+}
+
+// ── A menu by the keyboard ────────────────────────────────────────────────────
+
+struct MenuKeys : ::testing::Test {
+    Window w;
+    bool key(int code, uint32_t mods = 0) {
+        fbx::shared::InputMessage m{};
+        m.type_ = fbx::shared::InputEventType::KeyPress;
+        m.value_a_ = code; m.value_b_ = 1; m.modifiers_ = mods;
+        return menuKey(m, *w.el->getRenderNode());
+    }
+    static constexpr int kEsc = 1, kTab = 15, kEnter = 28, kUp = 103, kDown = 108, kHome = 102, kEnd = 107;
+};
+
+TEST_F(MenuKeys, TheArrowsGoThroughItAndEnterChooses) {
+    EXPECT_FALSE(key(kDown)) << "no menu: not its keys";
+    std::string did;
+    auto open = [&] {
+        did.clear();
+        Menu::showAt(10, 10, {{"Cut", [&] { did += "cut"; }}, {.label = "Copy", .on_tap = [&] { did += "copy"; }, .disabled = true},
+                              MenuItem::sep(), {"Paste", [&] { did += "paste"; }}});
+        w.frame();
+    };
+    const auto before = XApplication::getFocusedElement();
+    open();
+    EXPECT_TRUE(key(kEnter));
+    EXPECT_EQ("", did) << "nothing's chosen yet";
+    EXPECT_EQ(1u, OverlayManager::instance().count());
+    EXPECT_TRUE(key(kDown));
+    EXPECT_TRUE(key(kDown));                                       // (over the one that can't be)
+    EXPECT_TRUE(key(kEnter));
+    EXPECT_EQ("paste", did);
+    EXPECT_TRUE(OverlayManager::instance().empty());
+    w.frame();
+    EXPECT_FALSE(key(kEnter));
+    open();
+    EXPECT_TRUE(key(kUp));                                         // from below
+    EXPECT_TRUE(key(kTab));                                        // round
+    EXPECT_TRUE(key(kEnter));
+    EXPECT_EQ("cut", did);
+    open();
+    EXPECT_TRUE(key(kEnd));
+    EXPECT_TRUE(key(kTab, 1));
+    EXPECT_TRUE(key(57));
+    EXPECT_EQ("cut", did);
+    open();
+    EXPECT_FALSE(key(kDown, 2)) << "Ctrl: a shortcut";
+    EXPECT_FALSE(key(30)) << "a letter";
+    EXPECT_TRUE(key(kEsc));
+    EXPECT_TRUE(OverlayManager::instance().empty());
+    EXPECT_EQ("", did);
+    EXPECT_EQ(before, XApplication::getFocusedElement());
+}
+
+TEST_F(MenuKeys, OtherThingsOverTheWindowKeepTheirs) {
+    (void)Dialog::alert("One", "");
+    w.frame();
+    EXPECT_FALSE(key(kDown));
+    EXPECT_FALSE(key(kEsc));
+}
+
+TEST_F(MenuKeys, AListGoesOnFromWhatsChosen) {
+    int told = -1;
+    auto list = std::make_shared<DropdownWidget>(std::vector<std::string>{"One", "Two", "Three"}, 1, [&](int i) { told = i; });
+    auto el = std::make_shared<OverlayHostWidget>(std::make_shared<FlexColumn>(std::vector<std::shared_ptr<Widget>>{list}))->createElement();
+    el->mount(nullptr);
+    w.el = el;
+    w.frame();
+    fbx::shared::InputMessage press{};
+    press.type_ = fbx::shared::InputEventType::MouseButton;
+    press.char_value_ = 1;
+    (void)el->getRenderNode()->children().front()->children().front()->getOwnerElement()->handleEvent(press);
+    ASSERT_EQ(1u, OverlayManager::instance().count());
+    w.frame();
+    EXPECT_TRUE(key(kDown));
+    EXPECT_TRUE(key(kEnter));
+    EXPECT_EQ(2, told);
+    EXPECT_EQ(2, list->selected());
+    EXPECT_TRUE(OverlayManager::instance().empty());
 }

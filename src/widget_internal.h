@@ -69,6 +69,9 @@ struct KeyboardPlace { std::weak_ptr<Element> at; bool ring = false; };
 KeyboardPlace keyboardPlace() noexcept;
 void leaveKeyboard() noexcept;                       // nothing has it
 void backToKeyboard(const KeyboardPlace& place) noexcept;
+// A key while a menu is up, for the row it's on, lit as under the pointer: true if it was the
+// menu's. Nothing behind it hears those (what has the keyboard keeps it, for after).
+bool menuKey(const shared::InputMessage& in, const RenderNode& root) noexcept;
 // Whether `node` is in the tree under `root`, and nothing it's in is hidden. (One taken out still
 // knows what it was in.)
 bool isShownIn(const RenderNode& root, std::shared_ptr<RenderNode> node) noexcept;

@@ -48,6 +48,7 @@ uint64_t showMenu(overlay::Rect anchor, std::vector<MenuItem> items) noexcept {
     spec.content   = std::move(card);
     spec.anchor    = anchor;
     spec.preferred = overlay::Side::Below;   // non-modal, non-centered
+    spec.menu      = true;
     *id_holder = OverlayManager::instance().show(std::move(spec));
     return *id_holder;
 }

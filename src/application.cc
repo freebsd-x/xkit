@@ -242,8 +242,16 @@ static std::vector<std::function<bool()>> g_scrollers;
 
 // The button under the pointer, lit with the theme's hover (RenderBox::setHovered); none
 // once the pointer has left the window, or is over something that isn't a button.
+static std::weak_ptr<RenderNode> g_lit;
+static void light(const std::shared_ptr<RenderNode>& under) noexcept {
+    const auto was = g_lit.lock();
+    if (was == under) return;
+    if (was) static_cast<RenderBox*>(was.get())->setHovered(false);
+    if (under) static_cast<RenderBox*>(under.get())->setHovered(true);
+    g_lit = under;
+    XApplication::requestFrame();
+}
 static void hoverAt(const std::shared_ptr<RenderNode>& root, bool gone, Offset at) noexcept {
-    static std::weak_ptr<RenderNode> lit;
     std::shared_ptr<RenderNode> under;
     if (root && !gone)
         for (auto n = root->hitTest(at); n; n = n->parent())
@@ -251,12 +259,7 @@ static void hoverAt(const std::shared_ptr<RenderNode>& root, bool gone, Offset a
                 if (box->hoverable()) under = n;
                 break;
             }
-    auto was = lit.lock();
-    if (was == under) return;
-    if (was) static_cast<RenderBox*>(was.get())->setHovered(false);
-    if (under) static_cast<RenderBox*>(under.get())->setHovered(true);
-    lit = under;
-    XApplication::requestFrame();
+    light(under);
 }
 
 void XApplication::requestFrame() noexcept {
@@ -566,9 +569,16 @@ static void clickElement(const std::shared_ptr<Element>& el) {
     m.value_b_   = static_cast<int32_t>(o.y_ + sz.height_ / 2);
     m.modifiers_ = 272u << 16;   // BTN_LEFT, as the input loop packs it
     m.char_value_ = 1;
-    (void)el->handleEvent(m);
+    // What does nothing by itself is for what it's in, as a real click there is: a number's −
+    // and +, the taskbar's icons. (Not beyond a scrolled view: there it may be out of sight.)
+    auto to = el;
+    const auto button = std::dynamic_pointer_cast<ButtonWidget>(el->sourceWidget());
+    const bool others = button && !button->onPressed() && !button->isDisabled();
+    if (!to->handleEvent(m) && others)
+        for (auto n = node->parent(); n && !dynamic_cast<RenderScrollView*>(n.get()); n = n->parent())
+            if (const auto owner = n->getOwnerElement(); owner && owner != el && owner->handleEvent(m)) { to = owner; break; }
     m.char_value_ = 0;
-    (void)el->handleEvent(m);
+    (void)to->handleEvent(m);
     // (The input loop lets go of the pointer after a real release; kept, the next real
     // click would go to this field instead of what's under the pointer.)
     XApplication::releasePointer();
@@ -607,6 +617,58 @@ static void moveFocusFrom(const RenderNode& root, bool forward) {
         i = forward ? (at + 1) % stops.size() : (at + stops.size() - 1) % stops.size();
     }
     focusElement(stops[i]);
+}
+
+bool menuKey(const shared::InputMessage& in, const RenderNode& root) noexcept {
+    if (in.type_ != shared::InputEventType::KeyPress || in.value_b_ == 0 || (in.modifiers_ & (2u | 4u | 8u))) return false;
+    auto& mgr = OverlayManager::instance();
+    const int top = OverlayManager::topmostInteractive(mgr.overlays());
+    if (top < 0 || !mgr.overlays()[static_cast<size_t>(top)].menu) return false;
+    const auto& menu = mgr.overlays()[static_cast<size_t>(top)];
+    const int k = in.value_a_;
+    if (k == 1) {                                                          // Esc
+        mgr.dismiss(menu.id);
+        XApplication::requestFrame();
+        return true;
+    }
+    const bool shift = (in.modifiers_ & 1u) != 0;
+    const bool on = k == 108 || (k == 15 && !shift), back = k == 103 || (k == 15 && shift);
+    const bool first = k == 102, last = k == 107, choose = k == 28 || k == 96 || k == 57;
+    if (!on && !back && !first && !last && !choose) return k == 105 || k == 106;   // (Left, Right: nobody's)
+
+    std::shared_ptr<RenderNode> card, chosen;                              // (none until it's drawn)
+    const std::function<void(const std::shared_ptr<RenderNode>&)> find = [&](const std::shared_ptr<RenderNode>& n) {
+        if (const auto el = n->getOwnerElement()) {
+            if (el->sourceWidget() == menu.content) card = n;
+            if (menu.chosen && el->sourceWidget() == menu.chosen) chosen = n;
+        }
+        for (const auto& c : n->children()) find(c);
+    };
+    for (const auto& c : root.children()) find(c);
+    if (!card) return true;
+    std::vector<std::shared_ptr<Element>> rows;                            // (those that can be chosen)
+    collectFocusable(*card, rows);
+    std::erase_if(rows, [](const auto& r) { return r->sourceWidget() && r->sourceWidget()->isDisabled(); });
+    if (rows.empty()) return true;
+    const auto at = [&](const std::shared_ptr<RenderNode>& n) {
+        return n ? std::find_if(rows.begin(), rows.end(), [&](const auto& r) { return r->getRenderNode() == n; }) : rows.end();
+    };
+    auto now = at(g_lit.lock());
+    if (choose) {
+        if (now != rows.end()) clickElement(*now);
+        XApplication::requestFrame();
+        return true;
+    }
+    if (now == rows.end()) now = at(chosen);
+    const size_t n = rows.size();
+    size_t i = 0;
+    if (last || (back && now == rows.end())) i = n - 1;
+    else if (!first && now != rows.end()) i = (static_cast<size_t>(now - rows.begin()) + (on ? 1 : n - 1)) % n;
+    if (dynamic_cast<RenderBox*>(rows[i]->getRenderNode().get())) light(rows[i]->getRenderNode());
+    const auto said = rows[i]->getSemanticTree();
+    XApplication::announce(a11y::describe({.role = said.role, .label = said.label, .value = said.value}));
+    XApplication::requestFrame();
+    return true;
 }
 
 // Page Up / Page Down / Home / End that nothing else used: scroll the view
@@ -702,6 +764,7 @@ static void dumpControls(const RenderNode& root) {
         // Where typing goes: pressing a field shows little else.
         if (el == g_focused_element && what.role.starts_with("Text"))
             std::fprintf(stderr, "[ui-dump] typing at %.0f,%.0f\n", o.x_, o.y_);
+        if (el == g_focused_element) std::fprintf(stderr, "[ui-dump] keyboard on %s\n", fbx::shared::withSigns(label).c_str());
     }
 }
 
@@ -1839,7 +1902,10 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
                             // Global shortcuts (e.g. Ctrl+S) get first refusal on
                             // key presses, before the focused element — so a text
                             // field doesn't swallow them. A true return consumes it.
-                            if (g_shortcut_cb &&
+                            // (An open menu's keys are its before that.)
+                            if (menuKey(input_msg, *root_element->getRenderNode())) {
+                                // the menu's
+                            } else if (g_shortcut_cb &&
                                 input_msg.type_ == shared::InputEventType::KeyPress &&
                                 input_msg.value_b_ != 0 && g_shortcut_cb(input_msg)) {
                                 // consumed by a global accelerator

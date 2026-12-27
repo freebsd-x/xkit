@@ -296,6 +296,7 @@ private:
             opt->setPadding(8.0f);   // (a see-through button gets no side room of its own)
             rows.push_back(std::move(opt));
         }
+        const auto chosen = w->selected() >= 0 && w->selected() < static_cast<int>(rows.size()) ? rows[static_cast<size_t>(w->selected())] : nullptr;
         auto col = std::make_shared<FlexColumn>(std::move(rows));
         col->setGap(2.0f);
         col->setPadding(6.0f);
@@ -308,6 +309,8 @@ private:
         spec.content   = col;
         spec.anchor    = overlay::Rect{abs.x_, abs.y_, sz.width_, sz.height_};
         spec.preferred = overlay::Side::Below;
+        spec.menu      = true;
+        spec.chosen    = chosen;
         popup_ = *id_holder = OverlayManager::instance().show(std::move(spec));
     }
 
