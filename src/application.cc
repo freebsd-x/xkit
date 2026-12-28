@@ -131,6 +131,7 @@ static void followClock(const shared::XBusMessage& m) {
 bool XApplication::hour12() noexcept { return g_hour12; }
 static std::function<void()> g_close_request_cb;   // set: we ask before closing (kAsksToClose)
 static std::function<void(bool)> g_shown_cb;
+static bool g_unseen = false;   // no one can see it, in an app that hasn't asked to be told: looked at less often
 static bool g_window_hidden = false;   // no one can see it (minimized, behind another tab): nothing drawn
 static std::vector<XApplication::BarTab> g_bar_tabs;   // setTitleBarTabs
 static float g_title_bar = 0.0f;                   // setTitleBar: how tall, 0 if it has none
@@ -1593,6 +1594,9 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
     constexpr int kIdleFrameMs   = 100; // ~10 FPS when idle — enough to refresh
                                         // polled data (clock, CPU/mem) without
                                         // re-rendering a static UI 60x/second
+    // While no one can see the window: ten everyday apps took 5% of a core, seen or not
+    // (2026-12-28). A message, posted work, wakeIn and requestFrame run it at once, as ever.
+    constexpr int kUnseenFrameMs = 1000;
 
     // Cursor position accumulator — libinput sends relative motion; we track absolute here.
     float cursor_x = static_cast<float>(window_w) / 2.0f;
@@ -1831,7 +1835,7 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
         bool only_woken = false;   // nothing but wakeIn's time having come
         bool only_messages = false;   // nothing but the compositor having something to say, before any time has come
         {
-            int timeout_ms = ticker.hasActiveAnimations() ? kActiveFrameMs : kIdleFrameMs;
+            int timeout_ms = ticker.hasActiveAnimations() ? kActiveFrameMs : g_unseen ? kUnseenFrameMs : kIdleFrameMs;
             for (const auto& at : {g_wake_at, g_frame_at}) {
                 if (!at) continue;
                 const auto left = std::chrono::duration_cast<std::chrono::microseconds>(*at - std::chrono::steady_clock::now()).count();
@@ -1999,6 +2003,7 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
                         // (Only an app that asked to be told stops drawing: others may do
                         // more as they draw, a player its next song.)
                         g_window_hidden = g_shown_cb && rm->width_ == 0;
+                        g_unseen = !g_shown_cb && rm->width_ == 0;
                         if (g_shown_cb) g_shown_cb(!g_window_hidden);
                         requestFrame();   // (shown: drawn as it is now)
                         continue;
