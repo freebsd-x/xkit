@@ -3417,6 +3417,8 @@ Your meson.build is written in a way of its own. Put this among the program's de
 not in the app=앱에 없음
 {0} is in the app. Build it, then use its #include in your files.={0}을(를) 앱에 추가했습니다. 빌드한 다음 파일에서 #include로 사용하세요.
 {0} is out of the app.={0}을(를) 앱에서 뺐습니다.
+{0} isn't here. Is it from a library?={0}이(가) 없습니다. 라이브러리에 있는 것인가요?
+Find the Library=라이브러리 찾기
 Libraries found: {0}. Click one to see its licence before it's added.=라이브러리 {0}개. 하나를 클릭하면 추가하기 전에 라이선스를 볼 수 있습니다.
 Asking Git…=Git에 묻는 중…
 This folder isn't kept with Git, or Git isn't installed.=이 폴더는 Git으로 관리되지 않거나 Git이 설치되어 있지 않습니다.
