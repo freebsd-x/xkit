@@ -3467,6 +3467,7 @@ Delete the model? It would have to be downloaded again.=모델을 삭제할까�
 It isn't on this computer yet. The model is {0}.=아직 이 컴퓨터에 없어요. 모델은 {0}예요.
 For voice too ({0})=음성도 ({0})
 Set Up…=설치…
+The program that runs it isn't on this computer. Install the package llama-cpp first.=실행할 프로그램이 이 컴퓨터에 없어요. 먼저 llama-cpp 패키지를 설치하세요.
 Downloading: {0} of {1}=내려받는 중: {1} 중 {0}
 Checking what was downloaded…=내려받은 것을 확인하는 중…
 Ready. It starts when you sign in.=준비됐어요. 로그인할 때 시작돼요.
