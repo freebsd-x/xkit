@@ -1597,6 +1597,13 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
     // While no one can see the window: ten everyday apps took 5% of a core, seen or not
     // (2026-12-28). A message, posted work, wakeIn and requestFrame run it at once, as ever.
     constexpr int kUnseenFrameMs = 1000;
+    // In sight, but nothing has changed in it for three seconds: twice a second is enough
+    // to find what an app only looks for (what comes to it wakes it at once). Whatever
+    // changes has it look ten times a second again, so a clock's seconds stay even. Not the
+    // shell, nor an app that says itself when to draw (the Browser).
+    constexpr int kCalmFrameMs = 500;
+    constexpr auto kCalmAfter = std::chrono::seconds(3);
+    auto last_change = std::chrono::steady_clock::now();
 
     // Cursor position accumulator — libinput sends relative motion; we track absolute here.
     float cursor_x = static_cast<float>(window_w) / 2.0f;
@@ -1703,6 +1710,7 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
         }
 
         if (dmabuf_fd.isValid()) {
+            last_change = std::chrono::steady_clock::now();
             for (const RenderResult::Area& a : frame.areas_) {
                 shared::RenderMessage m{};
                 m.surface_id_ = my_surface_id;
@@ -1835,7 +1843,8 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
         bool only_woken = false;   // nothing but wakeIn's time having come
         bool only_messages = false;   // nothing but the compositor having something to say, before any time has come
         {
-            int timeout_ms = ticker.hasActiveAnimations() ? kActiveFrameMs : g_unseen ? kUnseenFrameMs : kIdleFrameMs;
+            const bool calm = !is_shell && !g_draw_needed && std::chrono::steady_clock::now() - last_change > kCalmAfter;
+            int timeout_ms = ticker.hasActiveAnimations() ? kActiveFrameMs : g_unseen ? kUnseenFrameMs : calm ? kCalmFrameMs : kIdleFrameMs;
             for (const auto& at : {g_wake_at, g_frame_at}) {
                 if (!at) continue;
                 const auto left = std::chrono::duration_cast<std::chrono::microseconds>(*at - std::chrono::steady_clock::now()).count();

@@ -149,8 +149,8 @@ public:
     static void setOnOpen(std::function<void(const std::string& what)> cb) noexcept;
 
     // Called once per frame, before the widget tree is synced and laid out. With nothing going
-    // on that's 10 times a second, and once a second while no one can see the window: what must
-    // be on time asks for it (wakeIn, post).
+    // on that's 10 times a second, twice once nothing has changed for a while, and once while
+    // no one can see the window: what must be on time asks for it (wakeIn, post).
     static void setOnFrame(std::function<void()> cb) noexcept;
     // The next frame's callback in this long, at most (it's 100 ms when nothing moves):
     // for work that's due then. One frame's asking; asked again as needed. UI thread.
