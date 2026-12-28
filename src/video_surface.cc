@@ -11,6 +11,8 @@
 #include <cstring>
 #include <algorithm>
 #include <chrono>
+#include <condition_variable>
+#include <thread>
 #include <vector>
 #include <memory>
 #include <optional>
@@ -336,9 +338,36 @@ bool XVideoSurface::openFrames(xserver::UniqueFd pipe, uint32_t w, uint32_t h, s
     return true;
 }
 
+namespace {
+// What ends a pause: play(), a seek, the end. (One for all: there are few, and it's rare.)
+struct Resumed {
+    std::mutex mu;
+    std::condition_variable cv;
+    void tell() {
+        { std::lock_guard<std::mutex> lk(mu); }   // (not between the loop's look and its wait)
+        cv.notify_all();
+    }
+};
+Resumed& resumed() {
+    static auto* r = new Resumed;   // (kept: a player may end after main does)
+    return *r;
+}
+}
+
+// The loop, unless it runs. The one that played to the end has ended, or is ending: told of
+// the end, an app may play again at once, from that thread too (then the loop goes on itself).
+void XVideoSurface::startDecode() noexcept {
+    if (running_.load()) return resumed().tell();
+    if (decode_thread_.get_id() == std::this_thread::get_id()) return running_.store(true);
+    if (decode_thread_.joinable()) decode_thread_.join();
+    running_.store(true);
+    decode_thread_ = std::thread(&XVideoSurface::decodeLoop, this);
+}
+
 void XVideoSurface::stopDecode() noexcept {
     running_.store(false);
     playing_.store(false);
+    resumed().tell();
     if (decode_thread_.joinable()) decode_thread_.join();
 }
 
@@ -367,10 +396,7 @@ void XVideoSurface::close() noexcept {
 void XVideoSurface::play() noexcept {
     if (!open_.load()) return;
     playing_.store(true);
-    if (!running_.load()) {
-        running_.store(true);
-        decode_thread_ = std::thread(&XVideoSurface::decodeLoop, this);
-    }
+    startDecode();
 }
 
 void XVideoSurface::pause() noexcept { playing_.store(false); }
@@ -382,10 +408,7 @@ void XVideoSurface::togglePlayPause() noexcept {
 void XVideoSurface::seek(double seconds) noexcept {
     seek_target_.store(seconds);
     seek_requested_.store(true);
-    if (!running_.load() && open_.load()) {
-        running_.store(true);
-        decode_thread_ = std::thread(&XVideoSurface::decodeLoop, this);
-    }
+    if (open_.load()) startDecode();
 }
 
 void XVideoSurface::setVolume(float v) noexcept {
@@ -416,6 +439,50 @@ void XVideoSurface::decodeLoop() noexcept {
     // Sound starts this far (samples) ahead of what the service is playing.
     constexpr uint64_t kLead = 44100 * 2 / 10;
 
+    // The pictures the decoder has ready, each at its time. False: stopped, paused or sought
+    // meanwhile (those still in it are for later).
+    const auto showDecoded = [&] {
+        while (running_.load() && playing_.load() && !seek_requested_.load()) {
+            if (avcodec_receive_frame(f.vid_ctx, f.frame) != 0) return true;
+            double pts = (f.frame->best_effort_timestamp != AV_NOPTS_VALUE)
+                         ? f.frame->best_effort_timestamp * f.vid_tb
+                         : position_.load();
+            position_.store(pts);
+
+            // A/V sync
+            double wall_el = std::chrono::duration_cast<std::chrono::duration<double>>(
+                std::chrono::steady_clock::now() - wall_start).count();
+            double vid_el  = pts - pts_start;
+            double diff    = vid_el - wall_el;
+            if (diff > 0.002)
+                std::this_thread::sleep_for(
+                    std::chrono::duration<double>(diff - 0.001));
+
+            // Scale → RGBA
+            sws_scale(f.sws,
+                      f.frame->data, f.frame->linesize, 0,
+                      f.vid_ctx->height,
+                      f.rgb_frame->data, f.rgb_frame->linesize);
+
+            // Copy into shared frame buffer
+            const size_t row_bytes = view_w_ * 4;
+            {
+                std::lock_guard<std::mutex> lock(frame_buf_->mtx);
+                for (uint32_t y = 0; y < view_h_; ++y) {
+                    std::memcpy(frame_buf_->pixels.data() + y * row_bytes,
+                                f.rgb_frame->data[0] +
+                                    y * f.rgb_frame->linesize[0],
+                                row_bytes);
+                }
+                frame_buf_->dirty.store(true);
+            }
+
+            if (++report_n % 15 == 0 && on_position_changed_)
+                on_position_changed_(pts, duration_);
+        }
+        return false;
+    };
+
     while (running_.load()) {
         // Seek
         if (seek_requested_.load()) {
@@ -437,59 +504,32 @@ void XVideoSurface::decodeLoop() noexcept {
             paused = true;
             pts_start  = position_.load();
             wall_start = steady_clock::now();
-            std::this_thread::sleep_for(milliseconds(16));
+            std::unique_lock<std::mutex> lk(resumed().mu);
+            resumed().cv.wait(lk, [this] { return !running_.load() || playing_.load() || seek_requested_.load(); });
             continue;
         }
 
         paused = false;
+        if (!showDecoded()) continue;   // (what a pause left in the decoder)
 
         // Read packet
         if (av_read_frame(f.fmt_ctx, f.pkt) < 0) {
-            running_.store(false);
+            // The last pictures: the decoder keeps some back until it's told there's no more. (A
+            // short clip ended at once, with none of it shown.)
+            (void)avcodec_send_packet(f.vid_ctx, nullptr);
+            if (!showDecoded()) continue;
+            seek_target_.store(0.0);        // (played again, it's from the start)
+            seek_requested_.store(true);
             playing_.store(false);
+            running_.store(false);
             if (on_end_of_stream_) on_end_of_stream_();
+            if (running_.load()) continue;   // (play() or seek(), in what was told)
             break;
         }
 
         if (f.pkt->stream_index == f.vid_stream) {
             if (avcodec_send_packet(f.vid_ctx, f.pkt) == 0) {
-                while (avcodec_receive_frame(f.vid_ctx, f.frame) == 0) {
-                    double pts = (f.frame->best_effort_timestamp != AV_NOPTS_VALUE)
-                                 ? f.frame->best_effort_timestamp * f.vid_tb
-                                 : position_.load();
-                    position_.store(pts);
-
-                    // A/V sync
-                    double wall_el = std::chrono::duration_cast<std::chrono::duration<double>>(
-                        std::chrono::steady_clock::now() - wall_start).count();
-                    double vid_el  = pts - pts_start;
-                    double diff    = vid_el - wall_el;
-                    if (diff > 0.002)
-                        std::this_thread::sleep_for(
-                            std::chrono::duration<double>(diff - 0.001));
-
-                    // Scale → RGBA
-                    sws_scale(f.sws,
-                              f.frame->data, f.frame->linesize, 0,
-                              f.vid_ctx->height,
-                              f.rgb_frame->data, f.rgb_frame->linesize);
-
-                    // Copy into shared frame buffer
-                    const size_t row_bytes = view_w_ * 4;
-                    {
-                        std::lock_guard<std::mutex> lock(frame_buf_->mtx);
-                        for (uint32_t y = 0; y < view_h_; ++y) {
-                            std::memcpy(frame_buf_->pixels.data() + y * row_bytes,
-                                        f.rgb_frame->data[0] +
-                                            y * f.rgb_frame->linesize[0],
-                                        row_bytes);
-                        }
-                        frame_buf_->dirty.store(true);
-                    }
-
-                    if (++report_n % 15 == 0 && on_position_changed_)
-                        on_position_changed_(pts, duration_);
-                }
+                showDecoded();
             }
         } else if (f.aud_ctx && f.pkt->stream_index == f.aud_stream && f.swr) {
             if (avcodec_send_packet(f.aud_ctx, f.pkt) == 0) {

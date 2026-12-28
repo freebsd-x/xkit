@@ -92,6 +92,7 @@ public:
 private:
     void decodeLoop() noexcept;
     void stopDecode() noexcept;
+    void startDecode() noexcept;
 
     XBusClient* xbus_;
 

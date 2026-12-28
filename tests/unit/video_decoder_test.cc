@@ -21,6 +21,7 @@
 
 #include "shared/protocol.h"
 #include "xkit/video_decoder.h"
+#include "xkit/video_surface.h"
 
 using namespace fbx;
 
@@ -388,4 +389,39 @@ TEST(VideoDecoder, FasterSoundsAsHighAsBefore) {
     const Heard h = playTracks(2.0, 0);
     EXPECT_LT(h.seconds, 1.7);
     EXPECT_NEAR(440, h.pitch, 25);
+}
+
+// The widget that plays a file: to the end, and again from the start (a second thread over the
+// first ended the app), from what's told of the end too; and paused, it sleeps.
+TEST(VideoSurface, PlaysAgainAfterTheEnd) {
+    const auto within = [](auto what) {
+        for (int i = 0; i < 1000 && !what(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        return what();
+    };
+    auto video = std::make_shared<xkit::XVideoSurface>(64, 48);
+    std::atomic<int> ended{0};
+    video->setOnEndOfStream([&] { if (++ended == 2) video->play(); });
+    const int fd = openClip();
+    ASSERT_GE(fd, 0);
+    ASSERT_TRUE(video->open(fd, "tone.mp4"));
+    ::close(fd);
+    video->play();
+    ASSERT_TRUE(within([&] { return ended == 1; }));
+    EXPECT_FALSE(video->isPlaying());
+    video->play();
+    EXPECT_TRUE(within([&] { return ended == 1 && video->position() > 0.05 && video->position() < 0.6; })) << "from the start: " << video->position();
+    ASSERT_TRUE(within([&] { return ended == 3; })) << "again, and once more from what's told of the end";
+
+    video->play();
+    ASSERT_TRUE(within([&] { return video->position() > 0.05 && video->position() < 0.6; }));
+    video->pause();
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    rusage a{}, b{};
+    ::getrusage(RUSAGE_SELF, &a);
+    std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+    ::getrusage(RUSAGE_SELF, &b);
+    EXPECT_LT(b.ru_nvcsw - a.ru_nvcsw, 20) << "it's woken while it's paused";
+    const auto at = std::chrono::steady_clock::now();
+    video->close();
+    EXPECT_LT(std::chrono::steady_clock::now() - at, std::chrono::seconds(2));
 }
