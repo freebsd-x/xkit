@@ -139,6 +139,10 @@ inline bool applyRedo(UndoHistory& h, TextEditState& e) {
 // A press-drag selects by character (single click), word (double), or line (triple).
 enum class DragMode { Char, Word, Line };
 
+// Whether a key with these modifiers types its character: not with Super, nor with Ctrl
+// (Ctrl+S where nothing saves typed an "s"). AltGr is Alt here, and does.
+inline bool typing(uint32_t modifiers) { return !(modifiers & 8u) && (!(modifiers & 2u) || (modifiers & 4u)); }
+
 // Ctrl+Z (undo) / Ctrl+Y or Ctrl+Shift+Z (redo).
 inline bool isUndoKey(bool ctrl, bool shift, int kc) { return ctrl && !shift && kc == 44; }
 inline bool isRedoKey(bool ctrl, bool shift, int kc) {

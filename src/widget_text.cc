@@ -308,6 +308,7 @@ public:
             } else if (ctrl && kc == 30) {       // Ctrl+A — select all
                 edit_.selectAll(); last_kind_ = EditKind::Boundary; refreshField(); return true;
             } else if (kc == 28 || kc == 96) {   // Return / KP-Enter — submit
+                if (event.value_b_ == 2) return true;   // (held: sent once, not on into the page that comes)
                 auto tw = std::static_pointer_cast<TextInputWidget>(widget_);
                 if (const auto& cb = tw->onSubmit()) cb(edit_.text);
                 return true;
@@ -319,7 +320,7 @@ public:
                                     edit_.backspace();      commit();       return true; }  // Backspace
             else if   (kc == 111) { undoCheckpoint(history_, edit_, EditKind::Delete, last_kind_);
                                     edit_.deleteForward();  commit();       return true; }  // Delete
-            else if   (event.char_value_ != 0) {                                            // Printable
+            else if   (event.char_value_ != 0 && typing(event.modifiers_)) {                                            // Printable
                 // char_value_ is a Unicode codepoint (the keyboard layout's
                 // character): insert it as UTF-8, not as one truncated byte.
                 const uint32_t cp = static_cast<uint32_t>(event.char_value_);

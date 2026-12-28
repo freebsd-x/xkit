@@ -441,7 +441,7 @@ public:
                 return true;
             } else if (ctrl && kc == 30) {       // Ctrl+A
                 edit_.selectAll(); last_kind_ = EditKind::Boundary; refresh(); return true;
-            } else if (!ctrl && appTyped(kc, event.char_value_)) {
+            } else if (typing(event.modifiers_) && appTyped(kc, event.char_value_)) {
                 last_kind_ = EditKind::Boundary; return true;
             } else if (kc == 28 || kc == 96) {   // Return / KP-Enter
                 if (ctrl) {   // Ctrl+Return submits; plain Return inserts a newline
@@ -471,7 +471,7 @@ public:
                                     edit_.backspace();      commitEdit(); return true; }  // Backspace
             else if   (kc == 111) { undoCheckpoint(history_, edit_, EditKind::Delete, last_kind_);
                                     edit_.deleteForward();  commitEdit(); return true; }  // Delete
-            else if   (event.char_value_ != 0) {                                          // Printable
+            else if   (event.char_value_ != 0 && typing(event.modifiers_)) {                                          // Printable
                 const uint32_t cp = static_cast<uint32_t>(event.char_value_);
                 const char ch = cp < 0x80 ? static_cast<char>(cp) : '\0';
                 EditKind k = (ch == ' ' || ch == '\t') ? EditKind::Boundary : EditKind::Insert;

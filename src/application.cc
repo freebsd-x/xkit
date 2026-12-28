@@ -83,6 +83,7 @@ static Place g_place;
 static bool g_returning = false;                     // (what had the keyboard has it again: not said twice)
 // Enter or Space is held and the control it pressed is another now: what it repeats isn't for that one.
 static bool g_pressing = false, g_moved_in_press = false;
+static std::string g_pressed_name;                   // what that control was called then
 
 static std::function<void()>      g_frame_cb;         // XApplication::setOnFrame
 static std::mutex                         g_post_mu;  // XApplication::post queue
@@ -922,6 +923,12 @@ static bool handleFocusKeys(const shared::InputMessage& in, const RenderNode& ro
         if (node && node->cursor() == CursorShape::Pointer && g_ring_node.lock() == node &&
             isShownIn(root, node) && (!question.any || (question.node && isShownIn(*question.node, node)))) {
             if (g_moved_in_press) return true;
+            // Held, it goes on pressing (a number's +), but only the control that it pressed, as it was
+            // then: the "Next" of one page can be the "Erase and install" of the one after.
+            const bool repeat = in.value_b_ == 2;
+            const std::string name = cur->getSemanticTree().label;
+            if (repeat && (!g_pressing || name != g_pressed_name)) return g_moved_in_press = true;
+            g_pressed_name = name;
             g_pressing = true;
             keepPlace(root, cur, false);             // (what it does may make this list anew)
             clickElement(cur);
@@ -1846,7 +1853,9 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
         bool only_messages = false;   // nothing but the compositor having something to say, before any time has come
         {
             const bool calm = (!is_shell || g_may_rest) && !g_draw_needed && std::chrono::steady_clock::now() - last_change > kCalmAfter;
-            int timeout_ms = ticker.hasActiveAnimations() ? kActiveFrameMs : g_unseen ? kUnseenFrameMs : calm ? kCalmFrameMs : kIdleFrameMs;
+            // (The sign-in or lock screen, told that the display is dark: nothing moves for anyone.)
+            const bool dark = is_shell && (g_window_hidden || g_unseen);
+            int timeout_ms = dark ? kUnseenFrameMs : ticker.hasActiveAnimations() ? kActiveFrameMs : g_unseen ? kUnseenFrameMs : calm ? kCalmFrameMs : kIdleFrameMs;
             for (const auto& at : {g_wake_at, g_frame_at}) {
                 if (!at) continue;
                 const auto left = std::chrono::duration_cast<std::chrono::microseconds>(*at - std::chrono::steady_clock::now()).count();
