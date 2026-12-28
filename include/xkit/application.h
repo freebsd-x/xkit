@@ -171,6 +171,9 @@ public:
     // Asked after setOnFrame's callback when the frame came of wakeIn alone: false if there's
     // nothing new to lay out and draw, or it's too soon to (then neither's done).
     static void setDrawNeeded(std::function<bool()> cb) noexcept;
+    // For a part of the desktop itself (Run()'s `is_shell`), before Run(): it changes only by
+    // what comes to it, so it may rest as an app's window does. (The taskbar may not.)
+    static void setMayRest() noexcept;
 
     // Run `fn` on the UI thread (at the start of the next frame). Widgets are
     // not thread-safe: a background thread (a download, a search) must hand

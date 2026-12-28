@@ -254,6 +254,8 @@ void XApplication::setOnResize(std::function<void(int, int)> cb) noexcept { g_re
 static std::function<bool()> g_draw_needed;
 static std::optional<std::chrono::steady_clock::time_point> g_wake_at;
 void XApplication::setDrawNeeded(std::function<bool()> cb) noexcept { g_draw_needed = std::move(cb); }
+static bool g_may_rest = false;
+void XApplication::setMayRest() noexcept { g_may_rest = true; }
 void XApplication::setOnShown(std::function<void(bool)> cb) noexcept { g_shown_cb = std::move(cb); }
 static bool g_frame_wanted = false;           // the next pass draws, whatever it came of
 static std::optional<std::chrono::steady_clock::time_point> g_frame_at;   // ... and comes by then (requestFrame's own, beside g_wake_at)
@@ -1600,7 +1602,7 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
     // In sight, but nothing has changed in it for three seconds: twice a second is enough
     // to find what an app only looks for (what comes to it wakes it at once). Whatever
     // changes has it look ten times a second again, so a clock's seconds stay even. Not the
-    // shell, nor an app that says itself when to draw (the Browser).
+    // shell (but setMayRest), nor an app that says itself when to draw (the Browser).
     constexpr int kCalmFrameMs = 500;
     constexpr auto kCalmAfter = std::chrono::seconds(3);
     auto last_change = std::chrono::steady_clock::now();
@@ -1843,7 +1845,7 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
         bool only_woken = false;   // nothing but wakeIn's time having come
         bool only_messages = false;   // nothing but the compositor having something to say, before any time has come
         {
-            const bool calm = !is_shell && !g_draw_needed && std::chrono::steady_clock::now() - last_change > kCalmAfter;
+            const bool calm = (!is_shell || g_may_rest) && !g_draw_needed && std::chrono::steady_clock::now() - last_change > kCalmAfter;
             int timeout_ms = ticker.hasActiveAnimations() ? kActiveFrameMs : g_unseen ? kUnseenFrameMs : calm ? kCalmFrameMs : kIdleFrameMs;
             for (const auto& at : {g_wake_at, g_frame_at}) {
                 if (!at) continue;
