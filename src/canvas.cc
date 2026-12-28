@@ -1,6 +1,7 @@
 #include "xkit/canvas.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -39,7 +40,7 @@ class RenderCanvas : public RenderNode {
 public:
     explicit RenderCanvas(std::weak_ptr<CanvasWidget> w) : widget_(std::move(w)) { setKeepColors(true); }
     ~RenderCanvas() override {
-        if (image_id_ && !shared_) retireImageId(image_id_);
+        if (image_id_ && !shown().picture) retireImageId(image_id_);
     }
 
     [[nodiscard]] Size performLayout(const Constraints& c) noexcept override {
@@ -55,7 +56,7 @@ public:
         const auto w = widget_.lock();
         if (!w || !(size_.width_ > 0) || !(size_.height_ > 0)) return;
         draw(*w);
-        if (pixels_.empty() && !shared_) return;
+        if (pixels_.empty() && !shown().picture) return;
         fbx::shared::ImageData img;
         std::memset(&img, 0, sizeof(img));   // (its padding too: the list is compared byte for byte)
         img.x_ = o.x_;
@@ -63,7 +64,7 @@ public:
         img.width_ = size_.width_;
         img.height_ = size_.height_;
         img.texture_id_ = image_id_;
-        img.pixel_ptr_ = shared_ ? nullptr : pixels_.data();   // (the window has the picture itself)
+        img.pixel_ptr_ = shown().picture ? nullptr : pixels_.data();   // (the window has the picture itself)
         img.pixel_width_ = canvas_->width();
         img.pixel_height_ = canvas_->height();
         img.uv_x1_ = 1.0f;
@@ -91,7 +92,10 @@ private:
             density_ = density;
             w.all_ = true;
         }
-        if (!w.all_ && !w.part_) return;
+        if (!w.all_ && !w.part_) {
+            if (late_ < 0 || showLate()) return;
+            w.all_ = true;   // (the card has failed: the processor draws it)
+        }
         if (w.on_card_ && w.draw_ && card().renderer && drawOnCard(w, pw, ph)) return;
         // (After a frame of the card's, the processor's picture is an old one.)
         if (std::exchange(by_card_, false)) {
@@ -128,6 +132,10 @@ private:
     // All of it by the card. False: it couldn't, and won't be asked again (a device that
     // has failed may take its time to fail the next frame too).
     bool drawOnCard(CanvasWidget& w, uint32_t pw, uint32_t ph) {
+        using Clock = std::chrono::steady_clock;
+        const auto began = Clock::now();
+        const bool moving = began - last_drawn_ < std::chrono::milliseconds(60);
+        last_drawn_ = began;
         x2d::Drawing drawing(pw, ph);
         {
             Painter p(drawing, density_);
@@ -137,47 +145,104 @@ private:
         }
         // Straight into a picture the window shows as it is, where the window has such (on a
         // card, not where the processor draws); or else read back.
-        if (shared_ && (shared_->width != pw || shared_->height != ph)) unshare();
-        if (!shared_ && !no_share_) {
-            if (auto lent = makeSharedImage(pw, ph)) {
-                x2d::SharedMemory m{.fd = lent->fd, .bytes = lent->bytes, .width = pw, .height = ph};
-                std::memcpy(m.device.data(), lent->device, m.device.size());
-                std::memcpy(m.driver.data(), lent->driver, m.driver.size());
-                if ((surface_ = card().renderer->open(m))) {
-                    lent->fd = -1;
-                    lent->premultiplied = true;
-                    if (image_id_) retireImageId(image_id_);
-                    image_id_ = 0;
-                    shared_ = std::move(lent);
-                } else {
-                    no_share_ = true;   // (not asked again: read back, then)
-                }
-            }
-        }
+        if (shown().picture && (shown().picture->width != pw || shown().picture->height != ph)) unshare();
+        const bool shared = share(pictures_[now_], pw, ph);
+        // Heavy frames, one after another: the next is made while the card draws this one,
+        // and shown when that's done, a frame later. (A light one is shown at once.)
+        const bool by_turns = shared && moving && heavy_ >= kHeavyFrames && share(pictures_[1 - now_], pw, ph);
         raster::Raster made;
-        if (!(surface_ ? card().renderer->draw(drawing, *surface_) : card().renderer->draw(drawing, made))) {
-            const std::string why = card().renderer->problem();
-            unshare();
-            CanvasWidget::closeCard();
-            card().problem = why;
-            card().asked = true;
+        bool drawn = false;
+        if (by_turns) {
+            // Not into the one that's still being drawn: that's the next to be shown.
+            const int show = late_ >= 0 ? late_ : now_, into = 1 - show;
+            // (It waits for the one before; and for the window, which may still be reading the
+            // picture that's drawn over now.)
+            drawn = card().renderer->start(drawing, *pictures_[into].surface, [] { waitForWindow(); });
+            if (drawn) {
+                if (late_ >= 0) showNow(late_);
+                late_ = into;
+                XApplication::requestFrame();   // (it's shown then, if nothing else is drawn)
+            }
+        } else {
+            late_ = -1;   // (one that was: this is newer)
+            if (shared && shown().picture->drawer_waits) waitForWindow();
+            drawn = shared ? card().renderer->draw(drawing, *shown().surface) : card().renderer->draw(drawing, made);
+            heavy_ = Clock::now() - began > kHeavy ? std::min(heavy_ + 1, kHeavyFrames) : 0;
+        }
+        if (!drawn) {
+            cardFailed();
             return false;
         }
         ++card().frames;
         by_card_ = true;
         w.all_ = false;
         w.part_.reset();
+        for (Lent& l : pictures_)
+            if (l.picture) l.picture->drawer_waits = by_turns;
+        if (by_turns) return true;
         pixels_ = std::move(made.rgba);
-        if (image_id_ && !shared_) retireImageId(image_id_);
-        image_id_ = nextImageId();
-        if (shared_) shared_->id = image_id_;
+        if (shared) {
+            showNow(now_);
+        } else {
+            if (image_id_) retireImageId(image_id_);
+            image_id_ = nextImageId();
+        }
         return true;
     }
-    // No more of the window's picture: the next is pixels again.
+    // The one the card was still drawing, now that it's done. False: the card has failed.
+    bool showLate() {
+        const int late = std::exchange(late_, -1);
+        if (card().renderer && card().renderer->finish()) {
+            showNow(late);
+            return true;
+        }
+        if (card().renderer) cardFailed();
+        return false;
+    }
+    void cardFailed() {
+        const std::string why = card().renderer->problem();
+        unshare();
+        CanvasWidget::closeCard();
+        card().problem = why;
+        card().asked = true;
+    }
+
+    // One of the window's pictures, for the card to draw in: two, for frames by turns.
+    struct Lent {
+        std::shared_ptr<SharedImage> picture;
+        std::shared_ptr<x2d::GpuRenderer::Surface> surface;
+    };
+    [[nodiscard]] Lent& shown() noexcept { return pictures_[now_]; }
+    // There is one, or there is now.
+    bool share(Lent& l, uint32_t pw, uint32_t ph) {
+        if (l.picture) return true;
+        if (no_share_) return false;
+        auto lent = makeSharedImage(pw, ph);
+        if (!lent) return false;
+        x2d::SharedMemory m{.fd = lent->fd, .bytes = lent->bytes, .width = pw, .height = ph};
+        std::memcpy(m.device.data(), lent->device, m.device.size());
+        std::memcpy(m.driver.data(), lent->driver, m.driver.size());
+        l.surface = card().renderer->open(m);
+        if (!l.surface) {
+            no_share_ = true;   // (not asked again: read back, then)
+            return false;
+        }
+        lent->fd = -1;
+        lent->premultiplied = true;
+        if (image_id_ && !shown().picture) retireImageId(std::exchange(image_id_, 0));   // (pixels, till now)
+        l.picture = std::move(lent);
+        return true;
+    }
+    // That one is what's shown, with something new in it.
+    void showNow(int which) noexcept {
+        now_ = which;
+        image_id_ = shown().picture->id = nextImageId();
+    }
+    // No more of the window's pictures: the next is pixels again.
     void unshare() noexcept {
-        if (!shared_) return;
-        surface_.reset();
-        shared_.reset();
+        late_ = -1;
+        if (!shown().picture) return;
+        for (Lent& l : pictures_) l = {};
         image_id_ = 0;
     }
 
@@ -187,8 +252,14 @@ private:
     float density_ = 0;
     uint32_t image_id_ = 0;
     bool by_card_ = false, no_share_ = false;
-    std::shared_ptr<SharedImage> shared_;                 // the window's picture, drawn in by the card
-    std::shared_ptr<x2d::GpuRenderer::Surface> surface_;
+    Lent pictures_[2];          // the window's, drawn in by the card
+    int now_ = 0;               // which is shown
+    int late_ = -1;             // which the card is still drawing, if any: it's shown next
+    // A frame that takes this long leaves no room for 60 a second beside the window's own.
+    static constexpr std::chrono::milliseconds kHeavy{11};
+    static constexpr int kHeavyFrames = 4;   // so many one after another, before they go by turns
+    int heavy_ = 0;
+    std::chrono::steady_clock::time_point last_drawn_{};
 };
 
 class CanvasElement : public Element {

@@ -118,6 +118,12 @@ struct SharedOnGpu final : SharedImage {
 std::shared_ptr<SharedImage> makeSharedImage(uint32_t width, uint32_t height) {
     return g_engine ? g_engine->makeSharedImage(width, height) : nullptr;
 }
+void waitForWindow() noexcept {
+    if (g_engine) g_engine->waitForLastFrame();
+}
+void VulkanEngine::waitForLastFrame() noexcept {
+    if (device_ && render_fence_) vkWaitForFences(device_, 1, &render_fence_, VK_TRUE, UINT64_MAX);
+}
 
 VulkanEngine::VulkanEngine() {}
 
@@ -1257,8 +1263,9 @@ RenderResult VulkanEngine::paint(std::shared_ptr<RenderNode> root) {
     vkResetFences(device_, 1, &render_fence_);
     vkQueueSubmit(queue_, 1, &si, render_fence_);
     // The next paint() waits for it, and the compositor's drawing comes after it. But
-    // whoever draws a shared image may go on with it once we return.
-    if (!in_order_ || shows_shared) vkQueueWaitIdle(queue_);
+    // whoever draws a shared image may go on with it once we return, unless they wait.
+    const bool they_wait = std::all_of(shared_.begin(), shared_.end(), [](const auto& s) { return !s->id || s->drawer_waits; });
+    if (!in_order_ || (shows_shared && !they_wait)) vkQueueWaitIdle(queue_);
     targets_[buf_idx].all_stale = false;
     stale_[buf_idx] = {};
 

@@ -26,11 +26,16 @@ struct SharedImage {
     // was isn't drawn again.
     uint32_t id = 0;
     bool premultiplied = false;          // its colours, by its alpha
+    // Whoever draws in it calls waitForWindow() before the GPU does. Otherwise the window
+    // waits for the GPU after each frame that shows it, also for what others gave the GPU.
+    bool drawer_waits = false;
 };
 
 // RGBA, optimal tiling, its own allocation. Null with no window, or when it's the CPU that
 // draws. Nothing may draw in one while the window's being painted with it; let go of, it's
 // freed. On the thread that paints.
 [[nodiscard]] std::shared_ptr<SharedImage> makeSharedImage(uint32_t width, uint32_t height);
+// Until the GPU has drawn the window's last frame: it reads none of the images any more.
+void waitForWindow() noexcept;
 
 }  // namespace fbx::xkit

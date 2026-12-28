@@ -110,6 +110,7 @@ public:
 
     // See xkit/shared_image.h.
     [[nodiscard]] std::shared_ptr<SharedImage> makeSharedImage(uint32_t w, uint32_t h);
+    void waitForLastFrame() noexcept;
 
     // The buffers' size, in device pixels (logical × scale_).
     uint32_t window_w_{1920};
