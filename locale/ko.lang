@@ -3031,6 +3031,7 @@ FreeBSD-X's own source code is under the MIT licence. Its programs are built wit
 Find a part or a licence=구성 요소 또는 라이선스 찾기
 Installed parts and their licences=설치된 구성 요소와 라이선스
 No licence texts were found on this computer.=이 컴퓨터에서 라이선스 문서를 찾지 못했습니다.
+{0} (FreeBSD-X's own)={0}(FreeBSD-X용으로 만든 것)
 {0} installed parts come with their licence. Choose one to read it.=설치된 구성 요소 {0}개에 라이선스가 함께 들어 있습니다. 하나를 고르면 읽을 수 있습니다.
 What's installed with it=함께 설치된 것
 Read the licence {0} of {1}={1}의 {0} 라이선스 읽기

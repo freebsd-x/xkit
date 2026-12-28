@@ -18,7 +18,7 @@ source tree against the installed SDK. (The starters are in the package, in
 ## Make, build and run an app
 
 ```sh
-xpkg new Hello            # a plain window; `xpkg new Hello --canvas`: one that draws for itself
+xpkg new Hello
 cd hello
 meson setup build && ninja -C build
 ./build/hello
@@ -27,6 +27,17 @@ meson setup build && ninja -C build
 `xpkg new Timer` makes the folder `timer` with an app named Timer in it
 (`org.example.timer`; change that in `Timer.xapp/manifest.json` to a name of
 your own). The rest of this guide says Hello.
+
+There are four starters:
+
+| | What you get | Its guide |
+|---|---|---|
+| `xpkg new Hello` | A plain window, with buttons and text | this one |
+| `xpkg new Hello --canvas` | A window that draws for itself: a chart, a board | `canvas-guide.md` |
+| `xpkg new Hello --game` | A small game, with keys, a gamepad and sounds | `games-guide.md` |
+| `xpkg new Hello --3d` | A scene in 3D, with a figure that moves | `3d-guide.md` |
+
+The guides are beside this one, in `/usr/local/share/doc/freebsdx`.
 
 Run `./build/hello` in the Terminal on the desktop. The window opens beside
 your other apps.
@@ -273,10 +284,11 @@ call `XApplication::announce(text)`.
 
 ## Compatibility
 
-Rebuild your app for each release of the SDK: C++ gives no binary
-compatibility to promise. `libfbx-ui.so.1` carries a major version,
-raised whenever a release breaks something, so a binary built for an older one
-refuses to load rather than misbehaving. The layout of the messages between
+An app you built goes on working after updates, for as long as the toolkit's library keeps
+its version: the number in `libfbx-ui.so.3`. It's raised when a release changes something
+your app was built on. The app then says that it can't find its library, rather than
+misbehaving; build it again and it runs. This holds for the classes and functions on the
+reference page, but for the toolkit's own parts, listed last there. The layout of the messages between
 apps and the desktop is frozen. [`ABI.md`](ABI.md) has the details.
 
 ## Where to look next
@@ -285,8 +297,9 @@ apps and the desktop is frozen. [`ABI.md`](ABI.md) has the details.
   sizes and components every app shares.
 - The template: [`template/`](../template). For an app that draws for itself (a game,
   a moving chart): [`template-canvas/`](../template-canvas).
-- Drawing of your own: in 2D with x2d (`sdk/x2d/docs/GUIDE.md`: charts, drawings, a
-  game's board), in 3D with x3d (`sdk/x3d/docs/GUIDE.md`: scenes, models, shadows).
+- Drawing of your own: in 2D with x2d (`canvas-guide.md`: charts, drawings, a
+  game's board), in 3D with x3d (`3d-guide.md`: scenes, models, shadows).
+- Games: `games-guide.md`, and `physics-guide.md` for things that fall and collide.
 - The system's own apps, in `apps/*.xapp` in the workspace. TextEditor is a
   complete one: files, find and replace, a close prompt, shortcuts.
 - Every class and function, on one page to search: `/usr/local/share/doc/freebsdx/reference.html`,

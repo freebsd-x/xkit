@@ -10,7 +10,7 @@ shared library: `libfbx-ui.so.<soversion>` with `SONAME` set, defined in
 
 **Compatibility model: source/rebuild compatibility, not binary C++ ABI.**
 C++ ABI stability across compilers/STL versions is not guaranteed. Apps are
-rebuilt against each SDK release. `soversion` is bumped so that a stale app
+rebuilt when `soversion` changes. `soversion` is bumped so that a stale app
 binary fails to load *loudly* rather than crashing subtly.
 
 - **soversion (major)** — bump on any breaking change to a public header:
@@ -28,7 +28,7 @@ reference page has them), but not for those the toolkit is made of (listed last 
 members of each public class, the order of virtual functions and the functions the library
 has with `scripts/sdk-abi.txt`, recorded at the last release. If it fails:
 
-1. raise `soversion` in `build/meson.build`, once between two releases;
+1. raise `soversion` and `version` in `build/meson.build`, once between two releases;
 2. with the release, record: `python3 scripts/sdk-abi.py BUILD --record`, and commit it.
 
 It can't see a function that keeps its shape and does something else.
@@ -36,6 +36,10 @@ It can't see a function that keeps its shape and does something else.
 Public headers are the installed trees only (`sdk/xkit/include`,
 `sdk/xrender/include`, `include/shared`, the app-facing subset of
 `core/xserver/include`). Anything not installed is private and may change freely.
+
+The number is in the library file's own name too (`libfbx-ui.so.3.0.0`: `version`, raised with
+`soversion`), so that a link an older package left can't lead an app to a library it wasn't
+built for.
 
 ## 2. Wire protocol ABI — `include/shared/protocol.h` (+ `xsessiond_protocol.h`)
 
