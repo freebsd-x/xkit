@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cerrno>
+#include <condition_variable>
+#include <mutex>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -144,10 +146,28 @@ struct VideoDecoder::Ff {
     }
 };
 
+namespace {
+// What ends a pause: play(), a seek, the end. One for every player (they're few, and it's
+// rare), as play() may come while the file is still being opened, and the header is an app's too.
+struct Resumed {
+    std::mutex mu;
+    std::condition_variable cv;
+    void tell() {
+        { std::lock_guard<std::mutex> lk(mu); }   // (not between a player's look and its wait)
+        cv.notify_all();
+    }
+};
+Resumed& resumed() {
+    static auto* r = new Resumed;   // (kept: a player may end after main does)
+    return *r;
+}
+}
+
 VideoDecoder::VideoDecoder() noexcept = default;
 
 VideoDecoder::~VideoDecoder() noexcept {
     quit_ = true;
+    resumed().tell();
     if (thread_.joinable()) thread_.join();
     if (void* r = ring_.load()) ::munmap(r, ring_bytes_);
 }
@@ -525,6 +545,7 @@ void VideoDecoder::play() noexcept {
     if (ended_.load()) position_ = 0;   // (rewound when it ended)
     ended_ = false;
     playing_ = true;
+    resumed().tell();
 }
 
 void VideoDecoder::pause() noexcept { playing_ = false; }
@@ -533,6 +554,7 @@ void VideoDecoder::seek(double seconds) noexcept {
     seek_to_ = std::max(0.0, seconds);
     position_ = seek_to_.load();   // (where it is from now on, as a page's currentTime has it)
     ended_ = false;
+    resumed().tell();
 }
 
 bool VideoDecoder::frame(uint64_t& version, std::vector<uint8_t>& rgba) noexcept {
@@ -757,7 +779,9 @@ void VideoDecoder::run() noexcept {
         if (!playing_.load()) {
             if (was_playing) silenceAhead();   // (what was written ahead: not heard after a pause)
             was_playing = false;
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            // (Not looked at a hundred times a second for as long as it's paused.)
+            std::unique_lock<std::mutex> lk(resumed().mu);
+            resumed().cv.wait(lk, [&] { return quit_.load() || playing_.load() || seek_to_.load() >= 0; });
             continue;
         }
         if (const int to = want_audio_.exchange(-1); to >= 0) changeAudio(to);

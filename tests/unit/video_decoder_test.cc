@@ -11,6 +11,7 @@
 #include <cstring>
 #include <fcntl.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <thread>
 #include <unistd.h>
 #include <memory>
@@ -100,6 +101,45 @@ TEST(VideoDecoder, SoundGoesAheadOfWhatsPlayedAndPicturesKeepItsTime) {
     // Pictures by the sound's clock: what's been played, less the lead it started with.
     const double heard = static_cast<double>(played) / 2 / 44100 - 0.2;
     EXPECT_NEAR(pos, heard, 0.2) << "position " << pos << ", heard " << heard;
+}
+
+// Paused, it sleeps until it's wanted (it looked a hundred times a second, for as long as the
+// window was open), and is there at once: for a seek, to play, and to end.
+TEST(VideoDecoder, PausedItSleepsAndWakesAtOnce) {
+    using clock = std::chrono::steady_clock;
+    const auto within = [](auto what, int ms) {
+        const auto until = clock::now() + std::chrono::milliseconds(ms);
+        while (!what() && clock::now() < until) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        return what();
+    };
+    const int fd = openClip();
+    ASSERT_GE(fd, 0);
+    auto d = std::make_unique<xkit::VideoDecoder>();
+    std::atomic<int> frames{0};
+    d->on_frame = [&frames] { ++frames; };
+    ASSERT_TRUE(d->open(fd, "tone.mp4"));
+    ::close(fd);
+    d->play();
+    ASSERT_TRUE(within([&] { return d->position() > 0.1; }, 3000));
+    d->pause();
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    rusage a{}, b{};
+    ::getrusage(RUSAGE_SELF, &a);
+    std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+    ::getrusage(RUSAGE_SELF, &b);
+    EXPECT_LT(b.ru_nvcsw - a.ru_nvcsw, 20) << "it's woken while it's paused";
+
+    const int before = frames.load();
+    d->seek(0.5);
+    EXPECT_TRUE(within([&] { return frames.load() > before; }, 3000)) << "a seek shows its picture, paused";
+    EXPECT_NEAR(d->position(), 0.5, 0.1);
+    d->play();
+    EXPECT_TRUE(within([&] { return d->position() > 0.6; }, 3000)) << "it plays on";
+    d->pause();
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    const auto at = clock::now();
+    d.reset();
+    EXPECT_LT(clock::now() - at, std::chrono::seconds(2)) << "it ends, paused";
 }
 
 TEST(VideoDecoder, MutedWritesNoSound) {
