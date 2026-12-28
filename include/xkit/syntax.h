@@ -108,17 +108,26 @@ template <std::size_t N>
 constexpr std::array<SV, N> sorted(std::array<SV, N> a) { std::sort(a.begin(), a.end()); return a; }
 
 inline constexpr auto kC = sorted(std::to_array<SV>({
-    "alignas", "alignof", "asm", "break", "case", "catch", "class", "co_await", "co_return", "co_yield", "concept", "const",
+    "alignas", "alignof", "and", "asm", "bitand", "bitor", "break", "case", "catch", "class", "co_await", "co_return", "co_yield", "concept", "const",
     "const_cast", "consteval", "constexpr", "constinit", "continue", "decltype", "default", "delete", "do", "dynamic_cast",
     "else", "enum", "explicit", "export", "extern", "false", "final", "for", "friend", "goto", "if", "inline", "mutable",
-    "namespace", "new", "noexcept", "nullptr", "operator", "override", "private", "protected", "public", "register",
+    "namespace", "new", "noexcept", "not", "nullptr", "operator", "or", "override", "private", "protected", "public", "register",
     "reinterpret_cast", "requires", "restrict", "return", "sizeof", "static", "static_assert", "static_cast", "struct",
     "switch", "template", "this", "thread_local", "throw", "true", "try", "typedef", "typeid", "typename", "union", "using",
-    "virtual", "volatile", "while", "NULL"}));
+    "virtual", "volatile", "while", "xor", "NULL"}));
 inline constexpr auto kCTypes = sorted(std::to_array<SV>({
     "auto", "bool", "char", "char8_t", "char16_t", "char32_t", "double", "float", "int", "long", "short", "signed", "unsigned",
     "void", "wchar_t", "int8_t", "int16_t", "int32_t", "int64_t", "uint8_t", "uint16_t", "uint32_t", "uint64_t", "intptr_t",
     "uintptr_t", "size_t", "ssize_t", "ptrdiff_t", "off_t", "FILE"}));
+inline constexpr auto kStdTypes = sorted(std::to_array<SV>({      // after std::
+    "any", "array", "atomic", "bitset", "byte", "condition_variable", "deque", "error_code", "exception", "expected",
+    "forward_list", "fstream", "function", "future", "hash", "ifstream", "initializer_list", "invalid_argument", "istream",
+    "istringstream", "jthread", "list", "lock_guard", "logic_error", "map", "monostate", "move_only_function", "multimap",
+    "multiset", "mutex", "numeric_limits", "ofstream", "optional", "ostream", "ostringstream", "out_of_range", "pair",
+    "priority_queue", "promise", "queue", "recursive_mutex", "reference_wrapper", "runtime_error", "scoped_lock", "set",
+    "shared_lock", "shared_mutex", "shared_ptr", "source_location", "span", "stack", "stop_token", "string", "string_view",
+    "stringstream", "thread", "tuple", "unexpected", "unique_lock", "unique_ptr", "unordered_map", "unordered_set",
+    "variant", "vector", "weak_ptr", "wstring"}));
 inline constexpr auto kJs = sorted(std::to_array<SV>({
     "as", "async", "await", "break", "case", "catch", "class", "const", "continue", "debugger", "default", "delete", "do",
     "else", "enum", "export", "extends", "false", "finally", "for", "from", "function", "get", "if", "implements", "import",
@@ -142,8 +151,114 @@ inline constexpr auto kShellCommands = sorted(std::to_array<SV>({
     "alias", "cat", "cd", "chmod", "cp", "cut", "echo", "eval", "exec", "find", "grep", "kill", "ls", "mkdir", "mv", "printf",
     "pwd", "read", "rm", "sed", "set", "sort", "source", "sudo", "test", "xargs"}));
 
-// C, C++ and JavaScript. 1: in /* */. 2: in a raw string, R"(…)". 3: in `…`.
-inline uint32_t cLike(uint32_t state, SV s, Spans& out, bool js) {
+// A word as a number that a line's state can hold (its top bit is free): what a here-document or a
+// raw string ends with.
+inline constexpr uint32_t kUntilWord = 0x80000000u;
+inline uint32_t hashOf(SV w) noexcept {
+    uint32_t h = 2166136261u;
+    for (char c : w) h = (h ^ static_cast<unsigned char>(c)) * 16777619u;
+    return h & ~kUntilWord;
+}
+
+// C++'s numbers: 1'000'000, 0x1F, 1.5e-3f, 0x1p-2, 10ms.
+inline std::size_t cppNumberEnd(SV s, std::size_t i) noexcept {
+    const bool hex = s.substr(i).starts_with("0x") || s.substr(i).starts_with("0X");
+    for (; i < s.size(); ++i) {
+        const char c = s[i], before = i > 0 ? s[i - 1] : '\0';
+        if (word(c) || c == '.' || (c == '\'' && i + 1 < s.size() && word(s[i + 1]))) continue;
+        if ((c == '+' || c == '-') && (hex ? before == 'p' || before == 'P' : before == 'e' || before == 'E')) continue;
+        break;
+    }
+    return i;
+}
+// Is it written as types are: Widget, T, time_t? (Not kWidth, not MAX.)
+inline bool typeName(SV w) noexcept {
+    if (w.size() > 2 && w.ends_with("_t")) return true;
+    return w[0] >= 'A' && w[0] <= 'Z' && (w.size() == 1 || std::ranges::any_of(w, [](char c) { return c >= 'a' && c <= 'z'; }));
+}
+
+// C and C++. 1: in /* */. 2: in a // that goes on, after a \. 3: in a "…" that does. With the top
+// bit: in a raw string, R"end(…)end", the rest a hash of its end.
+inline uint32_t cpp(uint32_t state, SV s, Spans& out) {
+    std::size_t i = 0;
+    const bool goes_on = s.ends_with('\\');
+    auto rest = [&](std::size_t from, std::size_t end, TextStyle st) {   // true: closed on this line
+        add(out, from, std::min(end, s.size()), st);
+        i = std::min(end, s.size());
+        return end != SV::npos;
+    };
+    const auto suffixed = [&](std::size_t end) { return end != SV::npos && end < s.size() && letter(s[end]) ? wordEnd(s, end) : end; };   // "…"sv
+    const auto rawEnd = [&](std::size_t from, uint32_t hash) {
+        for (std::size_t p = s.find(')', from); p != SV::npos; p = s.find(')', p + 1)) {
+            const std::size_t q = s.find('"', p);
+            if (q == SV::npos) break;
+            if (q - p <= 17 && hashOf(s.substr(p + 1, q - p - 1)) == hash) return suffixed(q + 1);
+        }
+        return SV::npos;
+    };
+    if (state == 1 && !rest(0, past(s, 0, "*/"), TextStyle::Comment)) return 1;
+    if (state == 2) { add(out, 0, s.size(), TextStyle::Comment); return goes_on ? 2 : 0; }
+    if (state == 3 && !rest(0, suffixed(closeQuote(s, 0, '"')), TextStyle::String)) return goes_on ? 3 : 0;
+    if ((state & kUntilWord) && !rest(0, rawEnd(0, state & ~kUntilWord), TextStyle::String)) return state;
+
+    const std::size_t first = skipBlank(s, 0);
+    if (state == 0 && first < s.size() && s[first] == '#') {
+        const std::size_t b = skipBlank(s, first + 1), e = wordEnd(s, b);
+        const SV what = s.substr(b, e - b);
+        add(out, first, e, TextStyle::Meta);
+        i = e;
+        if (what == "error" || what == "warning") { add(out, skipBlank(s, e), s.size(), TextStyle::String); return 0; }   // (words, with any ' in them)
+        if (what.starts_with("include"))
+            if (const std::size_t f = skipBlank(s, e); f < s.size() && s[f] == '<' && s.find('>', f) != SV::npos)
+                (void)rest(f, s.find('>', f) + 1, TextStyle::String);
+    }
+    bool names_type = false;      // the next name is a type's: after class, struct, typename…
+    while (i < s.size()) {
+        const char c = s[i];
+        const SV here = s.substr(i);
+        if (here.starts_with("//")) { add(out, i, s.size(), TextStyle::Comment); return goes_on ? 2 : 0; }
+        if (here.starts_with("/*")) { if (!rest(i, past(s, i + 2, "*/"), TextStyle::Comment)) return 1; continue; }
+        if (here.starts_with("[["))
+            if (const std::size_t e = past(s, i + 2, "]]"); e != SV::npos) { (void)rest(i, e, TextStyle::Meta); continue; }   // [[nodiscard]]
+        if (digit(c) || (c == '.' && i + 1 < s.size() && digit(s[i + 1]))) { (void)rest(i, cppNumberEnd(s, i), TextStyle::Number); continue; }
+        const std::size_t e = letter(c) ? wordEnd(s, i) : i;
+        const SV w = s.substr(i, e - i);
+        const char q = e < s.size() ? s[e] : '\0';
+        // A string, and what may be before it: L"…", u8R"(…)".
+        if ((q == '"' || q == '\'') && (w.empty() || w == "L" || w == "u" || w == "U" || w == "u8" ||
+                                        (q == '"' && (w == "R" || w == "LR" || w == "uR" || w == "UR" || w == "u8R")))) {
+            names_type = false;
+            if (w.ends_with('R')) {
+                const std::size_t open = s.find('(', e + 1);
+                if (const SV end = s.substr(e + 1, open == SV::npos ? open : open - e - 1);
+                    open != SV::npos && end.size() <= 16 && end.find_first_of(" \t\\)\"") == SV::npos) {
+                    const uint32_t hash = hashOf(end);
+                    if (!rest(i, rawEnd(open + 1, hash), TextStyle::String)) return kUntilWord | hash;
+                    continue;
+                }
+            }
+            if (!rest(i, suffixed(closeQuote(s, e + 1, q)), TextStyle::String)) return q == '"' && goes_on ? 3 : 0;
+            continue;
+        }
+        if (w.empty()) { names_type = names_type && blank(c); ++i; continue; }
+        const char after = skipBlank(s, e) < s.size() ? s[skipBlank(s, e)] : '\0';
+        const bool member = (i > 0 && s[i - 1] == '.') || (i > 1 && s.substr(i - 2, 2) == "->");
+        const bool of_std = i >= 5 && s.substr(i - 5, 5) == "std::" && (i == 5 || !word(s[i - 6]));
+        const bool module = i == first && (w == "import" || w == "module") && blank(q) && (letter(after) || after == '<' || after == '"');
+        if (oneOf(w, kC) || module) {
+            add(out, i, e, TextStyle::Keyword);
+            names_type = w == "class" || w == "struct" || w == "union" || w == "enum" || w == "typename" || w == "concept";
+        } else {
+            if (oneOf(w, kCTypes) || names_type || (of_std && oneOf(w, kStdTypes)) || (!member && typeName(w))) add(out, i, e, TextStyle::Type);
+            names_type = false;
+        }
+        i = e;
+    }
+    return 0;
+}
+
+// 1: in /* */. 3: in `…`.
+inline uint32_t javaScript(uint32_t state, SV s, Spans& out) {
     std::size_t i = 0;
     auto rest = [&](std::size_t from, std::size_t end, TextStyle st) {   // true: closed on this line
         add(out, from, std::min(end, s.size()), st);
@@ -151,32 +266,20 @@ inline uint32_t cLike(uint32_t state, SV s, Spans& out, bool js) {
         return end != SV::npos;
     };
     if (state == 1 && !rest(0, past(s, 0, "*/"), TextStyle::Comment)) return 1;
-    if (state == 2 && !rest(0, past(s, 0, ")\""), TextStyle::String)) return 2;
     if (state == 3 && !rest(0, closeQuote(s, 0, '`'), TextStyle::String)) return 3;
-    if (state == 0 && !js) {
-        if (const std::size_t h = skipBlank(s, 0); h < s.size() && s[h] == '#') {
-            const std::size_t e = wordEnd(s, skipBlank(s, h + 1));
-            add(out, h, e, TextStyle::Meta);
-            i = e;
-            if (s.substr(h, e - h).ends_with("include"))
-                if (const std::size_t f = skipBlank(s, e); f < s.size() && s[f] == '<' && s.find('>', f) != SV::npos)
-                    (void)rest(f, s.find('>', f) + 1, TextStyle::String);
-        }
-    }
     while (i < s.size()) {
         const char c = s[i];
         const SV here = s.substr(i);
         if (here.starts_with("//")) { add(out, i, s.size(), TextStyle::Comment); return 0; }
         if (here.starts_with("/*")) { if (!rest(i, past(s, i + 2, "*/"), TextStyle::Comment)) return 1; continue; }
-        if (js && c == '`') { if (!rest(i, closeQuote(s, i + 1, '`'), TextStyle::String)) return 3; continue; }
-        if (!js && here.starts_with("R\"(")) { if (!rest(i, past(s, i + 3, ")\""), TextStyle::String)) return 2; continue; }
+        if (c == '`') { if (!rest(i, closeQuote(s, i + 1, '`'), TextStyle::String)) return 3; continue; }
         if (c == '"' || c == '\'') { (void)rest(i, closeQuote(s, i + 1, c), TextStyle::String); continue; }
         if (digit(c) || (c == '.' && i + 1 < s.size() && digit(s[i + 1]))) { (void)rest(i, numberEnd(s, i), TextStyle::Number); continue; }
         if (letter(c)) {
             const std::size_t e = wordEnd(s, i);
             const SV w = s.substr(i, e - i);
-            if (js ? oneOf(w, kJs) : oneOf(w, kC)) add(out, i, e, TextStyle::Keyword);
-            else if (js ? oneOf(w, kJsTypes) : oneOf(w, kCTypes)) add(out, i, e, TextStyle::Type);
+            if (oneOf(w, kJs)) add(out, i, e, TextStyle::Keyword);
+            else if (oneOf(w, kJsTypes)) add(out, i, e, TextStyle::Type);
             i = e;
             continue;
         }
@@ -226,17 +329,11 @@ inline uint32_t python(uint32_t state, SV s, Spans& out) {
 
 // 1: in '…'. 2: in "…". With the top bit: in a here-document, the rest a hash of
 // the word that ends it.
-inline constexpr uint32_t kHereDoc = 0x80000000u;
-inline uint32_t hashOf(SV w) noexcept {
-    uint32_t h = 2166136261u;
-    for (char c : w) h = (h ^ static_cast<unsigned char>(c)) * 16777619u;
-    return h & ~kHereDoc;
-}
 inline uint32_t shell(uint32_t state, SV s, Spans& out) {
-    if (state & kHereDoc) {
+    if (state & kUntilWord) {
         SV w = s;
         while (!w.empty() && w.front() == '\t') w.remove_prefix(1);   // (<<- lets it be indented)
-        const bool end = (kHereDoc | hashOf(w)) == state;
+        const bool end = (kUntilWord | hashOf(w)) == state;
         add(out, 0, s.size(), end ? TextStyle::Meta : TextStyle::String);
         return end ? 0 : state;
     }
@@ -277,7 +374,7 @@ inline uint32_t shell(uint32_t state, SV s, Spans& out) {
             const std::size_t e = wordEnd(s, b);
             if (e > b && letter(s[b])) {                        // (1 << 2 is a shift)
                 add(out, b, e, TextStyle::Meta);
-                next = kHereDoc | hashOf(s.substr(b, e - b));
+                next = kUntilWord | hashOf(s.substr(b, e - b));
                 i = e + (q && e < s.size() && s[e] == q ? 1 : 0);
                 continue;
             }
@@ -439,7 +536,7 @@ inline uint32_t html(uint32_t state, SV s, Spans& out) {
             std::size_t e = i;
             while (e < s.size() && !lowerAt(e, close)) ++e;
             Spans in;
-            more = at == kScript ? cLike(more, s.substr(i, e - i), in, true) : css(more, s.substr(i, e - i), in);
+            more = at == kScript ? javaScript(more, s.substr(i, e - i), in) : css(more, s.substr(i, e - i), in);
             for (const TextSpan& sp : in) add(out, sp.begin + i, sp.end + i, sp.style);
             i = e;
             if (i >= s.size()) return at | (more << 4);
@@ -764,8 +861,8 @@ inline uint32_t makefile(uint32_t state, SV s, Spans& out) {
 // One line's coloured pieces; returns what the next line starts in.
 inline uint32_t colour(Language l, uint32_t state, std::string_view line, std::vector<TextSpan>& out) {
     switch (l) {
-        case Language::C:          return detail::cLike(state, line, out, false);
-        case Language::JavaScript: return detail::cLike(state, line, out, true);
+        case Language::C:          return detail::cpp(state, line, out);
+        case Language::JavaScript: return detail::javaScript(state, line, out);
         case Language::Python:     return detail::python(state, line, out);
         case Language::Shell:      return detail::shell(state, line, out);
         case Language::Json:       return detail::json(line, out);

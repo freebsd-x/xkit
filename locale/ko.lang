@@ -3351,6 +3351,7 @@ Do you trust the authors of {0}?={0}의 작성자를 신뢰하나요?
 Building and running it starts programs from this folder, which can do whatever you can. Reading and editing its files doesn't need this.=빌드하고 실행하면 이 폴더의 프로그램이 시작되며, 그 프로그램은 사용자가 할 수 있는 모든 일을 할 수 있습니다. 파일을 읽고 편집하는 데에는 필요하지 않습니다.
 Trust and Go On=신뢰하고 계속
 Failed: {0} errors=실패: 오류 {0}개
+Failed: 1 error=실패: 오류 1개
 Failed ({0})=실패 ({0})
 {0} isn't in this folder.={0}은(는) 이 폴더에 없습니다.
 Open Folder=폴더 열기

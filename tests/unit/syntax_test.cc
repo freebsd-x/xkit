@@ -52,6 +52,29 @@ TEST(Syntax, C) {
     EXPECT_EQ("{s:R\"(if}\n{s:x)\"};", show(Language::C, "R\"(if\nx)\";"));
 }
 
+TEST(Syntax, CppInFull) {
+    EXPECT_EQ("{t:int} n = {n:1'000'000} + {n:0xFF'FFu} + {n:1.5e-3f} - {n:0x1p-2} + {n:.5}, c = {s:'\\''};",
+              show(Language::C, "int n = 1'000'000 + 0xFF'FFu + 1.5e-3f - 0x1p-2 + .5, c = '\\'';"));
+    EXPECT_EQ("{n:0xE}+{n:1}", show(Language::C, "0xE+1"));                       // (a sum, not an exponent)
+    EXPECT_EQ("{m:[[nodiscard]]} {t:bool} ok(a[b[{n:0}]]);", show(Language::C, "[[nodiscard]] bool ok(a[b[0]]);"));
+    EXPECT_EQ("std::{t:vector}<{t:Widget}*> list; w.Show(); kMost = MAX; {t:time_t} at; {t:T} t;",
+              show(Language::C, "std::vector<Widget*> list; w.Show(); kMost = MAX; time_t at; T t;"));
+    EXPECT_EQ("{k:enum} {k:class} {t:colour} : {t:uint8_t} { red }; {k:struct} {t:stat} st; {k:struct} { {t:int} a; } b;",
+              show(Language::C, "enum class colour : uint8_t { red }; struct stat st; struct { int a; } b;"));
+    EXPECT_EQ("{k:template} <{k:class}> {t:void} f(); {k:class} {m:[[x]]} {t:foo};", show(Language::C, "template <class> void f(); class [[x]] foo;"));
+    // Strings: their kinds, their endings, and the ones that go on.
+    EXPECT_EQ("{s:u8\"a\"sv} {s:L'x'} {s:\"b\"_s} lx", show(Language::C, "u8\"a\"sv L'x' \"b\"_s lx"));
+    EXPECT_EQ("{s:R\"sql(a )\" b}\n{s:)sq\" (c)}\n{s:x)sql\"} + {n:1}", show(Language::C, "R\"sql(a )\" b\n)sq\" (c)\nx)sql\" + 1"));
+    EXPECT_EQ("{s:\"a \\}\n{s:b\"} {k:if}\n{c:// why \\}\n{c:int}\n{t:int}", show(Language::C, "\"a \\\nb\" if\n// why \\\nint\nint"));
+    EXPECT_EQ("{s:\"open}\n{t:int}", show(Language::C, "\"open\nint"));             // (one left open colours its own line only)
+    EXPECT_EQ("{m:#error} {s:don't}\n{t:int}", show(Language::C, "#error don't\nint"));
+    EXPECT_EQ("{k:import} std;\n{t:int} import = {n:1}; import(x);", show(Language::C, "import std;\nint import = 1; import(x);"));
+}
+
+TEST(Syntax, JavaScript) {
+    EXPECT_EQ("{k:const} a = {s:`x}\n{s:y`} + {n:1}; {c:/* b}\n{c:*/} {t:Math}.PI", show(Language::JavaScript, "const a = `x\ny` + 1; /* b\n*/ Math.PI"));
+}
+
 TEST(Syntax, Python) {
     EXPECT_EQ("{m:@cache}\n{k:def} f({t:self}): {c:# it's}", show(Language::Python, "@cache\ndef f(self): # it's"));
     EXPECT_EQ("x = {s:\"\"\"if}\n{s:end\"\"\"} {k:or} {n:1}", show(Language::Python, "x = \"\"\"if\nend\"\"\" or 1"));
@@ -96,7 +119,7 @@ TEST(Syntax, MesonTomlYamlMake) {
 TEST(Syntax, AnythingIsSafeAndNoCharacterIsCutInTwo) {
     std::mt19937 r(7);
     const std::string bits[] = {"\"", "'", "`", "\\", "/*", "*/", "//", "<", ">", "</script", "<script>", "<style>", "<<", "EOF", "#", "-", "$",
-                                "{", "}", ":", "@", "한글", "é", "a", "1", ".", " ", "\t", "'''", "\"\"\"", "```", "[", "](", ")", "&", ";", "R\"(", "r#\"", "#[", "|", "=", ".if", ",", "$(", "- ", "---", "\xff", "<!--", "-->"};
+                                "{", "}", ":", "@", "한글", "é", "a", "1", ".", " ", "\t", "'''", "\"\"\"", "```", "[", "](", ")", "&", ";", "R\"(", "R\"ab(", ")ab\"", "u8", "[[", "]]", "std::", "r#\"", "#[", "|", "=", ".if", ",", "$(", "- ", "---", "\xff", "<!--", "-->"};
     for (int l = 0; l <= static_cast<int>(Language::Make); ++l)
         for (int n = 0; n < 3000; ++n) {
             uint32_t state = 0;
