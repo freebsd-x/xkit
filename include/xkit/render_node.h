@@ -1181,6 +1181,7 @@ public:
         applyScroll();
     }
     void setBarActive(bool on) noexcept { bar_active_ = on; }
+    [[nodiscard]] bool barHeld() const noexcept { return bar_active_; }   // its thumb is being dragged
 
     void setScrollY(float y) noexcept { scroll_y_ = std::max(0.0f, y); }
     // Its content moved to where it's scrolled, as far as it was last laid out to go.
