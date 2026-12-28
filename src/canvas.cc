@@ -209,16 +209,53 @@ public:
     [[nodiscard]] bool handleEvent(const fbx::shared::InputMessage& e) noexcept override {
         using fbx::shared::InputEventType;
         CanvasWidget& w = *std::static_pointer_cast<CanvasWidget>(widget_);
-        if (!w.on_pointer_) return false;
-        if (e.type_ != InputEventType::MouseMove && e.type_ != InputEventType::TouchDown && e.type_ != InputEventType::TouchMove) return false;
+        if (!w.on_pointer_ && !w.on_button_) return false;
+        const bool finger = e.type_ == InputEventType::TouchDown || e.type_ == InputEventType::TouchMove;
+        if (e.type_ == InputEventType::TouchUp) {       // (it says no place: where the finger was)
+            if (w.on_button_ && e.modifiers_ == 0 && std::exchange(finger_, false)) w.on_button_(kLeft, false, x_, y_);
+            return false;
+        }
+        if (e.type_ != InputEventType::MouseMove && e.type_ != InputEventType::MouseButton && !finger) return false;
         const Offset at = renderNode_->getAbsoluteOffset();
         const auto size = renderNode_->getSize();
         const float x = static_cast<float>(e.value_a_) - at.x_, y = static_cast<float>(e.value_b_) - at.y_;
         const bool over = x >= 0 && y >= 0 && x < size.width_ && y < size.height_;
+        if (e.type_ == InputEventType::MouseButton) {
+            if (!w.on_button_) return false;
+            const uint32_t button = e.modifiers_ >> 16 != 0 ? e.modifiers_ >> 16 : kLeft;
+            const auto bit = button >= kLeft && button < kLeft + 8 ? static_cast<uint8_t>(1u << (button - kLeft)) : uint8_t{0};
+            if (e.char_value_ == 0) {
+                if ((held_ & bit) == 0) return false;   // (it went down somewhere else)
+                held_ = static_cast<uint8_t>(held_ & ~bit);
+                w.on_button_(button, false, x, y);
+                return true;
+            }
+            if (!over || bit == 0) return false;
+            held_ |= bit;
+            XApplication::capturePointerBeyond(shared_from_this());
+            w.on_button_(button, true, x, y);
+            return true;
+        }
+        if (finger && e.modifiers_ == 0) {              // (the first finger)
+            x_ = x, y_ = y;
+            if (e.type_ == InputEventType::TouchDown && over && w.on_button_) {
+                if (w.on_pointer_) w.on_pointer_(x, y, true);
+                w.over_ = finger_ = true;
+                w.on_button_(kLeft, true, x, y);
+                return true;
+            }
+        }
+        if (!w.on_pointer_) return false;
         if (over || w.over_) w.on_pointer_(x, y, over);
         w.over_ = over;
         return false;   // (others under the pointer hear of it too)
     }
+
+private:
+    static constexpr uint32_t kLeft = CanvasWidget::kLeftButton;
+    uint8_t held_ = 0;          // the buttons that went down here
+    bool finger_ = false;       // and a finger, last at
+    float x_ = 0, y_ = 0;
 };
 
 std::shared_ptr<Element> CanvasWidget::createElement() noexcept {

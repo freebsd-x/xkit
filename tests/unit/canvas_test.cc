@@ -134,6 +134,40 @@ TEST_F(CanvasTest, SaysWhereThePointerIs) {
     EXPECT_FALSE(std::get<2>(said[1]));
 }
 
+// A button is told where it goes down over the canvas, and going up wherever that is; one
+// that went down elsewhere isn't the canvas's.
+TEST_F(CanvasTest, ButtonsAndAFinger) {
+    std::vector<std::tuple<uint32_t, bool, float, float>> said;
+    auto w = std::make_shared<CanvasWidget>([](Painter&, float, float) {});
+    w->setFixedSize(60, 30);
+    w->setOnButton([&](uint32_t button, bool down, float x, float y) { said.emplace_back(button, down, x, y); });
+    auto el = w->createElement();
+    el->mount(nullptr);
+    (void)frame(*el, 500, 500);
+    const auto send = [&](shared::InputEventType type, int x, int y, bool down, uint32_t button) {
+        shared::InputMessage m{};
+        m.type_ = type, m.value_a_ = x, m.value_b_ = y, m.char_value_ = down ? 1 : 0, m.modifiers_ = button << 16;
+        return el->handleEvent(m);
+    };
+    using enum shared::InputEventType;
+    EXPECT_FALSE(send(MouseButton, 200, 10, true, 272));        // beside it
+    EXPECT_FALSE(send(MouseButton, 20, 10, false, 272));        // let go over it: not its press
+    EXPECT_TRUE(said.empty());
+    EXPECT_TRUE(send(MouseButton, 20, 10, true, 272));
+    EXPECT_TRUE(send(MouseButton, 21, 10, true, 273));
+    EXPECT_TRUE(send(MouseButton, 200, 40, false, 272));
+    EXPECT_TRUE(send(MouseButton, 21, 10, false, 273));
+    EXPECT_TRUE(send(TouchDown, 5, 6, false, 0));
+    (void)send(TouchMove, 9, 6, false, 0);
+    (void)send(TouchUp, 0, 0, false, 0);
+    ASSERT_EQ(said.size(), 6u);
+    EXPECT_EQ(said[0], std::make_tuple(272u, true, 20.0f, 10.0f));
+    EXPECT_EQ(said[2], std::make_tuple(272u, false, 200.0f, 40.0f));
+    EXPECT_EQ(said[3], std::make_tuple(273u, false, 21.0f, 10.0f));
+    EXPECT_EQ(said[4], std::make_tuple(272u, true, 5.0f, 6.0f));
+    EXPECT_EQ(said[5], std::make_tuple(272u, false, 9.0f, 6.0f));
+}
+
 // Text is put down with its baseline where it's asked for, in its colour. (Without a font
 // on the machine there's nothing to see.)
 TEST_F(CanvasTest, TextStandsOnItsBaseline) {

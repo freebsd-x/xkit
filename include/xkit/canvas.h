@@ -41,6 +41,10 @@ public:
     // Where the pointer or a finger is over it, from its top left; `over` false once as it
     // leaves. (For a tooltip, a crosshair, the point of a chart under the pointer.)
     void setOnPointer(std::function<void(float x, float y, bool over)> f) { on_pointer_ = std::move(f); }
+    // A mouse button went down over it, or up again wherever the pointer is by then (x and y
+    // as setOnPointer has them). A finger is the left button.
+    static constexpr uint32_t kLeftButton = 272, kRightButton = 273, kMiddleButton = 274;
+    void setOnButton(std::function<void(uint32_t button, bool down, float x, float y)> f) { on_button_ = std::move(f); }
 
     // Drawn by the graphics card (x2d/gpu.h), for a large canvas that changes every frame: a
     // game's board, a big chart that moves. It is the same drawing, but the edges of shapes
@@ -66,6 +70,7 @@ private:
     };
     Draw draw_;
     std::function<void(float, float, bool)> on_pointer_;
+    std::function<void(uint32_t, bool, float, float)> on_button_;
     float height_ = 0;
     bool over_ = false;
     bool on_card_ = false;
