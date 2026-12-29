@@ -2049,6 +2049,7 @@ Swap=바꾸기
 To which unit=변환 후 단위
 The same in=같은 값
 There's something missing at the end=끝에 빠진 것이 있습니다
+There's no sign between two numbers=두 숫자 사이에 기호가 없습니다
 “{0}” isn't known here=“{0}”은(는) 알 수 없습니다
 That's too deep=괄호가 너무 깊습니다
 There's no answer to that=답이 없습니다
