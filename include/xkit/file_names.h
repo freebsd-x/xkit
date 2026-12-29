@@ -84,9 +84,9 @@ inline std::string size(uint64_t bytes) {
     static const char* unit[] = {"bytes", "KB", "MB", "GB", "TB"};
     double v = static_cast<double>(bytes);
     int u = 0;
-    while (v >= 1000 && u < 4) { v /= 1000; ++u; }
+    while (u < 4 && v >= (u == 0 ? 1000 : 999.5)) { v /= 1000; ++u; }   // (not "1000 KB")
     char out[32];
-    std::snprintf(out, sizeof(out), u == 0 || v >= 100 ? "%.0f %s" : "%.1f %s", v, unit[u]);
+    std::snprintf(out, sizeof(out), u == 0 || v >= 99.95 ? "%.0f %s" : "%.1f %s", v, bytes == 1 ? "byte" : unit[u]);
     return out;
 }
 
