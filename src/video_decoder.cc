@@ -1,4 +1,3 @@
-#include "sws_open.h"
 #include "xkit/video_decoder.h"
 
 #include "xkit/media_file.h"
@@ -29,6 +28,8 @@ extern "C" {
 #include <libswresample/swresample.h>
 #include <libswscale/swscale.h>
 }
+
+#include "picture_scaler.h"
 
 namespace fbx::xkit {
 
@@ -110,13 +111,14 @@ struct VideoDecoder::Ff {
     AVFormatContext* fmt = nullptr;
     AVCodecContext* codec = nullptr;
     SwsContext* sws = nullptr;
-    int sws_w = 0, sws_h = 0, sws_fmt = -1;   // what it was made to scale from
+    PictureKind sws_from;                     // what it was made to scale from
     uint32_t out_w = 0, out_h = 0;            // and to
     AVStream* st = nullptr;
-    // The scaler for pictures of this size and format (made again when they change):
+    // The scaler for pictures of this size, format and colours (made again when they change):
     // shown at their sample aspect ratio, no wider than kMaxWidth.
-    bool scaleFrom(int w, int h, int format) noexcept {
-        if (sws && w == sws_w && h == sws_h && format == sws_fmt) return true;
+    bool scaleFrom(const PictureKind& from) noexcept {
+        const auto [w, h, format, space, range] = from;
+        if (sws && from == sws_from) return true;
         if (w <= 0 || h <= 0 || format < 0) return false;
         uint32_t ow = static_cast<uint32_t>(w), oh = static_cast<uint32_t>(h);
         const AVRational sar = av_guess_sample_aspect_ratio(fmt, st, nullptr);
@@ -125,13 +127,11 @@ struct VideoDecoder::Ff {
             oh = std::max<uint32_t>(1, static_cast<uint32_t>(static_cast<uint64_t>(oh) * kMaxWidth / ow));
             ow = kMaxWidth;
         }
-        SwsContext* made = fbx::xkit::openSwsToRgba(w, h, static_cast<AVPixelFormat>(format), static_cast<int>(ow), static_cast<int>(oh));
+        SwsContext* made = scalerToRgba(from, static_cast<int>(ow), static_cast<int>(oh), true);
         if (!made) return false;
         if (sws) sws_freeContext(sws);
         sws = made;
-        sws_w = w;
-        sws_h = h;
-        sws_fmt = format;
+        sws_from = from;
         out_w = ow;
         out_h = oh;
         return true;
@@ -572,7 +572,7 @@ bool VideoDecoder::openWith(Source read, int64_t total, const std::string& name)
     // it is: its pixel format then isn't known yet. The usual one meanwhile; each frame's own
     // is taken as it's decoded.)
     const int pix_fmt = ff->codec->pix_fmt != AV_PIX_FMT_NONE ? ff->codec->pix_fmt : AV_PIX_FMT_YUV420P;
-    if (!ff->scaleFrom(ff->codec->width, ff->codec->height, pix_fmt)) return false;
+    if (!ff->scaleFrom({ff->codec->width, ff->codec->height, pix_fmt, ff->codec->colorspace, ff->codec->color_range})) return false;
     // (Taken sideways, by a phone: how to turn it, to show it.)
     if (const AVPacketSideData* side = av_packet_side_data_get(st->codecpar->coded_side_data, st->codecpar->nb_coded_side_data, AV_PKT_DATA_DISPLAYMATRIX);
         side && side->size >= sizeof ff->matrix) {
@@ -817,11 +817,13 @@ void VideoDecoder::publish(double at) noexcept {
         return;
     }
     // (Adaptive streaming changes size as it goes: a scaler for what this one is.)
-    if (!f.scaleFrom(f.frame->width, f.frame->height, f.frame->format)) return;
-    std::vector<uint8_t> out(static_cast<size_t>(f.out_w) * f.out_h * 4);
+    if (!f.scaleFrom(PictureKind::of(*f.frame))) return;
+    const size_t bytes = static_cast<size_t>(f.out_w) * f.out_h * 4;
+    std::vector<uint8_t> out(bytes + scalerRoom(f.out_w));
     uint8_t* dst[4] = {out.data(), nullptr, nullptr, nullptr};
     const int stride[4] = {static_cast<int>(f.out_w * 4), 0, 0, 0};
     sws_scale(f.sws, f.frame->data, f.frame->linesize, 0, f.frame->height, dst, stride);
+    out.resize(bytes);
     uint32_t w = f.out_w, h = f.out_h;
     if (f.turned) (void)applyDisplayMatrix(f.matrix, out, w, h);
     {

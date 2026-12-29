@@ -529,3 +529,16 @@ TEST(VideoSurface, PlaysAgainAfterTheEnd) {
     video->close();
     EXPECT_LT(std::chrono::steady_clock::now() - at, std::chrono::seconds(2));
 }
+
+// Both files are one green, (30, 160, 60): HD's as BT.709 has it, the small one as BT.601.
+// (Every video was taken to be BT.601: HD's greens and reds were off.)
+TEST(VideoDecoder, AVideosColoursAreItsOwn) {
+    for (const char* name : {"green_hd.mp4", "green_hd_unsaid.mp4", "green_small.mp4"}) {
+        const std::vector<uint8_t> p = firstPicture(name, {});
+        ASSERT_GE(p.size(), 4u) << name;
+        const size_t at = p.size() / 8 * 4;   // (in the middle)
+        EXPECT_NEAR(p[at], 30, 4) << name;
+        EXPECT_NEAR(p[at + 1], 160, 4) << name;
+        EXPECT_NEAR(p[at + 2], 60, 4) << name;
+    }
+}

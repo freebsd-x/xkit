@@ -1,4 +1,3 @@
-#include "sws_open.h"
 #include "xkit/video_surface.h"
 #include "clocked_ring.h"
 #include "xkit/application.h"
@@ -31,6 +30,8 @@ extern "C" {
 #include <libavutil/imgutils.h>
 #include <libavutil/channel_layout.h>
 }
+
+#include "picture_scaler.h"
 
 namespace fbx::xkit {
 
@@ -106,6 +107,7 @@ struct XVideoSurface::FfCtx {
     AVCodecContext*  vid_ctx{nullptr};
     AVCodecContext*  aud_ctx{nullptr};
     SwsContext*      sws{nullptr};
+    PictureKind      sws_from;       // what it was made to scale from
     SwrContext*      swr{nullptr};
     AVFrame*         frame{nullptr};
     AVFrame*         rgb_frame{nullptr};
@@ -287,12 +289,10 @@ bool XVideoSurface::attach(std::unique_ptr<FfCtx> ff, const std::string& path) n
     const int dst_w = static_cast<int>(view_w_);
     const int dst_h = static_cast<int>(view_h_);
     av_image_alloc(ff->rgb_frame->data, ff->rgb_frame->linesize,
-                   dst_w, dst_h, AV_PIX_FMT_RGBA, 1);
+                   dst_w, dst_h + 4, AV_PIX_FMT_RGBA, 64);   // (room past the end: scalerRoom)
     ff->rgb_frame->width  = dst_w;
     ff->rgb_frame->height = dst_h;
     ff->rgb_frame->format = AV_PIX_FMT_RGBA;
-
-    ff->sws = fbx::xkit::openSwsToRgba(ff->vid_ctx->width, ff->vid_ctx->height, ff->vid_ctx->pix_fmt, dst_w, dst_h);
 
     file_path_ = path;
     ff_ = std::move(ff);
@@ -467,10 +467,16 @@ void XVideoSurface::decodeLoop() noexcept {
                 std::this_thread::sleep_for(
                     std::chrono::duration<double>(diff - 0.001));
 
-            // Scale → RGBA
+            // Scale → RGBA (the size and colours can change as it goes)
+            if (const PictureKind from = PictureKind::of(*f.frame); !f.sws || from != f.sws_from) {
+                sws_freeContext(f.sws);
+                f.sws = scalerToRgba(from, static_cast<int>(view_w_), static_cast<int>(view_h_), true);
+                f.sws_from = from;
+            }
+            if (!f.sws) continue;
             sws_scale(f.sws,
                       f.frame->data, f.frame->linesize, 0,
-                      f.vid_ctx->height,
+                      f.frame->height,
                       f.rgb_frame->data, f.rgb_frame->linesize);
 
             // Copy into shared frame buffer

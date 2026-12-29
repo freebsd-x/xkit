@@ -1,4 +1,3 @@
-#include "sws_open.h"
 #include "xkit/media_file.h"
 
 extern "C" {
@@ -7,6 +6,8 @@ extern "C" {
 #include <libavutil/imgutils.h>
 #include <libswscale/swscale.h>
 }
+
+#include "picture_scaler.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -103,15 +104,14 @@ static bool takePicture(const AVFrame* frame, uint32_t& width, uint32_t& height,
     width  = std::max(1u, static_cast<uint32_t>(src_w * scale));
     height = std::max(1u, static_cast<uint32_t>(src_h * scale));
 
-    SwsContext* sws = fbx::xkit::openSwsToRgba(static_cast<int>(src_w), static_cast<int>(src_h), static_cast<AVPixelFormat>(frame->format),
-                                               static_cast<int>(width), static_cast<int>(height));
+    SwsContext* sws = scalerToRgba(PictureKind::of(*frame), static_cast<int>(width), static_cast<int>(height), false);
     if (!sws) { error = "unsupported pixel format"; return false; }
     // Room past the image: swscale's vector loops may write beyond a line's end, and
     // its last line's overrun went into whatever the heap had next (a page's script
     // values, overwritten by a row of a 34-pixel avatar: tistory.com's crashes).
     std::vector<uint8_t> rgba;
     const size_t image_bytes = static_cast<size_t>(width) * height * 4;
-    rgba.assign(image_bytes + static_cast<size_t>(width) * 4 * 2 + 256, 0);
+    rgba.assign(image_bytes + scalerRoom(width), 0);
     uint8_t* dst[4] = {rgba.data(), nullptr, nullptr, nullptr};
     int dst_stride[4] = {static_cast<int>(width * 4), 0, 0, 0};
     const int rows = sws_scale(sws, frame->data, frame->linesize, 0, static_cast<int>(src_h), dst, dst_stride);
