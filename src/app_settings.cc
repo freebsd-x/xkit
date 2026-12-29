@@ -37,17 +37,20 @@ void call(shared::AppSettingsOpcode op, const std::string& name, const std::stri
 
 }  // namespace
 
-void AppSettings::load(const std::string& name, std::function<void(const std::string&)> got) noexcept {
+void AppSettings::load(const std::string& name, std::function<void(const std::string&)> got, std::function<void()> none) noexcept {
     if (!got || !fits(name, "")) return;
-    call(shared::AppSettingsOpcode::Get, name, "", [name, got = std::move(got)](const shared::XBusMessage& m) {
+    call(shared::AppSettingsOpcode::Get, name, "", [name, got = std::move(got), none = std::move(none)](const shared::XBusMessage& m) {
         shared::AppSetting s{};
         std::memcpy(&s, m.payload_, sizeof(s));
         // Saved here meanwhile, or not yet sent: that value stands (the service's could
         // be older; it was dropped, and nothing given, before). "" is none.
         if (const auto it = g_saved.find(name); it != g_saved.end()) {
             if (!it->second.empty()) got(it->second);
+            else if (none) none();
         } else if (s.found_ == 1) {
             got(std::string(s.value_, ::strnlen(s.value_, sizeof(s.value_))));
+        } else if (none) {
+            none();
         }
     });
 }

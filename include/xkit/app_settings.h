@@ -18,7 +18,7 @@ namespace fbx::xkit {
 class AppSettings {
 public:
     // `got` runs with the value kept, soon after; not at all if there is none.
-    static void load(const std::string& name, std::function<void(const std::string&)> got) noexcept;
+    static void load(const std::string& name, std::function<void(const std::string&)> got, std::function<void()> none = {}) noexcept;   // (none: nothing saved)
     // Kept within half a second (a slider being dragged saves once or twice, not each
     // step), and before the app ends.
     static void save(const std::string& name, const std::string& value) noexcept;
