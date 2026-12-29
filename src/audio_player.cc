@@ -111,7 +111,7 @@ std::vector<int16_t> AudioPlayer::startupSound() {
     static constexpr Note kNotes[] = {{38, 0.9, 0.5}, {45, 0.7, 0.4}, {50, 0.7, 0.6}, {57, 0.5, 0.3},
                                       {64, 0.42, 0.7}, {66, 0.36, 0.45}, {69, 0.3, 0.55}};
     struct Partial { double times, level, lasts; };
-    static constexpr Partial kPartials[] = {{1, 1.0, 1.0}, {2, 0.35, 0.8}, {3, 0.12, 0.6}, {4, 0.05, 0.45}};
+    static constexpr Partial kPartials[] = {{1, 1, 1}, {2, 0.35, 0.8}, {3, 0.12, 0.6}, {4, 0.05, 0.45}};
     struct Echo { double after, level; bool crossed; };
     static constexpr Echo kEchoes[] = {{0.061, 0.30, true}, {0.113, 0.22, false}, {0.197, 0.16, true},
                                        {0.311, 0.10, false}, {0.433, 0.06, true}};
