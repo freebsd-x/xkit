@@ -306,6 +306,7 @@ TEST(ListView, APlacesNameComesFirst) {
     using S = std::vector<std::string>;
     f.list->setPlain(true);
     EXPECT_EQ(shows("HOLIDAY", "FAT32"), (S{"HOLIDAY", "FAT32"}));
-    const std::string name = "Pictures of the summer, all of them";
-    EXPECT_EQ(shows(name, "FAT32"), S{name});
+    const auto long_one = shows("Pictures of the summer and of all the winters before it", "FAT32");
+    ASSERT_EQ(long_one.size(), 1u);                          // as much of the name as fits, and no type
+    EXPECT_TRUE(long_one[0].starts_with("Pictures of the")) << long_one[0];
 }
