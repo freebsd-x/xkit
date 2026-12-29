@@ -102,4 +102,55 @@ std::expected<void, std::error_code> AudioPlayer::playChime() noexcept {
     return play(buf);
 }
 
+// Seven notes of four partials each, slightly detuned against each other so it moves;
+// each swells in over a third of a second and dies away, the upper partials sooner. A few
+// soft echoes, crossed between left and right, give it some room.
+std::vector<int16_t> AudioPlayer::startupSound() {
+    constexpr double kRate = 44100.0, kLong = 3.6, kNote = 3.1, kAttack = 0.35, kDecay = 1.0, kDetune = 0.0015;
+    struct Note { int midi; double level, pan; };
+    static constexpr Note kNotes[] = {{38, 0.9, 0.5}, {45, 0.7, 0.4}, {50, 0.7, 0.6}, {57, 0.5, 0.3},
+                                      {64, 0.42, 0.7}, {66, 0.36, 0.45}, {69, 0.3, 0.55}};
+    struct Partial { double times, level, lasts; };
+    static constexpr Partial kPartials[] = {{1, 1.0, 1.0}, {2, 0.35, 0.8}, {3, 0.12, 0.6}, {4, 0.05, 0.45}};
+    struct Echo { double after, level; bool crossed; };
+    static constexpr Echo kEchoes[] = {{0.061, 0.30, true}, {0.113, 0.22, false}, {0.197, 0.16, true},
+                                       {0.311, 0.10, false}, {0.433, 0.06, true}};
+    const auto frames = static_cast<size_t>(kRate * kLong), sounding = static_cast<size_t>(kRate * kNote);
+    std::vector<double> dry[2] = {std::vector<double>(frames), std::vector<double>(frames)};
+    for (const Note& n : kNotes) {
+        const double hz = 440.0 * std::pow(2.0, (n.midi - 69) / 12.0);
+        const double left = n.level * std::cos(n.pan * M_PI / 2), right = n.level * std::sin(n.pan * M_PI / 2);
+        for (size_t k = 0; k < std::size(kPartials); ++k) {
+            const Partial& p = kPartials[k];
+            const double step = 2 * M_PI * hz * p.times * (1 + kDetune * (k % 2 ? 1 : -1)) / kRate;
+            for (size_t i = 0; i < sounding; ++i) {
+                const double t = static_cast<double>(i) / kRate;
+                const double in = 0.5 - 0.5 * std::cos(M_PI * std::min(1.0, t / kAttack));
+                const double out = std::min(1.0, (kNote - t) / 0.25);   // (no click where it stops)
+                const double s = std::sin(step * static_cast<double>(i)) * p.level * in * std::exp(-t / (kDecay * p.lasts)) * out;
+                dry[0][i] += s * left;
+                dry[1][i] += s * right;
+            }
+        }
+    }
+    std::vector<double> wet[2] = {dry[0], dry[1]};
+    for (const Echo& e : kEchoes) {
+        const auto by = static_cast<size_t>(e.after * kRate);
+        for (int c = 0; c < 2; ++c) {
+            const std::vector<double>& from = dry[e.crossed ? 1 - c : c];
+            for (size_t i = by; i < frames; ++i) wet[c][i] += from[i - by] * e.level;
+        }
+    }
+    double peak = 1e-9;
+    for (const auto& side : wet) for (double v : side) peak = std::max(peak, std::abs(v));
+    // Half of full: about as loud as a notification, and the volume is the desktop's.
+    const double gain = 0.5 * 32767.0 / peak;
+    std::vector<int16_t> out(frames * 2);
+    for (size_t i = 0; i < frames; ++i) {
+        out[i * 2] = static_cast<int16_t>(std::lround(wet[0][i] * gain));
+        out[i * 2 + 1] = static_cast<int16_t>(std::lround(wet[1][i] * gain));
+    }
+    return out;
+}
+
 } // namespace fbx::xkit

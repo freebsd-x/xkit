@@ -30,6 +30,12 @@ public:
     // Stops the sound playing, if there is one.
     void stop() noexcept { closeStream(); }
 
+    // The start-up sound, "Dawn", for play(): one warm open chord (D with its ninth) that
+    // swells in and fades, about three and a half seconds. Made here from sine tones, no
+    // recording: 44.1 kHz, 16-bit, left and right interleaved. A third of a second's work:
+    // not for the thread that draws.
+    [[nodiscard]] static std::vector<int16_t> startupSound();
+
 private:
     void closeStream() noexcept;
 
