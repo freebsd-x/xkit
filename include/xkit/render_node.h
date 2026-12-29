@@ -249,7 +249,7 @@ public:
                 .x_ = globalOffset.x_, .y_ = globalOffset.y_,
                 .width_ = size_.width_, .height_ = size_.height_,
                 .r_ = background().r, .g_ = background().g, .b_ = background().b, .a_ = background().a,
-                .border_radius_ = borderRadius_, .shadow_blur_ = 0, .shadow_alpha_ = 0
+                .border_radius_ = fillRadius(), .shadow_blur_ = 0, .shadow_alpha_ = 0
             };
             displayList.addCommand(fbx::shared::CommandType::DrawRect, {reinterpret_cast<const uint8_t*>(&bg), sizeof(bg)});
         }
@@ -269,6 +269,8 @@ public:
     }
 
     virtual void paintSelf(fbx::xrender::DisplayList& displayList, Offset globalOffset) noexcept = 0;
+    // How round the background's corners are.
+    [[nodiscard]] virtual float fillRadius() const noexcept { return borderRadius_; }
 
     // For one that draws scroll bars: is `at` (its own coordinates) where a press would be a
     // bar's; the pointer's there now (null: it's elsewhere); and its bars' next `ms` of growing,
@@ -769,6 +771,11 @@ public:
     [[nodiscard]] bool hoverable() const noexcept { return button_layout_ && opacity_ >= 1.0f; }
     void setHovered(bool h) noexcept { hovered_ = h; }
     [[nodiscard]] bool hovered() const noexcept { return hovered_; }
+    // A button not told how round to be is as round as paintSelf draws it. (Its background
+    // was square under that, and showed at the corners.)
+    [[nodiscard]] float fillRadius() const noexcept override {
+        return button_layout_ && borderRadius_ <= 0.0f ? kButtonRadius : borderRadius_;
+    }
     [[nodiscard]] Size performLayout(const Constraints& constraints) noexcept override {
         if (button_layout_) {
             // A plain label in a button you can see keeps off its edges, whether or not
@@ -834,7 +841,7 @@ public:
         if (!button_layout_ && !hasBackground_) return;
         auto theme = fbx::xkit::ThemeManager::getInstance().getCurrentTheme();
         Color c = hasBackground_ ? background() : theme.surface;
-        float radius = borderRadius_ > 0.0f ? borderRadius_ : 12.0f;
+        float radius = borderRadius_ > 0.0f ? borderRadius_ : kButtonRadius;
         // A transparent button paints nothing — no fill and, crucially, no shadow
         // (the shadow was the source of the empty "pill" behind toolbar icons).
         if (!(button_layout_ && c.a <= 0.001f)) {
@@ -865,6 +872,7 @@ public:
     }
 private:
     static constexpr float kLabelSide = 12.0f;
+    static constexpr float kButtonRadius = 12.0f;
     float desiredWidth_, desiredHeight_;
     bool  button_layout_{false};
     bool  hovered_{false};

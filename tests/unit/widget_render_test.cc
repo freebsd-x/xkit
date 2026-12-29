@@ -65,6 +65,21 @@ TEST(WidgetRender, ContainerEmitsColouredRectOfItsSize) {
     EXPECT_TRUE(found) << "no 100x50 red rect among " << rs.size() << " rects";
 }
 
+// Its colour was painted square first, then round: the square showed at the corners.
+TEST(WidgetRender, AColouredButtonHasNoSquareBehindIt) {
+    auto btn = std::make_shared<ButtonWidget>("New", [] {});
+    btn->setBackgroundColor(Color{0.2f, 0.2f, 0.3f, 1.0f});
+    fbx::xrender::DisplayList unasked;
+    paintWidget(btn, 500, 500, unasked);
+    ASSERT_FALSE(rects(unasked).empty());
+    for (const auto& r : rects(unasked)) EXPECT_FLOAT_EQ(r.border_radius_, 12.0f);
+
+    btn->setBorderRadius(6.0f);
+    fbx::xrender::DisplayList asked;
+    paintWidget(btn, 500, 500, asked);
+    for (const auto& r : rects(asked)) EXPECT_FLOAT_EQ(r.border_radius_, 6.0f);
+}
+
 TEST(WidgetRender, FlexColumnStacksChildrenVertically) {
     auto a = std::make_shared<ContainerWidget>();
     a->setFixedSize(100.0f, 30.0f);
