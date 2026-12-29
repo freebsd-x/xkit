@@ -166,16 +166,26 @@ xserver::UniqueFd XApplication::takeDroppedFile() noexcept {
 static void handleDnDMessage(const shared::XBusMessage& msg, xserver::UniqueFd fd) noexcept {
     shared::DnDEvent ev{};
     std::memcpy(&ev, msg.payload_, sizeof(ev));
+    static std::string parts;   // (of something long, before its Drop)
     switch (static_cast<shared::DnDOpcode>(msg.opcode_)) {
-    case shared::DnDOpcode::Drop:
+    case shared::DnDOpcode::Part: {
+        shared::DnDPart part{};
+        std::memcpy(&part, msg.payload_, sizeof(part));
+        shared::joinPart(parts, part);
+        break;
+    }
+    case shared::DnDOpcode::Drop: {
+        std::string data(ev.data_, strnlen(ev.data_, sizeof(ev.data_)));
+        if (data.empty()) data = std::exchange(parts, {});
         if (g_drop_cb &&
             (g_drop_mime.empty() ||
              std::strcmp(ev.mime_type_, g_drop_mime.c_str()) == 0)) {
             g_dropped_fd = &fd;
-            g_drop_cb(ev.x_, ev.y_, std::string(ev.data_, strnlen(ev.data_, sizeof(ev.data_))));
+            g_drop_cb(ev.x_, ev.y_, data);
             g_dropped_fd = nullptr;
         }
         break;
+    }
     case shared::DnDOpcode::DragEnd:
         g_dnd_source_active = false;
         break;
@@ -2471,20 +2481,19 @@ void XApplication::startDrag(const std::string& mime_type,
                               const std::string& data) noexcept {
     if (!g_xbus || g_dnd_source_active) return;
     // Cut short, it would name something else.
-    if (data.size() >= sizeof(shared::DnDStartRequest::data_)) {
+    if (data.size() > shared::kMostDragged) {
         LOG_WARN("DnD: {} bytes are too many to drag", data.size());
         return;
     }
-    shared::XBusMessage msg{};
-    msg.magic_ = shared::XBUS_MAGIC;
-    std::strncpy(msg.service_name_, "com.freebsdx.DnD",
-                 sizeof(msg.service_name_) - 1);
-    msg.opcode_ = static_cast<uint32_t>(shared::DnDOpcode::StartDrag);
+    const bool in_parts = data.size() >= sizeof(shared::DnDStartRequest::data_);
+    if (in_parts)
+        shared::eachPart(data, [](const shared::DnDPart& p) {
+            g_xbus->Call("com.freebsdx.DnD", static_cast<uint32_t>(shared::DnDOpcode::Part), {reinterpret_cast<const uint8_t*>(&p), sizeof(p)}, nullptr);
+        });
     shared::DnDStartRequest req{};
     req.surface_id_ = g_surface_id;
     std::strncpy(req.mime_type_, mime_type.c_str(), sizeof(req.mime_type_) - 1);
-    std::strncpy(req.data_,      data.c_str(),      sizeof(req.data_)      - 1);
-    std::memcpy(msg.payload_, &req, sizeof(req));
+    if (!in_parts) std::strncpy(req.data_, data.c_str(), sizeof(req.data_) - 1);
     g_xbus->Call("com.freebsdx.DnD",
                  static_cast<uint32_t>(shared::DnDOpcode::StartDrag),
                  {reinterpret_cast<const uint8_t*>(&req), sizeof(req)},

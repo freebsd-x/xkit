@@ -1261,7 +1261,6 @@ On until {0}={0}까지 켜짐
 # Files
 {0} item=항목 {0}개
 {0} items=항목 {0}개
-That file is in too many folders to be dragged. Open it, or copy it.=폴더가 너무 깊어서 끌 수 없습니다. 열거나 복사하세요.
 Places=위치
 Filter=필터
 Filter this folder by name=이 폴더를 이름으로 거르기
@@ -1426,7 +1425,6 @@ Pictures=사진
 Videos=동영상
 {0}, {1}, selected={0}, {1}, 선택됨
 {0}, {1}={0}, {1}
-That name is too long to drag. Cut it and paste it instead.=이름이 너무 길어 끌 수 없습니다. 잘라내서 붙여 넣으세요.
 To bring files from another app, copy them there and paste them here.=다른 앱의 파일을 가져오려면 거기서 복사해 여기에 붙여 넣으세요.
 {0} items selected=항목 {0}개 선택됨
 {0} copied.={0} 복사됨.
