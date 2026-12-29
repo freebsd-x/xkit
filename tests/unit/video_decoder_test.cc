@@ -2,6 +2,7 @@
 // and its pictures kept in time with what's played. The mixer is played here by a thread
 // that moves the ring's played count on at 44100 Hz, as the audio service does.
 
+#include <array>
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -47,6 +48,92 @@ xkit::VideoDecoder::Source streamOf(const char* name) {
 }
 
 }  // namespace
+
+// Protected media: locked.mp4 and locked_frags.mp4 are tone.mp4 encrypted (cenc, AES-CTR)
+// by FFmpeg with this key, under this key ID.
+namespace {
+const std::array<uint8_t, 16> kKeyId = {0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7, 0xa8, 0xa9, 0xaa, 0xab, 0xac, 0xad, 0xae, 0xaf, 0x10};
+const std::array<uint8_t, 16> kKey = {0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff};
+
+// The first picture of a test file, opened with these keys; empty: it didn't open.
+std::vector<uint8_t> firstPicture(const char* name, std::vector<xkit::VideoDecoder::MediaKey> keys, std::vector<std::array<uint8_t, 16>>* wanted = nullptr) {
+    const int fd = ::open((std::string(XKIT_TEST_DATA "/") + name).c_str(), O_RDONLY | O_CLOEXEC);
+    EXPECT_GE(fd, 0);
+    xkit::VideoDecoder d;
+    d.setKeys(std::move(keys));
+    const bool opened = d.open(fd, name);
+    ::close(fd);
+    if (wanted) *wanted = d.keysWanted();
+    std::vector<uint8_t> rgba;
+    uint64_t version = 0;
+    if (opened) d.frame(version, rgba);
+    return rgba;
+}
+}  // namespace
+
+TEST(VideoDecoder, ProtectedMediaDoesntOpenWithoutItsKey) {
+    std::vector<std::array<uint8_t, 16>> wanted;
+    EXPECT_TRUE(firstPicture("locked.mp4", {}, &wanted).empty());
+    EXPECT_EQ(wanted, (std::vector<std::array<uint8_t, 16>>{kKeyId})) << "it doesn't say which key it's locked with";
+
+    // Nor with the key of another: and it still says which it wants.
+    std::array<uint8_t, 16> other = kKeyId;
+    other[0] ^= 0xff;
+    wanted.clear();
+    EXPECT_TRUE(firstPicture("locked.mp4", {{other, kKey}}, &wanted).empty());
+    EXPECT_EQ(wanted, (std::vector<std::array<uint8_t, 16>>{kKeyId}));
+
+    // What isn't protected wants none.
+    EXPECT_FALSE(firstPicture("tone.mp4", {}, &wanted).empty());
+    EXPECT_TRUE(wanted.empty());
+}
+
+TEST(VideoDecoder, ProtectedMediaPlaysWithItsKey) {
+    const std::vector<uint8_t> plain = firstPicture("tone.mp4", {});
+    ASSERT_FALSE(plain.empty());
+    std::vector<std::array<uint8_t, 16>> wanted;
+    EXPECT_EQ(firstPicture("locked.mp4", {{kKeyId, kKey}}, &wanted), plain) << "unlocked, it isn't the picture it was made from";
+    EXPECT_TRUE(wanted.empty());
+    // (Among other keys too.)
+    std::array<uint8_t, 16> other = kKeyId;
+    other[5] ^= 0xff;
+    EXPECT_EQ(firstPicture("locked.mp4", {{other, kKey}, {kKeyId, kKey}}), plain);
+
+    // The right key ID with a wrong key: nothing says so (the format has no check), but it's
+    // never the picture.
+    std::array<uint8_t, 16> wrong = kKey;
+    wrong[3] ^= 0x01;
+    EXPECT_NE(firstPicture("locked.mp4", {{kKeyId, wrong}}), plain);
+
+    // With its sound, for as long as it is.
+    const int fd = ::open(XKIT_TEST_DATA "/locked.mp4", O_RDONLY | O_CLOEXEC);
+    ASSERT_GE(fd, 0);
+    xkit::VideoDecoder d;
+    d.setKeys({{kKeyId, kKey}});
+    ASSERT_TRUE(d.open(fd, "locked.mp4"));
+    ::close(fd);
+    EXPECT_EQ(d.width(), 64u);
+    EXPECT_TRUE(d.hasAudio());
+    EXPECT_NEAR(d.duration(), 1.0, 0.15);
+}
+
+TEST(VideoDecoder, ProtectedStreamAsAPageGivesIt) {
+    // In fragments, read straight through (a page's MediaSource, with Encrypted Media Extensions).
+    {
+        xkit::VideoDecoder d;
+        EXPECT_FALSE(d.open(streamOf("locked_frags.mp4"), -1, "media.mp4"));
+        EXPECT_EQ(d.keysWanted(), (std::vector<std::array<uint8_t, 16>>{kKeyId}));
+    }
+    xkit::VideoDecoder d;
+    d.setKeys({{kKeyId, kKey}});
+    ASSERT_TRUE(d.open(streamOf("locked_frags.mp4"), -1, "media.mp4"));
+    EXPECT_EQ(d.width(), 64u);
+    EXPECT_TRUE(d.keysWanted().empty());
+    std::vector<uint8_t> rgba;
+    uint64_t version = 0;
+    ASSERT_TRUE(d.frame(version, rgba));
+    EXPECT_EQ(rgba, firstPicture("tone.mp4", {}));
+}
 
 TEST(VideoDecoder, OpensAClipWithSound) {
     const int fd = openClip();

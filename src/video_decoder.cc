@@ -22,6 +22,7 @@ extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/channel_layout.h>
+#include <libavutil/encryption_info.h>
 #include <libavutil/imgutils.h>
 #include <libavutil/opt.h>
 #include <libswresample/swresample.h>
@@ -29,6 +30,76 @@ extern "C" {
 }
 
 namespace fbx::xkit {
+
+// Where a locked packet's key ID is noted (VideoDecoder::keysWanted()).
+struct KeyNote {
+    VideoDecoder* d;
+    void operator()(const std::array<uint8_t, 16>& id) const {
+        std::lock_guard lock(d->wanted_mutex_);
+        if (std::find(d->keys_wanted_.begin(), d->keys_wanted_.end(), id) == d->keys_wanted_.end() && d->keys_wanted_.size() < 16) d->keys_wanted_.push_back(id);
+    }
+};
+
+namespace {
+
+// The next packet, as av_read_frame; but one that's still locked (protected media read
+// without its key: FFmpeg hands it on as it is, saying what it's locked with) is an error,
+// and its key ID is noted. Decoded, it would be smears and noise.
+int readPacket(AVFormatContext* fmt, AVPacket* pkt, const KeyNote& note) {
+    const int got = av_read_frame(fmt, pkt);
+    if (got < 0) return got;
+    size_t size = 0;
+    const uint8_t* side = av_packet_get_side_data(pkt, AV_PKT_DATA_ENCRYPTION_INFO, &size);
+    if (!side) return got;
+    if (AVEncryptionInfo* info = av_encryption_info_get_side_data(side, size)) {
+        std::array<uint8_t, 16> id{};
+        if (info->key_id && info->key_id_size == id.size()) {
+            std::memcpy(id.data(), info->key_id, id.size());
+            try { note(id); } catch (...) {}
+        }
+        av_encryption_info_free(info);
+    }
+    av_packet_unref(pkt);
+    return AVERROR(EACCES);
+}
+
+// The keys as FFmpeg's reader of MP4 takes them ("decryption_keys": id=key:id=key, in hex).
+AVDictionary* keyOptions(const std::vector<VideoDecoder::MediaKey>& keys) {
+    if (keys.empty()) return nullptr;
+    static const char* const kHex = "0123456789abcdef";
+    std::string all;
+    for (const auto& k : keys) {
+        if (!all.empty()) all += ':';
+        for (const uint8_t b : k.id) { all += kHex[b >> 4]; all += kHex[b & 15]; }
+        all += '=';
+        for (const uint8_t b : k.key) { all += kHex[b >> 4]; all += kHex[b & 15]; }
+    }
+    AVDictionary* options = nullptr;
+    av_dict_set(&options, "decryption_keys", all.c_str(), 0);
+    std::fill(all.begin(), all.end(), '\0');
+    return options;
+}
+
+// avformat_open_input with them.
+int openInput(AVFormatContext** fmt, const char* name, const std::vector<VideoDecoder::MediaKey>& keys) {
+    AVDictionary* options = keyOptions(keys);
+    const int got = avformat_open_input(fmt, name, nullptr, &options);
+    av_dict_free(&options);
+    return got;
+}
+
+}  // namespace
+
+void VideoDecoder::setKeys(std::vector<MediaKey> keys) noexcept { keys_ = std::move(keys); }
+
+std::vector<std::array<uint8_t, 16>> VideoDecoder::keysWanted() const noexcept {
+    try {
+        std::lock_guard lock(wanted_mutex_);
+        return keys_wanted_;
+    } catch (...) {
+        return {};
+    }
+}
 
 struct VideoDecoder::Ff {
     int fd = -1;
@@ -303,7 +374,7 @@ void VideoDecoder::openAudioApart(Ff& f, Source read) noexcept {
     in->fmt->flags |= AVFMT_FLAG_CUSTOM_IO;
     in->fmt->probesize = 16 * 1024;
     in->fmt->max_analyze_duration = 200'000;
-    if (avformat_open_input(&in->fmt, "media.m4a", nullptr, nullptr) < 0) return;   // (it freed fmt)
+    if (openInput(&in->fmt, "media.m4a", keys_) < 0) return;   // (it freed fmt)
     if (avformat_find_stream_info(in->fmt, nullptr) < 0) return;
     const AVCodec* acodec = nullptr;
     const int as = av_find_best_stream(in->fmt, AVMEDIA_TYPE_AUDIO, -1, -1, &acodec, 0);
@@ -338,7 +409,7 @@ bool VideoDecoder::reopenStream(Source read) noexcept {
     f.fmt->flags |= AVFMT_FLAG_CUSTOM_IO;
     f.fmt->probesize = 64 * 1024;
     f.fmt->max_analyze_duration = 500'000;
-    if (avformat_open_input(&f.fmt, "media.mp4", nullptr, nullptr) < 0) return false;   // (it freed fmt)
+    if (openInput(&f.fmt, "media.mp4", keys_) < 0) return false;   // (it freed fmt)
     if (avformat_find_stream_info(f.fmt, nullptr) < 0) return false;
     const int stream = av_find_best_stream(f.fmt, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
     if (stream < 0) return false;
@@ -376,7 +447,7 @@ void VideoDecoder::pumpAudio(double until) noexcept {
     Ff::AudioIn* in = f.ain.get();
     if (!in || !f.aud) return;
     while (!in->done && in->ahead < until && !quit_.load()) {
-        if (av_read_frame(in->fmt, in->pkt) < 0) {
+        if (readPacket(in->fmt, in->pkt, KeyNote{this}) < 0) {
             in->done = true;
             break;
         }
@@ -412,6 +483,47 @@ bool VideoDecoder::open(int fd, const std::string& name) noexcept {
 
 bool VideoDecoder::open(Source read, int64_t total, const std::string& name) noexcept {
     if (ff_ || !read || total == 0) return false;   // once
+    Source again;
+    try {
+        if (!keys_.empty() && total > 0) again = read;
+    } catch (...) {}
+    if (openWith(std::move(read), total, name)) return true;
+    // Keys were given and none was its own: FFmpeg then stops without saying which it
+    // wanted. Read once more without any, for what it's locked with. (A file; a stream
+    // has gone by.)
+    if (again && keysWanted().empty()) noteKeys(std::move(again), total, name);
+    return false;
+}
+
+void VideoDecoder::noteKeys(Source read, int64_t total, const std::string& name) noexcept {
+    auto ff = std::make_unique<Ff>();
+    ff->read = std::move(read);
+    ff->total = total;
+    constexpr int kBufferSize = 64 * 1024;
+    auto* buffer = static_cast<uint8_t*>(av_malloc(kBufferSize));
+    if (!buffer) return;
+    ff->io = avio_alloc_context(buffer, kBufferSize, 0, ff.get(), &Ff::readPacket, nullptr, &Ff::seekTo);
+    if (!ff->io) {
+        av_free(buffer);
+        return;
+    }
+    ff->fmt = avformat_alloc_context();
+    if (!ff->fmt) return;
+    ff->fmt->pb = ff->io;
+    ff->fmt->flags |= AVFMT_FLAG_CUSTOM_IO;
+    if (avformat_open_input(&ff->fmt, name.c_str(), nullptr, nullptr) < 0) return;   // (it freed fmt)
+    ff->pkt = av_packet_alloc();
+    if (!ff->pkt) return;
+    // (Its first packets: one of each track is enough, and they come together.)
+    for (int i = 0; i < 64; ++i) {
+        const int got = readPacket(ff->fmt, ff->pkt, KeyNote{this});
+        if (got == AVERROR(EACCES)) continue;
+        if (got < 0) break;
+        av_packet_unref(ff->pkt);
+    }
+}
+
+bool VideoDecoder::openWith(Source read, int64_t total, const std::string& name) noexcept {
     auto ff = std::make_unique<Ff>();
     ff->read = std::move(read);
     ff->total = total;
@@ -437,7 +549,7 @@ bool VideoDecoder::open(Source read, int64_t total, const std::string& name) noe
         ff->fmt->probesize = 64 * 1024;
         ff->fmt->max_analyze_duration = 500'000;
     }
-    if (avformat_open_input(&ff->fmt, name.c_str(), nullptr, nullptr) < 0) return false;   // (it freed fmt)
+    if (openInput(&ff->fmt, name.c_str(), keys_) < 0) return false;   // (it freed fmt)
     if (avformat_find_stream_info(ff->fmt, nullptr) < 0) return false;
     const AVCodec* codec = nullptr;
     ff->stream = av_find_best_stream(ff->fmt, AVMEDIA_TYPE_VIDEO, -1, -1, &codec, 0);
@@ -655,7 +767,7 @@ bool VideoDecoder::next(double& at, bool with_audio) noexcept {
             const int got = avcodec_receive_frame(f.aud, f.aud_frame);
             if (got == 0) break;
             if (got != AVERROR(EAGAIN)) return false;
-            if (av_read_frame(f.fmt, f.pkt) < 0) {
+            if (readPacket(f.fmt, f.pkt, KeyNote{this}) < 0) {
                 avcodec_send_packet(f.aud, nullptr);
                 continue;
             }
@@ -673,7 +785,7 @@ bool VideoDecoder::next(double& at, bool with_audio) noexcept {
         const int got = avcodec_receive_frame(f.codec, f.frame);
         if (got == 0) break;
         if (got != AVERROR(EAGAIN)) return false;   // the end (drained) or broken
-        if (av_read_frame(f.fmt, f.pkt) < 0) {
+        if (readPacket(f.fmt, f.pkt, KeyNote{this}) < 0) {
             avcodec_send_packet(f.codec, nullptr);   // the end of the file: what's left
             continue;
         }

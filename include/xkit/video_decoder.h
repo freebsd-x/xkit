@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 
 // VideoDecoder: a video's frames, decoded off the caller's thread, for something that
 // draws them itself (the web engine's <video>). No widget and no sound: frames at the
@@ -52,6 +53,16 @@ public:
         seek_video_ = std::move(video);
         seek_audio_ = std::move(audio);
     }
+
+    // Protected media (ISO Common Encryption, `cenc`: what DASH and a page's Encrypted Media
+    // Extensions carry). Before open(): the keys there are for it, each by its key ID. A
+    // protected file or stream without its key doesn't open; keysWanted() then says which
+    // key IDs it's locked with, for whoever gets keys (a licence) to ask for them.
+    struct MediaKey {
+        std::array<uint8_t, 16> id{}, key{};
+    };
+    void setKeys(std::vector<MediaKey> keys) noexcept;
+    std::vector<std::array<uint8_t, 16>> keysWanted() const noexcept;
 
     void play() noexcept;
     void pause() noexcept;
@@ -118,9 +129,15 @@ private:
     void rewind() noexcept;
     void openAudioApart(Ff& f, Source read) noexcept;
     bool openSoundOnly(std::unique_ptr<Ff> ff) noexcept;
+    bool openWith(Source read, int64_t total, const std::string& name) noexcept;
+    void noteKeys(Source read, int64_t total, const std::string& name) noexcept;
 
     std::unique_ptr<Ff> ff_;
     Source audio_source_;
+    std::vector<MediaKey> keys_;
+    mutable std::mutex wanted_mutex_;
+    std::vector<std::array<uint8_t, 16>> keys_wanted_;   // (written where packets are read)
+    friend struct KeyNote;
     SeekSource seek_video_, seek_audio_;
     bool reopenStream(Source read) noexcept;   // (the decoding thread's)
     void pumpAudio(double until) noexcept;   // the sound apart decoded (and written) up to `until`
