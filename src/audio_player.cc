@@ -25,7 +25,8 @@ void AudioPlayer::closeStream() noexcept {
 
 // Played once: the stream is clocked, so the mixer leaves what it has played
 // silent (an unclocked one is a ring it goes round for ever, which is how the
-// chime used to beep on and on). The one before is closed, so they don't pile up.
+// chime used to beep on and on), and played to its end, the mixer closes it (left open, it
+// kept the mixer going till the next). The one before is closed, so they don't pile up.
 std::expected<void, std::error_code> AudioPlayer::play(const std::vector<int16_t>& samples) noexcept {
     closeStream();
 
