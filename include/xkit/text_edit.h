@@ -11,6 +11,7 @@
 // when anchor == cursor.
 
 #include <string>
+#include <string_view>
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -331,5 +332,50 @@ struct TextEditState {
         anchor = lineStart(i); cursor = lineEnd(i);
     }
 };
+
+// ── Blocks that can be folded ────────────────────────────────────────────────
+// A line has a block when the next one that isn't blank starts further in. The block goes on
+// to the last line that does; blank lines after that aren't of it, nor is a closing bracket.
+[[nodiscard]] inline std::size_t foldEnd(std::string_view text, std::size_t line) noexcept {
+    // How far in the line at `at` starts (a tab goes to the next of every 4), or -1: blank.
+    const auto in = [&](std::size_t at) {
+        long n = 0;
+        for (; at < text.size() && text[at] != '\n'; ++at) {
+            if (text[at] == ' ') ++n;
+            else if (text[at] == '\t') n += 4 - n % 4;
+            else if (text[at] != '\r') return n;
+        }
+        return -1L;
+    };
+    const long header = in(line);
+    if (header < 0) return 0;
+    std::size_t end = 0;
+    for (std::size_t nl = text.find('\n', line); nl != std::string_view::npos;) {
+        const std::size_t at = nl + 1;
+        const long n = in(at);
+        if (n >= 0 && n <= header) break;
+        nl = text.find('\n', at);
+        if (n >= 0) end = nl == std::string_view::npos ? text.size() : nl;
+    }
+    return end;      // where its last line ends (before the newline); 0: no block
+}
+
+// The folded lines (each by where it starts, in order) after an edit: those whose line and
+// block are still there.
+[[nodiscard]] inline std::vector<std::size_t> foldsAfter(const std::vector<std::size_t>& folds, std::string_view was, std::string_view now) {
+    const std::size_t most = std::min(was.size(), now.size());
+    std::size_t head = 0, tail = 0;
+    while (head < most && was[head] == now[head]) ++head;
+    while (tail < most - head && was[was.size() - 1 - tail] == now[now.size() - 1 - tail]) ++tail;
+    const auto good = [&](std::size_t at) { return at < now.size() && (at == 0 || now[at - 1] == '\n') && foldEnd(now, at) != 0; };
+    std::vector<std::size_t> out;
+    for (const std::size_t f : folds) {
+        if (f >= was.size() - tail && good(f + now.size() - was.size())) out.push_back(f + now.size() - was.size());
+        else if (f <= head && good(f)) out.push_back(f);
+    }
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    return out;
+}
 
 }  // namespace fbx::xkit

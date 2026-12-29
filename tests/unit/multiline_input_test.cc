@@ -272,6 +272,107 @@ TEST(EditorField, ATextGivenWhileItIsOffTheScreenIsTheOneShownNext) {
     EXPECT_TRUE(has(again.draw(), "the next one's"));
 }
 
+TEST(Folding, ABlockIsTheLinesFurtherIn) {
+    const std::string c = "int f() {\n    if (a) {\n\tb();\n\n    }\n}\n\nint g;\n";
+    const auto at = [&](const std::string& s) { return c.find(s); };
+    EXPECT_EQ(at("\n}\n"), foldEnd(c, 0));                    // to the brace, which stays
+    EXPECT_EQ(at("\n}\n"), foldEnd(c, 0));
+    EXPECT_EQ(0u, foldEnd(c, at("    }")));
+    EXPECT_EQ(0u, foldEnd(c, at("int g")));
+    const std::string py = "def f():\n    a\n\n    b\n\n\nc";
+    EXPECT_EQ(py.find("\n\n\nc"), foldEnd(py, 0));             // the blank lines after it aren't of it
+    EXPECT_EQ(8u, foldEnd("a\n  b\n c", 0));
+    EXPECT_EQ(0u, foldEnd("", 0));
+    EXPECT_EQ(0u, foldEnd("a\n\n\n", 0));
+    EXPECT_EQ(0u, foldEnd("\n  a", 0));                        // a blank line has none
+}
+
+TEST(Folding, FollowsAnEdit) {
+    const std::string a = "x\nf\n  1\ng\n  2\n";
+    const std::vector<std::size_t> both{a.find('f'), a.find('g')};
+    using V = std::vector<std::size_t>;
+    EXPECT_EQ(both, foldsAfter(both, a, a));
+    EXPECT_EQ((V{both[0] + 2, both[1] + 2}), foldsAfter(both, a, "y\n" + a));
+    EXPECT_EQ((V{both[0], both[1] + 3}), foldsAfter(both, a, "x\nfoo(\n  1\ng\n  2\n"));
+    EXPECT_EQ((V{both[0] + 1, both[1] + 1}), foldsAfter(both, a, "x\n\nf\n  1\ng\n  2\n"));   // Return before it
+    EXPECT_EQ((V{both[0]}), foldsAfter(both, a, "x\nf\n  1\n"));
+    EXPECT_EQ(V{}, foldsAfter(both, a, ""));
+    EXPECT_EQ((V{both[1]}), foldsAfter(both, a, "x\nf\n1  \ng\n  2\n"));                       // no block any more
+}
+
+TEST(EditorField, FoldsABlockAndOpensItWhereTheCaretGoes) {
+    const std::string text = "one {\n    two\n    three\n}\nfour";
+    auto w = std::make_shared<MultilineTextInputWidget>(text);
+    w->setLineNumbers(true);
+    Field f(w);
+    EXPECT_FALSE(has(f.draw(), "\u25BE"));                     // only where it's asked for
+    w->setFolding(true);
+    auto ls = f.draw();
+    EXPECT_EQ(1, std::count_if(ls.begin(), ls.end(), [](const Line& l) { return l.text == "\u25BE"; }));
+    const auto press = [&] { const auto now = f.draw(); for (const auto& l : now) if (l.text == "\u25BE" || l.text == "\u25B8") return f.click(l.x + 3, l.y + 3); };
+    w->select(text.size(), text.size());
+    press();
+    ls = f.draw();
+    EXPECT_TRUE(has(ls, "\u25B8") && has(ls, "\u2026") && has(ls, "one {") && has(ls, "}") && has(ls, "four"));
+    EXPECT_FALSE(has(ls, "    two") || has(ls, "    three") || has(ls, "2") || has(ls, "3"));
+    EXPECT_TRUE(has(ls, "4") && has(ls, "5"));                 // the numbers stay the lines' own
+    EXPECT_EQ(text.size(), w->caret().cursor);
+    EXPECT_EQ(text, w->text());
+
+    // Up and Down go past it; a letter typed above moves it along.
+    w->select(0, 0);
+    f.key(108);
+    EXPECT_EQ(text.find('}'), w->caret().cursor);
+    f.key(103);
+    EXPECT_EQ(0u, w->caret().cursor);
+    f.key(45, 'x');
+    EXPECT_FALSE(has(f.draw(), "    two"));
+
+    // Right from the end of its line goes into it: open.
+    f.key(107);
+    EXPECT_TRUE(has(f.draw(), "xone {"));
+    EXPECT_FALSE(has(f.draw(), "    two"));
+    f.key(106);
+    EXPECT_TRUE(has(f.draw(), "    two") && has(f.draw(), "    three"));
+
+    // Ctrl+Shift+[ inside folds what the caret is in, and the caret goes to the line that stays.
+    w->select(w->text().find("three"), w->text().find("three"));
+    f.key(26, 0, 3);
+    EXPECT_FALSE(has(f.draw(), "    two"));
+    EXPECT_EQ(w->text().find('{') + 1, w->caret().cursor);
+    f.key(27, 0, 3);
+    EXPECT_TRUE(has(f.draw(), "    two"));
+
+    // What's searched for in there is shown.
+    press();
+    EXPECT_FALSE(has(f.draw(), "    two"));
+    w->select(w->text().find("two"), w->text().find("two") + 3);
+    EXPECT_TRUE(has(f.draw(), "    two"));
+}
+
+TEST(EditorField, FoldsStayWithTheirText) {
+    auto w = std::make_shared<MultilineTextInputWidget>("a\n  b\nc\n  d");
+    w->setLineNumbers(true);
+    w->setFolding(true);
+    Field f(w);
+    w->select(6, 6);                                           // at c: folded to the text's end
+    f.key(26, 0, 3);
+    EXPECT_FALSE(has(f.draw(), "  d"));
+    f.key(108);                                                // Down, with nothing below: the end, so it opens
+    EXPECT_TRUE(has(f.draw(), "  d"));
+    w->select(6, 6);
+    f.key(26, 0, 3);
+    MultilineTextInputWidget::Session second;
+    second.edit.text = "a\n  b\nc\n  d!";
+    auto kept = w->swapSession(std::move(second));
+    EXPECT_TRUE(has(f.draw(), "  d!"));                        // another text's own
+    (void)w->swapSession(std::move(kept));
+    EXPECT_FALSE(has(f.draw(), "  d"));
+    f.key(30, 0, 2); f.key(14);                                // all of it selected and deleted
+    EXPECT_EQ("", w->text());
+    (void)f.draw();
+}
+
 TEST(EditorField, TheAppMayTypeItsOwnWay) {
     auto w = std::make_shared<MultilineTextInputWidget>("ab");
     std::u32string asked;

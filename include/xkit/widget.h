@@ -736,6 +736,10 @@ public:
     // Numbers of the lines, left of the text, the caret's line marked.
     void setLineNumbers(bool b) noexcept { line_numbers_ = b; }
     [[nodiscard]] bool lineNumbers() const noexcept { return line_numbers_; }
+    // With numbers: a block (the lines further in below one) can be folded away, by the arrow
+    // beside its first line or Ctrl+Shift+[ and Ctrl+Shift+]. It opens where the caret goes.
+    void setFolding(bool b) noexcept { folding_ = b; }
+    [[nodiscard]] bool folding() const noexcept { return folding_; }
     // Off, a line stays one line and the field scrolls sideways (Shift+wheel, or after
     // the caret). A line over 10,000 bytes is wrapped all the same.
     void setWrap(bool b) noexcept { wrap_ = b; }
@@ -789,6 +793,7 @@ public:
         TextEditState edit;
         UndoHistory   history;
         float scroll_x = 0.0f, scroll_y = 0.0f;
+        std::vector<std::size_t> folds;          // where the folded lines start
     };
     // Show `next`; gives back what was there. Not an edit: onChanged isn't called
     // (except for a syllable still being composed, which goes into the old text first).
@@ -825,6 +830,7 @@ private:
     bool autofocus_{false};
     bool auto_indent_{false};
     bool line_numbers_{false};
+    bool folding_{false};
     bool wrap_{true};
     bool read_only_{false};
     Highlighter highlighter_;

@@ -37,8 +37,9 @@ public:
         Color text_c{1, 1, 1, 1}, caret_c{1, 1, 1, 1}, sel_c{0.3f, 0.5f, 0.9f, 0.4f};
         // An editor's extras. With numbers or colours, which logical line each visual
         // one is of, and where each of those starts.
-        bool numbers = false, wrap = true;
+        bool numbers = false, wrap = true, folding = false;
         float gutter = 0.0f;                  // the numbers' room, left of the text
+        std::vector<std::size_t> folds;       // the folded lines: where each starts
         std::vector<uint32_t> line_of;
         std::vector<std::size_t> line_start;
         MultilineTextInputWidget::Highlighter highlighter;
@@ -116,7 +117,22 @@ public:
             tf.setColors(st_.text_c, st_.caret_c, st_.sel_c);
             if (st_.highlighter && !st_.placeholder) tf.setColoured(coloursOf(i));
             tf.paintSelf(dl, {o.x_ + textX(), y});
+            // (After a folded line: there's more.)
+            if (!st_.folds.empty() && foldedAt(i) && (i + 1 == n || st_.line_of[i + 1] != st_.line_of[i])) {
+                Color c = st_.text_c;
+                c.a *= 0.55f;
+                text(dl, o.x_ + textX() + fbx::xrender::FontManager::measureText(st_.text.substr(sg.start, sg.end - sg.start), fs_) + 6.0f, y, fs_, "\u2026", c);
+            }
         }
+    }
+    // Whether visual line i's line is folded; and where that line starts, if it has a block.
+    [[nodiscard]] bool foldedAt(std::size_t i) const noexcept {
+        return i < st_.line_of.size() && std::binary_search(st_.folds.begin(), st_.folds.end(), st_.line_start[st_.line_of[i]]);
+    }
+    [[nodiscard]] std::optional<std::size_t> blockAt(std::size_t i) const noexcept {
+        if (!st_.folding || i >= st_.line_of.size()) return std::nullopt;
+        const std::size_t at = st_.line_start[st_.line_of[i]];
+        return foldEnd(st_.text, at) != 0 ? std::optional(at) : std::nullopt;
     }
 
     // The lines inside the window, as paintSelf draws them (with the preedit
@@ -176,7 +192,7 @@ private:
     void paintNumbers(fbx::xrender::DisplayList& dl, Offset o, std::size_t first, float bottom) {
         const std::size_t n = std::min(st_.segments.size(), st_.line_of.size());
         const uint32_t caret_line = lineHolding(st_.cursor);
-        const float right = o.x_ + kPad + st_.gutter - kNumberGap;
+        const float right = o.x_ + kPad + st_.gutter - kNumberGap - foldRoom();
         for (std::size_t i = first; i < n; ++i) {
             const float y = o.y_ + lineTop(i);
             if (y > bottom) break;
@@ -194,6 +210,7 @@ private:
             Color c = st_.text_c;
             if (!here) c.a *= 0.55f;
             text(dl, right - fbx::xrender::FontManager::measureText(s, fs_), y, fs_, s, c);
+            if (blockAt(i)) text(dl, right + kNumberGap, y, fs_, foldedAt(i) ? "\u25B8" : "\u25BE", c);
         }
     }
     // Told apart by their shapes too: new lines a whole bar, changed ones a broken one, and
@@ -253,6 +270,7 @@ private:
 
 public:
     static constexpr float kNumberGap = 12.0f;   // between the numbers and the text
+    [[nodiscard]] float foldRoom() const noexcept { return st_.folding ? fs_ : 0.0f; }   // for the arrows, there too
 private:
     float fs_;
     float scroll_x_{0.0f};
@@ -350,6 +368,7 @@ public:
             // Snapshot the line geometry now (nodes still carry valid offsets); a
             // press-drag reuses the snapshot so it survives the rebuilds in refresh().
             snapshotLineGeometry();
+            if (foldAtClick(static_cast<float>(event.value_a_), static_cast<float>(event.value_b_))) return true;
             std::size_t idx = indexFromClick(static_cast<float>(event.value_a_),
                                              static_cast<float>(event.value_b_));
             int clicks = countClicks(idx);
@@ -418,6 +437,9 @@ public:
             } else if (isRedoKey(ctrl, shift, kc)) {
                 if (applyRedo(history_, edit_)) commitEdit();
                 last_kind_ = EditKind::Boundary; return true;
+            } else if (ctrl && shift && (kc == 26 || kc == 27) && linesNode().state().folding) {   // Ctrl+Shift+[ and ]
+                foldHere(kc == 26);
+                return true;
             } else if (kc == 1) {                // Esc: the app's (XApplication::setOnEscape)
                 return false;
             } else if (ctrl && kc == 46) {       // Ctrl+C
@@ -579,7 +601,9 @@ private:
         }
         auto& node = linesNode();
         RenderScrollView* sv = scrollView();
-        MultilineTextInputWidget::Session old{std::move(edit_), std::move(history_), node.scrollX(), sv ? sv->getScrollY() : 0.0f};
+        MultilineTextInputWidget::Session old{std::move(edit_), std::move(history_), node.scrollX(), sv ? sv->getScrollY() : 0.0f, std::move(folds_)};
+        folds_ = foldsAfter(next.folds, next.edit.text, next.edit.text);   // (those that still are)
+        folds_of_other_ = true;
         edit_ = std::move(next.edit);
         edit_.clamp();
         history_ = std::move(next.history);
@@ -648,7 +672,10 @@ private:
         if (st.marks != w.marks()) st.marks = w.marks();
         if (st.line_marks != w.lineMarks()) st.line_marks = w.lineMarks();
         const bool colours = w.highlighterVersion() != highlighter_version_;
-        if (!colours && st.numbers == w.lineNumbers() && st.wrap == w.wrap() && read_only_ == w.readOnly()) return;
+        const bool folding = w.folding() && w.lineNumbers();
+        if (!colours && st.numbers == w.lineNumbers() && st.folding == folding && st.wrap == w.wrap() && read_only_ == w.readOnly()) return;
+        st.folding = folding;
+        if (!folding) folds_.clear();
         read_only_ = w.readOnly();
         st.numbers = w.lineNumbers();
         st.wrap = w.wrap();
@@ -659,6 +686,61 @@ private:
             st.line_state.clear();
         }
         refresh(/*force=*/true);
+    }
+
+    // ── Folding ──
+    void setFold(std::size_t line, bool on) noexcept {
+        const auto it = std::lower_bound(folds_.begin(), folds_.end(), line);
+        const bool is = it != folds_.end() && *it == line;
+        if (is == on) return;
+        if (on) {
+            const std::size_t end = foldEnd(edit_.text, line), stays = std::min(edit_.text.find('\n', line), edit_.text.size());
+            if (end == 0) return;
+            folds_.insert(it, line);
+            // What was selected or typed at in there: at the end of the line that stays.
+            for (std::size_t* c : {&edit_.cursor, &edit_.anchor})
+                if (*c > stays && *c <= end) *c = stays;
+        } else {
+            folds_.erase(it);
+        }
+        ++text_version_;      // (wrapped anew)
+        refresh();
+        reportCaret();
+        XApplication::requestFrame();
+    }
+    // The arrow beside a line, pressed.
+    [[nodiscard]] bool foldAtClick(float x, float y) noexcept {
+        const auto& node = linesNode();
+        const float from = drag_origin_.x_ + RenderEditorLines::kPad + node.state().gutter - node.foldRoom() - 4.0f;
+        if (!node.state().folding || x < from || x >= from + node.foldRoom() + 4.0f) return false;
+        const std::size_t i = node.lineAt(y - drag_origin_.y_);
+        const auto line = node.blockAt(i);
+        if (line) setFold(*line, !node.foldedAt(i));
+        return line.has_value();
+    }
+    // The caret's line, or the nearest above it whose block it's in; opened: the caret's own.
+    void foldHere(bool fold) noexcept {
+        std::size_t at = edit_.lineStart(edit_.cursor);
+        if (!fold) return setFold(at, false);
+        const std::size_t caret = at;
+        for (;;) {
+            const std::size_t end = foldEnd(edit_.text, at);
+            if (end != 0 && (at == caret || end >= caret) && !std::binary_search(folds_.begin(), folds_.end(), at)) return setFold(at, true);
+            if (at == 0) return;
+            at = edit_.lineStart(at - 1);
+        }
+    }
+    // Before the text is shown: the folds follow an edit, and one opens where the caret went.
+    void keepFolds() noexcept {
+        if (folds_.empty()) { folds_of_other_ = false; return; }
+        const auto& st = linesNode().state();
+        if (wrapped_version_ != text_version_ && !std::exchange(folds_of_other_, false) && !st.placeholder && st.text != edit_.text)
+            folds_ = foldsAfter(folds_, st.text, edit_.text);
+        const auto opened = std::erase_if(folds_, [&](std::size_t line) {
+            const std::size_t end = foldEnd(edit_.text, line), stays = std::min(edit_.text.find('\n', line), edit_.text.size());
+            return edit_.cursor > stays && edit_.cursor <= end;
+        });
+        if (opened) ++text_version_;
     }
 
     // Tell the widget (and its onCaret) where the caret went, when it moved.
@@ -760,6 +842,7 @@ private:
     // lines not wrapped before at that width. Change-detected (sig_) so a steady
     // field emits no per-frame damage.
     void refresh(bool force = false) noexcept {
+        keepFolds();
         bool focused = (XApplication::getFocusedElement().get() == this);
         bool empty   = edit_.text.empty() && preedit_.empty();
         std::size_t c = edit_.cursor, sb = edit_.selBegin(), se = edit_.selEnd();
@@ -796,7 +879,7 @@ private:
             if (st.numbers) {
                 const auto lines = 1 + std::count(edit_.text.begin(), edit_.text.end(), '\n');
                 const std::size_t digits = std::max<std::size_t>(2, std::to_string(lines).size());
-                st.gutter = fbx::xrender::FontManager::measureText(std::string(digits, '0'), fs_) + RenderEditorLines::kNumberGap;
+                st.gutter = fbx::xrender::FontManager::measureText(std::string(digits, '0'), fs_) + RenderEditorLines::kNumberGap + linesNode().foldRoom();
             }
         }
         // Soft-wrap to the field's laid-out content width (from the previous frame;
@@ -819,15 +902,20 @@ private:
             st.line_mark_c = {t.success, t.accent, t.danger};
             st.text = edit_.text;
             st.segments = segments_;
+            st.folds = folds_;
             st.placeholder = false;
             wrapped_version_ = text_version_;
             st.line_of.clear();
             st.line_start.clear();
             if (indexed) {
+                // (All the lines, the folded ones too: their numbers and colours go on below.)
+                st.line_start.push_back(0);
+                for (std::size_t nl = st.text.find('\n'); nl != std::string::npos; nl = st.text.find('\n', nl + 1)) st.line_start.push_back(nl + 1);
                 st.line_of.reserve(segments_.size());
-                for (std::size_t i = 0; i < segments_.size(); ++i) {
-                    if (i == 0 || segments_[i - 1].newline) st.line_start.push_back(segments_[i].start);
-                    st.line_of.push_back(static_cast<uint32_t>(st.line_start.size() - 1));
+                uint32_t line = 0;
+                for (const WrapSegment& s : segments_) {
+                    while (line + 1 < st.line_start.size() && st.line_start[line + 1] <= s.start) ++line;
+                    st.line_of.push_back(line);
                 }
             }
         }
@@ -875,7 +963,9 @@ private:
                 segments_.push_back({ls + it->second[k].first, ls + it->second[k].second,
                                      has_nl && k + 1 == it->second.size()});
             if (!has_nl) break;
-            ls = nl + 1;
+            const std::size_t hidden = std::binary_search(folds_.begin(), folds_.end(), ls) ? foldEnd(t, ls) : 0;
+            if (hidden >= t.size()) break;                     // (folded to the text's end)
+            ls = (hidden ? hidden : nl) + 1;
         }
         if (segments_.empty()) segments_.push_back({0, 0, false});
         if (wrap_cache_.size() > 4 * (lines + 64)) wrap_cache_.clear();   // (kept to what's near)
@@ -938,6 +1028,8 @@ private:
     std::vector<WrapSegment> segments_;
     // The text's edits, counted: the wrap is redone only when it changed.
     uint64_t text_version_{0}, wrapped_version_{static_cast<uint64_t>(-1)};
+    std::vector<std::size_t> folds_;   // the folded lines: where each starts, in order
+    bool folds_of_other_{false};       // they came with another text: nothing to follow
     bool read_only_{false};   // the widget's, as of the last adoptOptions
     // Logical lines wrapped before, at this width and font size.
     std::unordered_map<std::string, std::vector<std::pair<uint32_t, uint32_t>>> wrap_cache_;
