@@ -322,7 +322,8 @@ TEST(VideoDecoder, SoundFromAStreamApart) {
     });
     d.setMuted(false);
     d.play();
-    std::this_thread::sleep_for(std::chrono::milliseconds(700));
+    // (Until it's heard: on a busy machine the first of it takes longer than on a quiet one.)
+    for (int i = 0; i < 1000 && loud.load() <= 10000; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
     stop = true;
     mixer.join();
     ::munmap(map, bytes);
