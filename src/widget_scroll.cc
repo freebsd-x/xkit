@@ -37,6 +37,9 @@ public:
 
     [[nodiscard]] bool handleEvent(const shared::InputMessage& event) noexcept override {
         if (barEvent(event)) return true;
+        // Across, on a touchpad: only for what inside scrolls that way; never up or down.
+        if (event.type_ == shared::InputEventType::MouseWheel && event.value_a_ != 0 && event.value_b_ == 0)
+            return child_element_ && child_element_->handleEvent(event);
         // Shift+wheel is sideways: for what inside scrolls that way (a table, an
         // unwrapped text), if anything does.
         if (event.type_ == shared::InputEventType::MouseWheel && (event.modifiers_ & 1) &&

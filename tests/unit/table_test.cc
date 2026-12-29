@@ -168,7 +168,7 @@ TEST(TableWidget_, ShiftWheelScrollsHorizontally) {
 
     auto hs = std::static_pointer_cast<RenderHScroll>(el->getRenderNode());
     EXPECT_FLOAT_EQ(hs->getScrollX(), 0.0f);
-    EXPECT_TRUE(el->handleEvent(shiftWheel(-3)));    // shift+wheel consumed
+    EXPECT_TRUE(el->handleEvent(shiftWheel(3)));    // shift+wheel consumed
     EXPECT_GT(hs->getScrollX(), 0.0f);               // scrolled right
 }
 

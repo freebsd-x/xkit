@@ -189,8 +189,11 @@ TEST(EditorField, UnwrappedLinesStayWholeAndFollowTheCaret) {
     EXPECT_LT(xOf(ls, longer + "x"), -100);
     f.key(102);                                                // Home: back again
     EXPECT_FLOAT_EQ(10, xOf(f.draw(), "") == -1 ? f.draw().back().x : 10);
-    f.send(shared::InputEventType::MouseWheel, 0, -2, 1);      // Shift+wheel
-    EXPECT_LT(f.draw().back().x, 10);
+    f.send(shared::InputEventType::MouseWheel, 0, 15, 1);      // Shift+wheel, down: to the right
+    const float once = f.draw().back().x;
+    EXPECT_LT(once, 10);
+    f.send(shared::InputEventType::MouseWheel, 15, 0);         // across, on a touchpad
+    EXPECT_LT(f.draw().back().x, once);
     w->setWrap(true);
     f.frame();
     EXPECT_FALSE(has(f.draw(), longer + "x"));

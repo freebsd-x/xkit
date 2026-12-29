@@ -322,3 +322,19 @@ TEST_F(ScrollViewTest, ClipsNest) {
 }
 
 } // namespace fbx::xkit::testing
+
+TEST(ScrollView, AcrossOnATouchpadIsntUpOrDown) {
+    using namespace fbx;
+    using namespace fbx::xkit;
+    auto sv = std::make_shared<ScrollViewWidget>(std::make_shared<Spacer>(400, 1000));
+    auto el = sv->createElement();
+    el->mount(nullptr);
+    auto node = std::static_pointer_cast<RenderScrollView>(el->getRenderNode());
+    (void)node->layout({0, 400, 0, 500});
+    shared::InputMessage wheel{};
+    wheel.type_ = shared::InputEventType::MouseWheel;
+    wheel.value_a_ = 30;
+    EXPECT_FALSE(el->handleEvent(wheel));
+    for (int i = 0; i < 20 && XApplication::stepScrollers(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(4));
+    EXPECT_FLOAT_EQ(node->getScrollY(), 0.0f);
+}

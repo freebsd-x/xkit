@@ -37,6 +37,13 @@ namespace fbx::xkit {
 // inactive (paired with the not-allowed cursor and swallowed input).
 inline constexpr float kDisabledOpacity = 0.45f;
 
+// How far a turn of the wheel goes across (positive: to the right): a touchpad's own, or a
+// wheel's with Shift. 0: it isn't across, or isn't a wheel.
+inline int32_t turnedAcross(const shared::InputMessage& e) noexcept {
+    if (e.type_ != shared::InputEventType::MouseWheel) return 0;
+    return e.value_a_ != 0 ? e.value_a_ : (e.modifiers_ & 1u) ? e.value_b_ : 0;
+}
+
 // The user's text replacements (Settings → Text Replacement). In widget.cc.
 const std::vector<shared::textreplace::Entry>& textReplacements();
 // An image's path, looked for beside the program too. In widget.cc.

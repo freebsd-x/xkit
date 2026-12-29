@@ -53,10 +53,10 @@ public:
     }
 
     [[nodiscard]] bool handleEvent(const shared::InputMessage& event) noexcept override {
-        // Shift + wheel scrolls the table horizontally.
-        if (event.type_ == shared::InputEventType::MouseWheel && (event.modifiers_ & 1u)) {
+        // Shift + wheel scrolls the table horizontally, as a touchpad does by itself.
+        if (const auto across = turnedAcross(event)) {
             auto hs = std::static_pointer_cast<RenderHScroll>(renderNode_);
-            hs->setScrollX(hs->getScrollX() - static_cast<float>(event.value_b_) / shared::kWheelNotch * 40.0f);
+            hs->setScrollX(hs->getScrollX() + static_cast<float>(across) / shared::kWheelNotch * 40.0f);
             return true;
         }
         if (event.type_ == shared::InputEventType::MouseMove ||

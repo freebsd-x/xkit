@@ -399,10 +399,10 @@ public:
                 return true;
             }
             return Element::handleEvent(event);
-        } else if (event.type_ == shared::InputEventType::MouseWheel && (event.modifiers_ & 1) && !linesNode().state().wrap) {
-            auto& node = linesNode();                  // Shift+wheel: sideways
+        } else if (const auto across = turnedAcross(event); across && !linesNode().state().wrap) {
+            auto& node = linesNode();                  // Shift+wheel, or across on a touchpad
             const float most = std::max(node.scrollX(), node.widestShown() + kSideMargin - node.viewWidth());
-            node.setScrollX(std::min(node.scrollX() - static_cast<float>(event.value_b_) / shared::kWheelNotch * 40.0f, std::max(0.0f, most)));
+            node.setScrollX(std::min(node.scrollX() + static_cast<float>(across) / shared::kWheelNotch * 40.0f, std::max(0.0f, most)));
             XApplication::requestFrame();
             return true;
         } else if (event.type_ == shared::InputEventType::ImePreedit) {
