@@ -154,6 +154,25 @@ if gtest_dep.found()
     suite : 'unit',
   )
 
+  # The publisher's side: a film locked, its key shelved, fetched by licence from the server.
+  xkit_publish_src = ['src/media_publish.cc', 'src/media_licence.cc']
+  xkit_publish_deps = [xkit_dep, meson.get_compiler('cpp').find_library('crypto')] + ffmpeg_deps
+  xkit_media_lock = executable('fbx-media-lock', ['tools/media_lock.cc'] + xkit_publish_src,
+    include_directories : xkit_inc, dependencies : xkit_publish_deps)
+  xkit_licence_server = executable('fbx-licence-server', ['tools/licence_server.cc'] + xkit_publish_src,
+    include_directories : xkit_inc, dependencies : xkit_publish_deps)
+  test('xkit MediaPublish',
+    executable('xkit_media_publish', ['tests/unit/media_publish_test.cc'] + xkit_publish_src,
+      include_directories : xkit_inc,
+      dependencies        : [gtest_dep] + xkit_publish_deps,
+      cpp_args            : ['-DXKIT_TEST_DATA="' + meson.current_source_dir() / 'tests' / 'data' + '"',
+                             '-DXKIT_MEDIA_LOCK="' + xkit_media_lock.full_path() + '"',
+                             '-DXKIT_LICENCE_SERVER="' + xkit_licence_server.full_path() + '"'],
+    ),
+    depends : [xkit_media_lock, xkit_licence_server],
+    suite : 'unit',
+  )
+
   # Runtime test: drives the real VulkanEngine and reads pixels back. Needs a GPU
   # (skips itself when Vulkan is unavailable), so it lives in the 'runtime' suite,
   # not 'unit'. Links vulkan explicitly since it constructs the engine directly
