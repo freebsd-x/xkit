@@ -20,6 +20,7 @@
 #include "xkit/lent_buffers.h"
 #include "xkit/title_bar.h"
 #include "xkit/widget.h"
+#include "shared/ime_text.h"
 #include "xkit/touch_router.h"
 #include "xserver/crash_handler.h"
 #include "xserver/ipc_socket.h"
@@ -101,7 +102,7 @@ static void sanitizerPrepareForSandbox() {
 }
 
 // ── DnD state ─────────────────────────────────────────────────────────────────
-static std::string g_drop_mime;
+static std::string g_drop_mime;   // (none: any)
 static std::function<void(float, float, const std::string&)> g_drop_cb;
 static bool g_dnd_source_active = false;  // true while we are the drag source
 static std::function<void(const XApplication::GamepadEvent&)> g_gamepad_cb;
@@ -163,6 +164,35 @@ xserver::UniqueFd XApplication::takeDroppedFile() noexcept {
     return g_dropped_fd ? std::move(*g_dropped_fd) : xserver::UniqueFd{};
 }
 
+// Text dropped on a field goes in where it was dropped, as if clicked there and typed. (Only
+// the toolkit's own fields: what else shows text may do something with it, as a terminal does,
+// and a web page chooses what its drags are.)
+static void dropText(Offset at, const std::string& text) noexcept {
+    const auto root = g_root_node.lock();
+    std::shared_ptr<Element> field;
+    for (auto n = root ? root->hitTest(at) : nullptr; n && !field; n = n->parent()) {
+        const auto el = n->getOwnerElement();
+        if (!el) continue;
+        const auto w = el->sourceWidget();
+        const auto lines = std::dynamic_pointer_cast<MultilineTextInputWidget>(w);
+        if (lines ? !lines->readOnly() : std::dynamic_pointer_cast<TextInputWidget>(w) != nullptr) field = el;
+    }
+    if (!field || field->sourceWidget()->isDisabled()) return;
+    shared::InputMessage m{};
+    m.type_       = shared::InputEventType::MouseButton;
+    m.value_a_    = static_cast<int32_t>(at.x_);
+    m.value_b_    = static_cast<int32_t>(at.y_);
+    m.modifiers_  = 272u << 16;
+    m.char_value_ = 1;
+    (void)field->handleEvent(m);
+    m.char_value_ = 0;
+    (void)field->handleEvent(m);
+    XApplication::releasePointer();
+    if (XApplication::getFocusedElement() != field) return;
+    for (const auto& part : shared::imeMessages(shared::InputEventType::ImeCommit, text)) (void)field->handleEvent(part);
+    XApplication::requestFrame();
+}
+
 static void handleDnDMessage(const shared::XBusMessage& msg, xserver::UniqueFd fd) noexcept {
     shared::DnDEvent ev{};
     std::memcpy(&ev, msg.payload_, sizeof(ev));
@@ -183,6 +213,8 @@ static void handleDnDMessage(const shared::XBusMessage& msg, xserver::UniqueFd f
             g_dropped_fd = &fd;
             g_drop_cb(ev.x_, ev.y_, data);
             g_dropped_fd = nullptr;
+        } else if (std::strncmp(ev.mime_type_, "text/plain", sizeof(ev.mime_type_)) == 0) {
+            dropText({ev.x_, ev.y_}, data);
         }
         break;
     }

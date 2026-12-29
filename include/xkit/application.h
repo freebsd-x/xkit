@@ -74,6 +74,7 @@ public:
     // Register a drop handler for a specific MIME type.  The callback is
     // invoked when another app drops compatible data onto this window.
     // (x, y) is the drop position in logical pixels within this surface.
+    // Text ("text/plain") the app has no handler for goes into the text field it's dropped on.
     static void setOnDrop(const std::string& mime_type,
                           std::function<void(float x, float y,
                                             const std::string& data)> cb) noexcept;
