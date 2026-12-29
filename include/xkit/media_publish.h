@@ -21,10 +21,6 @@
 
 namespace fbx::xkit::licence {
 
-[[nodiscard]] std::string hex(std::span<const uint8_t> bytes);
-// Exactly out.size() bytes of hex, or false.
-[[nodiscard]] bool unhex(std::string_view text, std::span<uint8_t> out) noexcept;
-
 // The shelf: every film's key, by its ID.
 struct Shelf {
     std::vector<Key> keys;

@@ -160,27 +160,6 @@ std::string avWhy(const char* what, int code) {
 
 }  // namespace
 
-std::string hex(std::span<const uint8_t> bytes) {
-    static const char* const kHex = "0123456789abcdef";
-    std::string out;
-    for (const uint8_t b : bytes) {
-        out += kHex[b >> 4];
-        out += kHex[b & 15];
-    }
-    return out;
-}
-
-bool unhex(std::string_view text, std::span<uint8_t> out) noexcept {
-    if (text.size() != out.size() * 2) return false;
-    const auto digit = [](char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; };
-    for (size_t i = 0; i < out.size(); ++i) {
-        const int high = digit(text[i * 2]), low = digit(text[i * 2 + 1]);
-        if (high < 0 || low < 0) return false;
-        out[i] = static_cast<uint8_t>(high << 4 | low);
-    }
-    return true;
-}
-
 std::optional<ContentKey> Shelf::find(const KeyId& id) const noexcept {
     for (const Key& k : keys)
         if (k.id == id) return k.key;

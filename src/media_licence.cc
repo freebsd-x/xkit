@@ -12,11 +12,16 @@
 // MIT License, (c) 2026 The FreeBSD-X Project.
 #include "xkit/media_licence.h"
 
+#include <cerrno>
+#include <cstdlib>
 #include <cstring>
+#include <fcntl.h>
 #include <openssl/crypto.h>
 #include <openssl/evp.h>
 #include <openssl/kdf.h>
 #include <openssl/rand.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 namespace fbx::xkit::licence {
 
@@ -235,6 +240,111 @@ Opened open(const Device& device, const Nonce& nonce, const std::array<uint8_t, 
         o.keys.clear();
         o.refused = Refused::Malformed;
         return o;
+    }
+}
+
+std::string hex(std::span<const uint8_t> bytes) {
+    static const char* const kHex = "0123456789abcdef";
+    std::string out;
+    for (const uint8_t b : bytes) {
+        out += kHex[b >> 4];
+        out += kHex[b & 15];
+    }
+    return out;
+}
+
+bool unhex(std::string_view text, std::span<uint8_t> out) noexcept {
+    if (text.size() != out.size() * 2) return false;
+    const auto digit = [](char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; };
+    for (size_t i = 0; i < out.size(); ++i) {
+        const int high = digit(text[i * 2]), low = digit(text[i * 2 + 1]);
+        if (high < 0 || low < 0) return false;
+        out[i] = static_cast<uint8_t>(high << 4 | low);
+    }
+    return true;
+}
+
+namespace {
+
+// The device's file as it's written: "secret=<64 hex>\npublic=<64 hex>\n".
+bool readDevice(int fd, Device& device) {
+    char text[256];
+    const ssize_t n = ::read(fd, text, sizeof(text));
+    bool is_one = false;
+    if (n == 7 + 64 + 1 + 7 + 64 + 1) {
+        const std::string_view t(text, static_cast<size_t>(n));
+        is_one = t.substr(0, 7) == "secret=" && t[71] == '\n' && t.substr(72, 7) == "public=" && t[143] == '\n' && unhex(t.substr(7, 64), device.secret) &&
+                 unhex(t.substr(79, 64), device.pub);
+    }
+    OPENSSL_cleanse(text, sizeof(text));
+    return is_one;
+}
+
+}  // namespace
+
+bool loadOrMakeDevice(const std::string& path, Device& device, std::string& why) noexcept {
+    try {
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+            if (fd >= 0) {
+                struct stat st {};
+                const bool ours = ::fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == ::geteuid() && (st.st_mode & 077) == 0;
+                const bool read = ours && readDevice(fd, device);
+                ::close(fd);
+                if (!ours) return why = path + ": not a file of this user's alone (it wants mode 600)", false;
+                if (!read) return why = path + ": not a device's keys", false;
+                return true;
+            }
+            if (errno != ENOENT) return why = path + ": " + std::strerror(errno), false;
+            // None yet: written whole under another name, then given this one only if there's
+            // still none (link fails if there is: the other program's are then read).
+            const auto made = newDevice();
+            if (!made) return why = "a new pair of keys couldn't be made", false;
+            // (a name no other program, nor thread of this one, has: mkstemp's, made 0600)
+            std::string spare = path + ".new.XXXXXX";
+            const int out = ::mkstemp(spare.data());
+            if (out < 0) return why = spare + ": " + std::strerror(errno), false;
+            std::string text = "secret=" + hex(made->secret) + "\npublic=" + hex(made->pub) + "\n";
+            const bool written = ::write(out, text.data(), text.size()) == static_cast<ssize_t>(text.size()) && ::fsync(out) == 0;
+            const int write_error = errno;
+            ::close(out);
+            OPENSSL_cleanse(text.data(), text.size());
+            const bool placed = written && ::link(spare.c_str(), path.c_str()) == 0;
+            const int link_error = errno;
+            ::unlink(spare.c_str());
+            if (!written) return why = spare + ": " + std::strerror(write_error), false;
+            if (!placed && link_error != EEXIST) return why = path + ": " + std::strerror(link_error), false;
+        }
+        return why = path + ": it keeps going away", false;
+    } catch (...) {
+        return why = "out of memory", false;
+    }
+}
+
+Fetched fetch(const Device& device, std::span<const KeyId> ids, const std::array<uint8_t, 32>& publisher_pub, const Post& post, uint64_t now) noexcept {
+    Fetched f;
+    try {
+        Nonce nonce{};
+        const std::vector<uint8_t> asking = request(device, ids, nonce);
+        std::vector<uint8_t> answer;
+        if (asking.empty() || !post || !post(asking, answer, f.http_status)) return f.none = NoKeys::NoAnswer, f;
+        if (f.http_status != 200) return f.none = f.http_status == 403 ? NoKeys::NotListed : f.http_status == 404 ? NoKeys::NotOnShelf : NoKeys::ServerSaidNo, f;
+        Opened o = open(device, nonce, publisher_pub, answer, now);
+        if (o.refused) return f.none = NoKeys::BadLicence, f.refused = o.refused, f;
+        // All that were asked for, and nothing else.
+        bool all = o.keys.size() == ids.size();
+        for (size_t i = 0; all && i < ids.size(); ++i) all = o.keys[i].id == ids[i];
+        if (!all) {
+            for (Key& k : o.keys) OPENSSL_cleanse(k.key.data(), k.key.size());
+            return f.none = NoKeys::BadLicence, f.refused = Refused::Malformed, f;
+        }
+        f.keys = std::move(o.keys);
+        f.not_after = o.not_after;
+        return f;
+    } catch (...) {
+        f.keys.clear();
+        f.none = NoKeys::NoAnswer;
+        return f;
     }
 }
 

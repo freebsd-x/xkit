@@ -16,6 +16,10 @@
 // key of it, AES-256-GCM to wrap, Ed25519 to sign. Nothing of anyone else's content
 // protection is in it, and it opens nothing but what was published with it.
 //
+// The device's side of it whole is fetch(): a request made, sent by whatever the app sends
+// by, the answer opened. The device's own keys are kept in a file only its user reads
+// (loadOrMakeDevice).
+//
 // What it doesn't do: keep the device's private key, or the keys once unwrapped, from the
 // person who owns the computer. That's steps 3 and 4.
 //
@@ -25,6 +29,8 @@
 #include <functional>
 #include <optional>
 #include <span>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace fbx::xkit::licence {
@@ -81,5 +87,37 @@ struct Opened {
 // The device opens the answer to the request it made with `nonce`. `now`: Unix time.
 [[nodiscard]] Opened open(const Device& device, const Nonce& nonce, const std::array<uint8_t, 32>& publisher_pub,
                           std::span<const uint8_t> licence, uint64_t now) noexcept;
+
+[[nodiscard]] std::string hex(std::span<const uint8_t> bytes);
+// Exactly out.size() bytes of hex, or false.
+[[nodiscard]] bool unhex(std::string_view text, std::span<uint8_t> out) noexcept;
+
+// The device's keys, from the file at `path`; made and kept there, 0600, the first time.
+// (Two programs starting at once get the same ones.) False, and `why`: it can't be read or
+// made, it isn't such a file, or others than its owner can read it.
+[[nodiscard]] bool loadOrMakeDevice(const std::string& path, Device& device, std::string& why) noexcept;
+
+// How a request gets to the publisher's server and its answer back: the app's own way (a
+// POST of `request` to the server's /licence; the body it answers with, and its HTTP
+// status). False: no answer at all.
+using Post = std::function<bool(std::span<const uint8_t> request, std::vector<uint8_t>& answer, int& http_status)>;
+
+enum class NoKeys {
+    NoAnswer,     // the server wasn't reached
+    NotListed,    // the server doesn't know this device (403)
+    NotOnShelf,   // the server hasn't one of the keys asked for (404)
+    ServerSaidNo, // anything else but 200
+    BadLicence,   // what came isn't a licence this device may use: `refused` says why
+};
+struct Fetched {
+    std::vector<Key> keys;
+    uint64_t not_after = 0;
+    std::optional<NoKeys> none;       // set: there are no keys
+    std::optional<Refused> refused;   // with BadLicence
+    int http_status = 0;
+};
+// The keys of `ids`, fetched: asked for, sent by `post`, and opened as open() does (the
+// publisher's signature, this device, this request, its time by `now`).
+[[nodiscard]] Fetched fetch(const Device& device, std::span<const KeyId> ids, const std::array<uint8_t, 32>& publisher_pub, const Post& post, uint64_t now) noexcept;
 
 }  // namespace fbx::xkit::licence

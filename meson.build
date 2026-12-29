@@ -40,6 +40,7 @@ xkit_srcs = files(
   'src/video_surface.cc',
   'src/video_decoder.cc',
   'src/media_file.cc',
+  'src/media_licence.cc',
   # ipc_socket and xbus_message_pool are xserver primitives required by xbus_client
   '../../core/xserver/src/ipc_socket.cc',
   '../../core/xserver/src/xbus_message_pool.cc',
@@ -75,7 +76,9 @@ xkit_dep = declare_dependency(
   include_directories : xkit_inc,
   # xrender_dep propagates transitively to every consumer of xkit_dep;
   # execinfo_dep so consumers link backtrace() pulled in by crash_handler.
-  dependencies        : [xrender_dep, xraster_dep, thread_dep, gbm_dep, egl_dep, glesv2_dep, execinfo_dep, dependency('zlib')] + ffmpeg_deps,
+  # (libcrypto: media_licence.cc)
+  dependencies        : [xrender_dep, xraster_dep, thread_dep, gbm_dep, egl_dep, glesv2_dep, execinfo_dep, dependency('zlib'),
+                         meson.get_compiler('cpp').find_library('crypto')] + ffmpeg_deps,
 )
 
 # ── Unit tests ────────────────────────────────────────────────────────────────
@@ -143,20 +146,19 @@ if gtest_dep.found()
     suite : 'unit',
   )
 
-  # Licences for protected media (media_licence.cc is built into this test alone until
-  # something fetches licences: it's the one thing here that needs libcrypto).
+  # Licences for protected media.
   test('xkit MediaLicence',
-    executable('xkit_media_licence', ['tests/unit/media_licence_test.cc', 'src/media_licence.cc'],
+    executable('xkit_media_licence', ['tests/unit/media_licence_test.cc'],
       include_directories : xkit_inc,
-      dependencies        : [gtest_dep, xkit_dep, meson.get_compiler('cpp').find_library('crypto')],
+      dependencies        : [gtest_dep, xkit_dep],
       cpp_args            : ['-DXKIT_TEST_DATA="' + meson.current_source_dir() / 'tests' / 'data' + '"'],
     ),
     suite : 'unit',
   )
 
   # The publisher's side: a film locked, its key shelved, fetched by licence from the server.
-  xkit_publish_src = ['src/media_publish.cc', 'src/media_licence.cc']
-  xkit_publish_deps = [xkit_dep, meson.get_compiler('cpp').find_library('crypto')] + ffmpeg_deps
+  xkit_publish_src = ['src/media_publish.cc']
+  xkit_publish_deps = [xkit_dep] + ffmpeg_deps
   xkit_media_lock = executable('fbx-media-lock', ['tools/media_lock.cc'] + xkit_publish_src,
     include_directories : xkit_inc, dependencies : xkit_publish_deps)
   xkit_licence_server = executable('fbx-licence-server', ['tools/licence_server.cc'] + xkit_publish_src,

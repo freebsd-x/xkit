@@ -15,6 +15,7 @@
 #include <netinet/in.h>
 #include <poll.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
@@ -190,6 +191,46 @@ TEST(MediaPublish, AFilmIsLockedShelvedAndPlaysByAFetchedLicence) {
     ASSERT_EQ(call(port, post(licence::request(device, both, n2)), body), 200);
     EXPECT_EQ(licence::open(device, n2, publisher_pub, body, now).keys.size(), 2u);
 
+    // The device's side whole: its keys from its file, the keys fetched by a way to post.
+    const licence::Post by_socket = [port](std::span<const uint8_t> asking, std::vector<uint8_t>& answer, int& http_status) {
+        http_status = call(port, post(asking), answer);
+        return http_status > 0;
+    };
+    licence::Device kept;
+    ASSERT_TRUE(licence::loadOrMakeDevice(f / "device", kept, why)) << why;
+    licence::Fetched got = licence::fetch(kept, both, publisher_pub, by_socket, now);
+    EXPECT_EQ(got.none, licence::NoKeys::NotListed) << "a device the publisher hasn't listed yet";
+    EXPECT_TRUE(got.keys.empty());
+    got = licence::fetch(device, both, publisher_pub, by_socket, now);
+    ASSERT_FALSE(got.none);
+    ASSERT_EQ(got.keys.size(), 2u);
+    EXPECT_EQ(got.keys[1].key, shelf.keys[1].key);
+    EXPECT_GT(got.not_after, now);
+    EXPECT_EQ(licence::fetch(device, mixed, publisher_pub, by_socket, now).none, licence::NoKeys::NotOnShelf);
+    // Another publisher's server answering in this one's place; a clock past the licence.
+    got = licence::fetch(device, both, licence::newPublisher()->pub, by_socket, now);
+    EXPECT_EQ(got.none, licence::NoKeys::BadLicence);
+    EXPECT_EQ(got.refused, licence::Refused::NotSigned);
+    EXPECT_TRUE(got.keys.empty());
+    EXPECT_EQ(licence::fetch(device, both, publisher_pub, by_socket, now + 40 * 86400).refused, licence::Refused::RunOut);
+    // A server that answers an older request's licence again, or fewer keys than asked for.
+    std::vector<uint8_t> old_answer;
+    licence::Nonce old_nonce{};
+    ASSERT_EQ(call(port, post(licence::request(device, both, old_nonce)), old_answer), 200);
+    got = licence::fetch(device, both, publisher_pub, [&](std::span<const uint8_t>, std::vector<uint8_t>& answer, int& s) { return answer = old_answer, s = 200, true; }, now);
+    EXPECT_EQ(got.refused, licence::Refused::NotForUs);
+    got = licence::fetch(device, both, publisher_pub, [&](std::span<const uint8_t> asking, std::vector<uint8_t>& answer, int& s) {
+        std::vector<uint8_t> fewer(asking.begin(), asking.end() - 16);   // (the server asked for one of the two)
+        fewer[5 + 32 + 16] = 1;
+        return (s = call(port, post(fewer), answer)) > 0;
+    }, now);
+    EXPECT_EQ(got.none, licence::NoKeys::BadLicence);
+    EXPECT_TRUE(got.keys.empty());
+    // No server there; no way to post at all.
+    EXPECT_EQ(licence::fetch(device, both, publisher_pub, [](std::span<const uint8_t>, std::vector<uint8_t>&, int&) { return false; }, now).none, licence::NoKeys::NoAnswer);
+    EXPECT_EQ(licence::fetch(device, both, publisher_pub, nullptr, now).none, licence::NoKeys::NoAnswer);
+    EXPECT_EQ(licence::fetch(device, both, publisher_pub, [](std::span<const uint8_t>, std::vector<uint8_t>&, int& s) { return s = 500, true; }, now).none, licence::NoKeys::ServerSaidNo);
+
     // What isn't a request for a licence.
     EXPECT_EQ(call(port, "GET /licence HTTP/1.1\r\n\r\n", body), 405);
     EXPECT_EQ(call(port, "GET /shelf HTTP/1.1\r\n\r\n", body), 405);
@@ -246,4 +287,50 @@ TEST(MediaPublish, FilesThatArentRightAreRefusedWithTheirLine) {
     licence::Key k{};
     EXPECT_FALSE(licence::lockFile(f / "shelf", f / "out.mp4", k, why));
     EXPECT_NE(::access((f / "out.mp4").c_str(), F_OK), 0);
+}
+
+TEST(MediaPublish, ADevicesKeysAreMadeOnceAndKeptToItsUser) {
+    Folder f;
+    std::string why;
+    licence::Device first, again;
+    ASSERT_TRUE(licence::loadOrMakeDevice(f / "device", first, why)) << why;
+    ASSERT_TRUE(licence::loadOrMakeDevice(f / "device", again, why)) << why;
+    EXPECT_EQ(first.pub, again.pub);
+    EXPECT_EQ(first.secret, again.secret);
+    EXPECT_NE(first.pub, (std::array<uint8_t, 32>{}));
+    struct stat st {};
+    ASSERT_EQ(::stat((f / "device").c_str(), &st), 0);
+    EXPECT_EQ(st.st_mode & 0777, 0600u);
+    // They are a pair: a licence made for the public one opens with the secret one.
+    const licence::Publisher p = *licence::newPublisher();
+    licence::Nonce nonce{};
+    const licence::KeyId ids[] = {{7}};
+    const auto l = licence::issue(p, licence::request(again, ids, nonce), [](const licence::KeyId&) { return licence::ContentKey{9}; }, 0);
+    EXPECT_FALSE(licence::open(again, nonce, p.pub, l, 0).refused);
+    // Nothing left beside it.
+    std::string listed;
+    EXPECT_EQ(run({"/bin/ls", "-A", f.path}, listed), 0);
+    EXPECT_EQ(listed, "device\n");
+
+    // Many starting at once: one pair for all.
+    std::vector<licence::Device> made(8);
+    std::vector<std::thread> starting;
+    for (licence::Device& d : made)
+        starting.emplace_back([&d, &f] {
+            std::string w;
+            EXPECT_TRUE(licence::loadOrMakeDevice(f / "raced", d, w)) << w;
+        });
+    for (std::thread& t : starting) t.join();
+    for (const licence::Device& d : made) EXPECT_EQ(d.secret, made[0].secret);
+
+    // Readable by others; not such a file; a link to one elsewhere; a folder that isn't there.
+    ::chmod((f / "device").c_str(), 0644);
+    EXPECT_FALSE(licence::loadOrMakeDevice(f / "device", again, why));
+    EXPECT_NE(why.find("600"), std::string::npos) << why;
+    std::ofstream(f / "other") << "secret=1\n";
+    ::chmod((f / "other").c_str(), 0600);
+    EXPECT_FALSE(licence::loadOrMakeDevice(f / "other", again, why));
+    ASSERT_EQ(::symlink((f / "raced").c_str(), (f / "link").c_str()), 0);
+    EXPECT_FALSE(licence::loadOrMakeDevice(f / "link", again, why));
+    EXPECT_FALSE(licence::loadOrMakeDevice(f / "none/device", again, why));
 }
