@@ -71,6 +71,11 @@ private:
     uint32_t frame_id_ = 0;
 };
 
+// A new picture is there, said from the thread that made it: the window is woken to draw it.
+// (requestFrame() is the window's own thread's. Called from another it woke nobody: the picture
+// waited for whatever came next.)
+static void pictureCame() noexcept { XApplication::post([] { XApplication::requestFrame(); }); }
+
 // ── VideoElement ──────────────────────────────────────────────────────────────
 
 class VideoElement : public Element {
@@ -325,7 +330,7 @@ bool XVideoSurface::openFrames(xserver::UniqueFd pipe, uint32_t w, uint32_t h, s
                     frame_buf_->pixels.swap(frame);
                     frame_buf_->dirty.store(true);
                 }
-                XApplication::requestFrame();
+                pictureCame();
             }
             playing_.store(false);
             if (running_.load() && ended) ended();
@@ -476,6 +481,7 @@ void XVideoSurface::decodeLoop() noexcept {
                 }
                 frame_buf_->dirty.store(true);
             }
+            pictureCame();
 
             if (++report_n % 15 == 0 && on_position_changed_)
                 on_position_changed_(pts, duration_);
