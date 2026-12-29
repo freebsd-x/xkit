@@ -454,9 +454,26 @@ Heard playTracks(double rate, int track) {
         std::this_thread::sleep_for(std::chrono::milliseconds(3));
     }
     h.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-    int up = 0;
-    for (size_t i = 1; i < all.size(); ++i) up += all[i - 1] < 0 && all[i] > 0;
-    h.pitch = all.empty() ? 0 : up / (static_cast<double>(all.size()) / 44100);
+    // The pitch by the usual distance from one upward crossing to the next, not by counting
+    // them: where the reader here runs late (a loaded machine), what it took is spliced, and
+    // each splice can add a crossing (CI heard 473 Hz for 440).
+    std::vector<size_t> gaps;
+    size_t last = 0;
+    for (size_t i = 1; i < all.size(); ++i) {
+        if (!(all[i - 1] < 0 && all[i] > 0)) continue;
+        if (last) gaps.push_back(i - last);
+        last = i;
+    }
+    if (gaps.empty()) {
+        h.pitch = 0;
+    } else {
+        // (Whole samples: a 440 Hz wave's are 100 or 101 apart, so the mean of the middle half.)
+        std::sort(gaps.begin(), gaps.end());
+        const size_t from = gaps.size() / 4, to = std::max(from + 1, gaps.size() * 3 / 4);
+        double sum = 0;
+        for (size_t i = from; i < to; ++i) sum += static_cast<double>(gaps[i]);
+        h.pitch = 44100.0 / (sum / static_cast<double>(to - from));
+    }
     d.on_subtitle = nullptr;
     ::munmap(map, bytes);
     return h;
