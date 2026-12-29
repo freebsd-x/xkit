@@ -48,7 +48,7 @@ std::expected<void, std::error_code> AudioPlayer::play(const std::vector<int16_t
     req.channels_    = 2;
     req.bit_depth_   = 16;
     req.buffer_size_ = static_cast<uint32_t>(bytes);
-    req.flags_       = shared::kAudioStreamClocked;
+    req.flags_       = shared::kAudioStreamClocked | shared::kAudioStreamOnce;
 
     std::span<const uint8_t> payload(reinterpret_cast<const uint8_t*>(&req), sizeof(req));
     xbus_.Call("com.freebsdx.Audio", static_cast<uint32_t>(shared::AudioOpcode::OpenStream), payload,
