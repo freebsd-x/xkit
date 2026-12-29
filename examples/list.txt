@@ -6,3 +6,5 @@ examples/todo|To Do|A list that is typed in, ticked off and kept
 examples/note|Note|Text opened from a file and saved to one
 examples/pixels|Pixels|A small picture painted square by square
 template-canvas|Board|Moving shapes, drawn by the graphics card
+template-game|Starfall|A 2D game: stars to catch, with sound and a score
+template-3d|Gizmo|A 3D scene: a toy robot that jumps when it's clicked
