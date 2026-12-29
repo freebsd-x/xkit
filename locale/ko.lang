@@ -958,6 +958,8 @@ The note couldn't be saved=메모를 저장하지 못했습니다
 
 # Files, windows, alarms, updates
 Open File=파일 열기
+The name is too long with its folders. Choose a shorter one.=폴더까지 합친 이름이 너무 깁니다. 더 짧은 이름을 고르세요.
+The name is too long with its folders.=폴더까지 합친 이름이 너무 깁니다.
 "{0}" exists. Press Save again to replace it.=“{0}” 파일이 있습니다. 바꾸려면 저장을 한 번 더 누르세요.
 {0}, part {1} of {2}={0}, {2}칸 중 {1}번째
 Choose a window to put here=여기에 놓을 창을 선택하세요

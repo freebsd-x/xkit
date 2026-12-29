@@ -21,6 +21,7 @@
 //   });
 // The user picks in the shell and the app receives that one descriptor.
 
+#include "shared/personal_data.h"
 #include "shared/protocol.h"
 #include "xkit/xbus_client.h"
 #include <functional>
@@ -127,8 +128,8 @@ private:
         using namespace shared;
         FileChooserRequest req{};
         req.opcode_ = static_cast<uint32_t>(op);
-        std::strncpy(req.title_, title.c_str(), sizeof(req.title_) - 1);
-        std::strncpy(req.initial_path_, initialDir.c_str(), sizeof(req.initial_path_) - 1);
+        shared::personal::put(req.title_, title);
+        shared::personal::put(req.initial_path_, shared::personal::cutSaveStart(initialDir, sizeof(req.initial_path_) - 1));
         xbus.Call("com.freebsdx.FileChooser", req.opcode_,
             {reinterpret_cast<const uint8_t*>(&req), sizeof(req)},
             [&xbus, done = std::move(done)](const XBusMessage& m) {
