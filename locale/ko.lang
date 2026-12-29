@@ -1243,6 +1243,7 @@ Places=위치
 Filter=필터
 Filter this folder by name=이 폴더를 이름으로 거르기
 Up=위로
+Folder path=폴더 경로
 New Folder=새 폴더
 Paste=붙여넣기
 + Snapshot=+ 스냅숏
