@@ -107,6 +107,10 @@ WebFetchResult scriptWebBlocking(const std::string& method, const std::string& u
 // the UI thread, where scripts run, once useFetchChannel's connection is open.
 std::optional<std::string> documentCookie(const std::string& url, const std::string* set,
                                           std::chrono::milliseconds timeout = std::chrono::milliseconds(500)) noexcept;
+// The same way, what a page's address keeps with localStorage: with `changes` null, all of
+// it; otherwise what its scripts changed, giving back "" (both as in shared/site_storage.h).
+std::optional<std::string> siteStorage(const std::string& url, const std::string* changes,
+                                       std::chrono::milliseconds timeout = std::chrono::seconds(2)) noexcept;
 
 // Browsing carried on in a new process: a browser process is one site's (the compositor
 // sends cookies for no other), so a link to another site opens in a new one, which

@@ -308,12 +308,15 @@ WebFetchResult webBlocking(const std::string& url, std::optional<std::string> po
 
 }  // namespace
 
-std::optional<std::string> documentCookie(const std::string& url, const std::string* set, std::chrono::milliseconds timeout) noexcept {
+namespace {
+
+// What a page's site keeps (`which`: its cookies, or its storage), read or, with `set`, changed.
+std::optional<std::string> askForPage(uint32_t which, const std::string& url, const std::string* set, std::chrono::milliseconds timeout) noexcept {
     FetchChannel* channel = g_channel.load();
     if (!channel || url.find('\n') != std::string::npos) return std::nullopt;   // the window's connection would wait on this thread
     const std::string text = url + "\n" + (set ? "W" + *set : std::string("R"));
     shared::FetchRequest req{};
-    req.flags_ = shared::kFetchWeb | shared::kFetchCookies | shared::kFetchDocCookie;
+    req.flags_ = shared::kFetchWeb | shared::kFetchCookies | which;
     xserver::UniqueFd fd(shm_open(SHM_ANON, O_RDWR | O_CLOEXEC, 0600));
     void* map = MAP_FAILED;
     if (fd && ::ftruncate(fd.get(), static_cast<off_t>(text.size())) == 0)
@@ -335,6 +338,16 @@ std::optional<std::string> documentCookie(const std::string& url, const std::str
     const size_t second = first == std::string::npos ? std::string::npos : r.body.find('\n', first + 1);
     if (second == std::string::npos) return std::nullopt;
     return r.body.substr(second + 1);
+}
+
+}  // namespace
+
+std::optional<std::string> documentCookie(const std::string& url, const std::string* set, std::chrono::milliseconds timeout) noexcept {
+    return askForPage(shared::kFetchDocCookie, url, set, timeout);
+}
+
+std::optional<std::string> siteStorage(const std::string& url, const std::string* changes, std::chrono::milliseconds timeout) noexcept {
+    return askForPage(shared::kFetchDocStorage, url, changes, timeout);
 }
 
 WebFetchResult fetchWebBlocking(const std::string& url, std::chrono::milliseconds timeout) noexcept {
