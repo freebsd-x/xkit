@@ -2,6 +2,7 @@
 #include "xkit/video_surface.h"
 #include "clocked_ring.h"
 #include "xkit/application.h"
+#include <system_error>
 #include <cerrno>
 #include <poll.h>
 #include "xkit/media_file.h"
@@ -364,7 +365,12 @@ void XVideoSurface::startDecode() noexcept {
     if (decode_thread_.get_id() == std::this_thread::get_id()) return running_.store(true);
     if (decode_thread_.joinable()) decode_thread_.join();
     running_.store(true);
-    decode_thread_ = std::thread(&XVideoSurface::decodeLoop, this);
+    try {
+        decode_thread_ = std::thread(&XVideoSurface::decodeLoop, this);
+    } catch (const std::system_error&) {   // no thread to be had: paused, and play tries again
+        running_.store(false);
+        playing_.store(false);
+    }
 }
 
 void XVideoSurface::stopDecode() noexcept {

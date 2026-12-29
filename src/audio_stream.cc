@@ -3,6 +3,7 @@
 #include "clocked_ring.h"
 #include "shared/protocol/audio.h"
 
+#include <system_error>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -83,7 +84,9 @@ AudioStream::AudioStream(XBusClient& xbus, Fill fill, int ahead_ms) : xbus_(xbus
                },
                std::move(fd));
     const uint64_t ahead = static_cast<uint64_t>(std::clamp(ahead_ms, 60, 300)) * kRate / 1000 * 2;
-    shared_->thread = std::thread([s = shared_.get(), fill = std::move(fill), ahead] { s->run(fill, ahead); });
+    try {
+        shared_->thread = std::thread([s = shared_.get(), fill = std::move(fill), ahead] { s->run(fill, ahead); });
+    } catch (const std::system_error&) {}   // (no thread to be had: silent, rather than the app ended)
 }
 
 AudioStream::~AudioStream() {
