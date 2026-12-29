@@ -2249,6 +2249,7 @@ Saved places=저장한 장소
 Click the map or search, then Save.=지도를 누르거나 검색한 뒤 저장을 누르세요.
 Give it a name first.=먼저 이름을 정하세요.
 DISKS=디스크
+No pools on this computer=이 컴퓨터에는 풀이 없습니다
 ZFS POOLS=ZFS 풀
 Select a disk=디스크를 고르세요
 Ready=준비됨
