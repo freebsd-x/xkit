@@ -37,6 +37,7 @@ void call(shared::AppSettingsOpcode op, const std::string& name, const std::stri
 
 }  // namespace
 
+void AppSettings::load(const std::string& name, std::function<void(const std::string&)> got) noexcept { load(name, std::move(got), {}); }
 void AppSettings::load(const std::string& name, std::function<void(const std::string&)> got, std::function<void()> none) noexcept {
     if (!got || !fits(name, "")) return;
     call(shared::AppSettingsOpcode::Get, name, "", [name, got = std::move(got), none = std::move(none)](const shared::XBusMessage& m) {
