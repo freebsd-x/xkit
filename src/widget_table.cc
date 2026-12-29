@@ -182,6 +182,12 @@ private:
                     w->setSelectedRow(oi);        // live highlight (self-managed)
                     if (cb) cb(oi);
                 });
+                if (w->onRowMenu())
+                    row_btn->setOnSecondaryPressed([w, cb, oi] {
+                        w->setSelectedRow(oi);
+                        if (cb) cb(oi);
+                        w->onRowMenu()(oi);
+                    });
                 if (sel) {
                     Color hl = th.accent; hl.a = 0.30f;   // subtle selection tint
                     row_btn->setBackgroundColor(hl);

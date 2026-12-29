@@ -15,6 +15,7 @@
 #include "xkit/widget.h"
 #include "xkit/xbus_client.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <functional>
@@ -40,10 +41,13 @@ inline std::string sizeWord(uint64_t bytes) {
     return b;
 }
 
-// A partition, and the drive it's on, as they are now.
+// A partition and the drive it's on, or a whole drive (`part` is then all of it) and what's on
+// it, as they are now.
 struct What {
     shared::PartitionInfo part{};
     shared::DiskInfo      disk{};
+    bool                  whole = false;
+    std::vector<shared::PartitionInfo> on_it{};
 };
 
 namespace detail {
@@ -57,10 +61,13 @@ inline bool isOn(std::string_view part, std::string_view disk) {
     return part.size() == disk.size() || part[disk.size()] < '0' || part[disk.size()] > '9';
 }
 
+inline bool samePart(const shared::PartitionInfo& a, const shared::PartitionInfo& b) {
+    return text(a.name_) == text(b.name_) && a.size_bytes_ == b.size_bytes_ && text(a.label_) == text(b.label_) && text(a.fs_type_) == text(b.fs_type_);
+}
 inline bool same(const What& a, const What& b) {
-    return text(a.disk.name_) == text(b.disk.name_) && text(a.disk.model_) == text(b.disk.model_) && text(a.disk.serial_) == text(b.disk.serial_) &&
-           a.disk.size_bytes_ == b.disk.size_bytes_ && text(a.part.name_) == text(b.part.name_) && a.part.size_bytes_ == b.part.size_bytes_ &&
-           text(a.part.label_) == text(b.part.label_) && text(a.part.fs_type_) == text(b.part.fs_type_);
+    return a.whole == b.whole && std::equal(a.on_it.begin(), a.on_it.end(), b.on_it.begin(), b.on_it.end(), samePart) && samePart(a.part, b.part) &&
+           text(a.disk.name_) == text(b.disk.name_) && text(a.disk.model_) == text(b.disk.model_) && text(a.disk.serial_) == text(b.disk.serial_) &&
+           a.disk.size_bytes_ == b.disk.size_bytes_;
 }
 
 inline bool goodName(std::string_view s) {
@@ -85,18 +92,28 @@ inline void findPart(What so_far, const std::string& dev, uint32_t page, Found t
     call(shared::DiskOpcode::ListPartitions, ask, [so_far, dev, page, then](const shared::XBusMessage& m) mutable {
         shared::PartitionListPage p{};
         if (m.opcode_ == static_cast<uint32_t>(shared::DiskOpcode::ListPartitions)) std::memcpy(&p, m.payload_, sizeof(p));
-        if (p.count_ && text(p.partition_.name_) == dev) { so_far.part = p.partition_; then(so_far); }
+        if (so_far.whole) {
+            if (p.count_ && p.partition_.name_[0]) so_far.on_it.push_back(p.partition_);
+            if (p.has_more_ && page < 255) { findPart(so_far, dev, page + 1, then); return; }
+            // (One that is the drive itself: it has no partitions, and is used whole or not at all.)
+            if (so_far.on_it.size() == 1 && text(so_far.on_it[0].name_) == dev) so_far.part = so_far.on_it[0];
+            else std::memcpy(so_far.part.name_, so_far.disk.name_, sizeof(so_far.part.name_));
+            so_far.part.size_bytes_ = so_far.disk.size_bytes_;
+            for (const auto& on : so_far.on_it) if (on.is_mounted_) so_far.part.is_mounted_ = 1;
+            then(so_far);
+        }
+        else if (p.count_ && text(p.partition_.name_) == dev) { so_far.part = p.partition_; then(so_far); }
         else if (p.has_more_ && page < 255) findPart(so_far, dev, page + 1, then);
         else then(std::nullopt);
     });
 }
 
-inline void find(const std::string& dev, Found then, uint32_t page = 0) {
-    call(shared::DiskOpcode::ListDisks, page, [dev, page, then](const shared::XBusMessage& m) {
+inline void find(const std::string& dev, bool whole, Found then, uint32_t page = 0) {
+    call(shared::DiskOpcode::ListDisks, page, [dev, whole, page, then](const shared::XBusMessage& m) {
         shared::DiskListPage p{};
         if (m.opcode_ == static_cast<uint32_t>(shared::DiskOpcode::ListDisks)) std::memcpy(&p, m.payload_, sizeof(p));
-        if (p.count_ && isOn(dev, text(p.disk_.name_))) findPart({{}, p.disk_}, dev, 0, then);
-        else if (p.has_more_ && page < 255) find(dev, then, page + 1);
+        if (p.count_ && (whole ? dev == text(p.disk_.name_) : isOn(dev, text(p.disk_.name_)))) findPart({.disk = p.disk_, .whole = whole}, dev, 0, then);
+        else if (p.has_more_ && page < 255) find(dev, whole, then, page + 1);
         else then(std::nullopt);
     });
 }
@@ -115,10 +132,18 @@ inline void drop() {
 
 inline constexpr const char* kChanged = "The drives changed, so nothing was erased.";
 
+inline void closeThen(std::vector<std::string> open, std::function<bool(bool, const shared::XBusMessage&)> answer, std::function<void()> then) {
+    if (open.empty()) { then(); return; }
+    shared::DiskNameRequest ask{};
+    std::strncpy(ask.name_, open.back().c_str(), sizeof(ask.name_) - 1);
+    open.pop_back();
+    call(shared::DiskOpcode::Unmount, ask, [open, answer, then](const shared::XBusMessage& m) { if (answer(false, m)) closeThen(open, answer, then); });
+}
+
 inline void doIt(const What& what, const std::string& fs, const std::string& name, std::function<void(const std::string&)> say, std::function<void(bool)> done) {
     say(tr("Erasing…"));
     const std::string dev = text(what.part.name_);
-    find(dev, [=](const std::optional<What>& now) {
+    find(dev, what.whole, [=](const std::optional<What>& now) {
         if (!now || !same(*now, what)) { say(tr(kChanged)); done(false); return; }
         const auto answer = [say, done](bool ok, const shared::XBusMessage& m) {
             shared::DiskStatusResponse r{};
@@ -132,12 +157,12 @@ inline void doIt(const What& what, const std::string& fs, const std::string& nam
             std::strncpy(ask.device_, dev.c_str(), sizeof(ask.device_) - 1);
             std::strncpy(ask.fs_type_, fs.c_str(), sizeof(ask.fs_type_) - 1);
             std::strncpy(ask.label_, name.c_str(), sizeof(ask.label_) - 1);
-            call(shared::DiskOpcode::Format, ask, [answer](const shared::XBusMessage& m) { (void)answer(true, m); });
+            call(what.whole ? shared::DiskOpcode::FormatDisk : shared::DiskOpcode::Format, ask, [answer](const shared::XBusMessage& m) { (void)answer(true, m); });
         };
-        if (!now->part.is_mounted_) { format(); return; }
-        shared::DiskNameRequest ask{};
-        std::strncpy(ask.name_, dev.c_str(), sizeof(ask.name_) - 1);
-        call(shared::DiskOpcode::Unmount, ask, [answer, format](const shared::XBusMessage& m) { if (answer(false, m)) format(); });
+        // What's open on it is closed first, one after another.
+        std::vector<std::string> open;
+        for (const auto& on : now->whole ? now->on_it : std::vector{now->part}) if (on.is_mounted_) open.push_back(text(on.name_));
+        closeThen(std::move(open), answer, format);
     });
 }
 
@@ -163,10 +188,19 @@ inline void show(const What& what, std::function<void(bool)> done) {
     auto chosen = std::make_shared<std::string>("fat32");
     for (const Kind& k : kKinds) if (text(what.part.fs_type_) == k.key) *chosen = k.key;
 
-    std::string about = trf("Size: {0}", {sizeWord(what.part.size_bytes_)}) + "\n" + trf("Type: {0}", {typeWord(text(what.part.fs_type_))}) + "\n" +
+    // A drive with partitions: what's on it, each by its name and type.
+    std::string on_it;
+    size_t parts = 0;
+    if (what.whole)
+        for (const auto& p : what.on_it)
+            if (text(p.name_) != dev && ++parts <= 6)
+                on_it += (on_it.empty() ? "" : ", ") + (p.label_[0] ? text(p.label_) : text(p.name_)) + " (" + typeWord(text(p.fs_type_)) + ")";
+    if (parts > 6) on_it += ", …";
+    std::string about = trf("Size: {0}", {sizeWord(what.part.size_bytes_)}) + "\n" +
+                        (parts ? trf("On it now: {0}", {on_it}) : trf("Type: {0}", {typeWord(text(what.part.fs_type_))})) + "\n" +
                         trf("Drive: {0}", {model.empty() ? disk : model + " (" + disk + ")"});
     if (what.part.is_mounted_) about += "\n" + tr("It's open now, and is closed first.");
-    Widgets in{words(trf("Format {0}", {label.empty() ? dev : label + " (" + dev + ")"}), TextRole::Title, ThemeRole::Text),
+    Widgets in{words(what.whole ? trf("Format the whole drive {0}", {dev}) : trf("Format {0}", {label.empty() ? dev : label + " (" + dev + ")"}), TextRole::Title, ThemeRole::Text),
                words(about, TextRole::Body, ThemeRole::TextSecondary)};
 
     struct Row { std::string key; std::shared_ptr<ButtonWidget> button; std::shared_ptr<TextWidget> mark; };
@@ -211,7 +245,8 @@ inline void show(const What& what, std::function<void(bool)> done) {
     auto wrong = words("", TextRole::Caption, ThemeRole::Danger);
     in.push_back(name);
     in.push_back(wrong);
-    in.push_back(words(tr("Everything on it will be gone. This can't be undone."), TextRole::Body, ThemeRole::Danger));
+    in.push_back(words(parts > 1 ? trf("All {0} partitions and everything on them will be gone. This can't be undone.", {std::to_string(parts)})
+                                 : tr("Everything on it will be gone. This can't be undone."), TextRole::Body, ThemeRole::Danger));
 
     auto cancel = std::make_shared<ButtonWidget>(tr("Cancel"), [] { XApplication::post(drop); });
     // (`rows` is kept by this button, and goes with the card.)
@@ -260,14 +295,19 @@ inline void show(const What& what, std::function<void(bool)> done) {
 
 // Asks about the partition `dev` ("da0s1"), and formats it if that's the answer. `say`: how it goes,
 // in the desktop's language; `done`: it ended, formatted or not (not called for Cancel).
-inline void ask(const std::string& dev, std::function<void(const std::string&)> say, std::function<void(bool)> done) {
+// `whole`: `dev` is a drive ("da0"), and one partition takes the place of all that's on it.
+inline void ask(const std::string& dev, std::function<void(const std::string&)> say, std::function<void(bool)> done, bool whole = false) {
     if (asking()) return;
     detail::question().say = say;
-    detail::find(dev, [dev, say, done](const std::optional<What>& what) {
+    detail::find(dev, whole, [dev, say, done](const std::optional<What>& what) {
         if (asking()) return;
         if (!what) { say(tr("There is no such partition any more.")); return; }
+        if (!what->part.size_bytes_) { say(tr("There's no card or disk in it. Put one in, and it shows up here.")); return; }
         // (The computer's own: refused by the system too, and not even asked about.)
-        if (what->part.is_mounted_ && !detail::text(what->part.mount_point_).starts_with("/media/")) {
+        for (const auto& on : what->whole ? what->on_it : std::vector{what->part}) {
+            const bool system = on.is_mounted_ ? !detail::text(on.mount_point_).starts_with("/media/")
+                                               : what->whole && (detail::text(on.fs_type_) == "freebsd-zfs" || detail::text(on.fs_type_) == "freebsd-swap") && !what->disk.is_removable_;
+            if (!system) continue;
             say(tr("The system uses that disk, so it can't be changed from here."));
             return;
         }
@@ -279,7 +319,7 @@ inline void ask(const std::string& dev, std::function<void(const std::string&)> 
 inline void changed() {
     if (!asking()) return;
     const uint64_t card = detail::question().card;
-    detail::find(detail::text(detail::question().about.part.name_), [card](const std::optional<What>& now) {
+    detail::find(detail::text(detail::question().about.part.name_), detail::question().about.whole, [card](const std::optional<What>& now) {
         auto& q = detail::question();
         if (q.card != card || (now && detail::same(*now, q.about) && now->part.is_mounted_ == q.about.part.is_mounted_)) return;
         const auto say = q.say;

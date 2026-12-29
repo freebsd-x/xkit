@@ -393,6 +393,9 @@ public:
     [[nodiscard]] const std::vector<TableColumn>&              columns() const noexcept { return columns_; }
     [[nodiscard]] const std::vector<std::vector<std::string>>& rows()    const noexcept { return rows_; }
     [[nodiscard]] const OnRowTap& onRowTap()  const noexcept { return on_row_tap_; }
+    // A right-click on a row, which is selected by it first.
+    void setOnRowMenu(OnRowTap cb) noexcept { on_row_menu_ = std::move(cb); }
+    [[nodiscard]] const OnRowTap& onRowMenu() const noexcept { return on_row_menu_; }
     [[nodiscard]] bool sortable()  const noexcept { return sortable_; }
     [[nodiscard]] int  sortCol()   const noexcept { return sort_col_; }
     [[nodiscard]] bool ascending() const noexcept { return ascending_; }
@@ -400,7 +403,7 @@ public:
 private:
     std::vector<TableColumn>              columns_;
     std::vector<std::vector<std::string>> rows_;
-    OnRowTap                              on_row_tap_;
+    OnRowTap                              on_row_tap_, on_row_menu_;
     bool                                  sortable_  = true;
     int                                   sort_col_  = -1;   // -1 = unsorted
     bool                                  ascending_ = true;
