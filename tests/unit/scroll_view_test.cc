@@ -210,6 +210,43 @@ TEST_F(ScrollViewTest, DraggingTheThumbScrolls) {
     EXPECT_FLOAT_EQ(node->getScrollY(), 250.0f);                            // no longer dragging
 }
 
+// Pointed at or held, the bar is wider, and what's beside it stays where it was.
+TEST_F(ScrollViewTest, TheBarIsWiderUnderThePointer) {
+    auto sv = std::make_shared<ScrollViewWidget>(std::make_shared<Spacer>(400, 1000));
+    auto el = sv->createElement();
+    el->mount(nullptr);
+    auto node = std::static_pointer_cast<RenderScrollView>(el->getRenderNode());
+    (void)node->layout({0, 400, 0, 500});
+    const auto wide = [&] { RenderScrollView::Thumb t; EXPECT_TRUE(node->thumb(t)); EXPECT_FLOAT_EQ(t.x + t.w, 398.0f); return t.w; };
+    const auto grown = [] { for (int i = 0; i < 100 && XApplication::stepScrollers(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(4)); };
+    const Offset on{390, 100};
+    EXPECT_EQ(scrollBarAt(*node, {380, 100}), nullptr);
+    EXPECT_EQ(scrollBarAt(*node, {390, 100}), node);
+    EXPECT_FLOAT_EQ(wide(), 6.0f);
+    node->pointAtBar(&on);
+    EXPECT_LT(wide(), 10.0f);                                               // (not at once)
+    grown();
+    EXPECT_FLOAT_EQ(wide(), 10.0f);
+    using T = shared::InputEventType;
+    EXPECT_TRUE(el->handleEvent(mouse(T::MouseButton, 388, 100, true)));    // held, and the pointer goes off it
+    node->pointAtBar(nullptr);
+    grown();
+    EXPECT_FLOAT_EQ(wide(), 10.0f);
+    EXPECT_TRUE(el->handleEvent(mouse(T::MouseButton, 200, 100, false)));   // let go
+    grown();
+    EXPECT_FLOAT_EQ(wide(), 6.0f);
+    prefs::g_reduce_motion = true;                                          // at once
+    node->pointAtBar(&on);
+    (void)XApplication::stepScrollers();
+    prefs::g_reduce_motion = false;
+    EXPECT_FLOAT_EQ(wide(), 10.0f);
+    // Nothing to scroll: no bar to point at.
+    auto still = std::make_shared<RenderScrollView>();
+    still->addChild(std::make_shared<RenderBox>(400.0f, 100.0f));
+    (void)still->layout({0, 400, 0, 500});
+    EXPECT_EQ(scrollBarAt(*still, {395, 100}), nullptr);
+}
+
 // A notch of a mouse's wheel (kWheelNotch, 15 as libinput says) scrolls about 120 pixels:
 // it went 7500, and Quick Settings' Lock button came under the pointer at once.
 TEST_F(ScrollViewTest, ANotchOfTheWheelScrollsAFewLines) {

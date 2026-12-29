@@ -162,7 +162,7 @@ public:
     // events come since scroll what they're over, and it's drawn as it was last laid out.
     // Nothing else is done; other messages wait their turn.
     static void breathe() noexcept;
-    // Scroll views being scrolled step here (in breathe): false when it's come to rest.
+    // What moves steps here (each frame, and in breathe): false when it's come to rest.
     static void addScroller(std::function<bool()> step) noexcept;
     // A step of each (true: some moved). The frame loop's; and a test's.
     static bool stepScrollers() noexcept;

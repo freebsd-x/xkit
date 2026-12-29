@@ -275,9 +275,18 @@ static void light(const std::shared_ptr<RenderNode>& under) noexcept {
     g_lit = under;
     XApplication::requestFrame();
 }
+// ... and what has the scroll bar under it, which grows wide.
+static std::weak_ptr<RenderNode> g_bar;
 static void hoverAt(const std::shared_ptr<RenderNode>& root, bool gone, Offset at) noexcept {
+    const auto bar = root && !gone ? scrollBarAt(*root, at) : nullptr;
+    if (const auto was = g_bar.lock(); was && was != bar) was->pointAtBar(nullptr);
+    if (bar) {
+        const Offset o = bar->getAbsoluteOffset(), in{at.x_ - o.x_, at.y_ - o.y_};
+        bar->pointAtBar(&in);
+    }
+    g_bar = bar;
     std::shared_ptr<RenderNode> under;
-    if (root && !gone)
+    if (root && !gone && !bar)                                   // (a press there is the bar's, not a button's beside it)
         for (auto n = root->hitTest(at); n; n = n->parent())
             if (auto* box = dynamic_cast<RenderBox*>(n.get()); box && box->isButton()) {
                 if (box->hoverable()) under = n;
@@ -2236,7 +2245,7 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
                             hoverAt(root_element->getRenderNode(), pointer_gone, {cursor_x, cursor_y});
                         if (input_msg.type_ == shared::InputEventType::MouseMove && g_xbus && !pointer_gone) {
                             auto rn = root_element->getRenderNode();
-                            CursorShape cs = rn ? rn->resolveCursorAt({cursor_x, cursor_y})
+                            CursorShape cs = rn && g_bar.expired() ? rn->resolveCursorAt({cursor_x, cursor_y})
                                                 : CursorShape::Default;
                             uint32_t shape = static_cast<uint32_t>(cs);
                             if (shape != last_cursor_shape) {
@@ -2341,6 +2350,7 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
         Constraints c{0, (float)window_w, 0, (float)window_h};
         auto root_node = root_element->getRenderNode();
         g_root_node = root_node;
+        (void)XApplication::stepScrollers();                     // (by the time gone by: a view that steps itself too goes no further)
         root_element->syncState();
         (void)root_node->layout(c);
         followPlace(*root_node);

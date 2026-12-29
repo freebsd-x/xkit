@@ -4,6 +4,30 @@
 
 namespace fbx::xkit {
 
+bool GrowingBar::grow(float ms) noexcept {
+    const float to = pointed || held ? 1.0f : 0.0f, by = reduceMotion() ? 1.0f : ms / 100.0f;
+    wide = to > wide ? std::min(to, wide + by) : std::max(to, wide - by);
+    return wide != to;
+}
+
+void growBars(const std::shared_ptr<RenderNode>& node) noexcept {
+    XApplication::requestFrame();
+    if (!node || !node->growBarsBy(0.0f)) return;
+    XApplication::addScroller([weak = std::weak_ptr(node), last = std::chrono::steady_clock::now()]() mutable {
+        const auto it = weak.lock();
+        if (!it) return false;
+        const auto now = std::chrono::steady_clock::now();
+        const bool more = it->growBarsBy(std::chrono::duration<float, std::milli>(now - std::exchange(last, now)).count());
+        XApplication::requestFrame();
+        return more;
+    });
+}
+
+void RenderScrollView::pointAtBar(const Offset* at) noexcept {
+    const bool on = at && overBar(*at);
+    if (std::exchange(bar_.pointed, on) != on) growBars(shared_from_this());
+}
+
 class ScrollViewElement : public SingleChildElement {
 public:
     explicit ScrollViewElement(std::shared_ptr<ScrollViewWidget> widget)
@@ -106,19 +130,19 @@ private:
             if (!dragging_) return false;
             dragging_ = false;
             node->setBarActive(false);
+            growBars(node);
             XApplication::requestFrame();
             return true;
         }
         RenderScrollView::Thumb t;
-        const Size sz = node->getSize();
-        if ((event.modifiers_ >> 16) != 272u || !node->thumb(t) ||
-            lx < sz.width_ - RenderScrollView::kBarZone || lx > sz.width_ || ly < 0.0f || ly > sz.height_)
+        if ((event.modifiers_ >> 16) != 272u || !node->thumb(t) || !node->overBar({lx, ly}))
             return false;
         velocity_y_ = 0.0f;                                  // a wheel's glide stops
         if (ly >= t.y && ly <= t.y + t.h) {
             dragging_ = true;
             grab_ = ly - t.y;
             node->setBarActive(true);
+            growBars(node);
             XApplication::capturePointer(shared_from_this());
         } else {
             (void)scrollByKey(*node, ly < t.y ? 104 : 109);  // Page Up / Page Down

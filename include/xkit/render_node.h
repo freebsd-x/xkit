@@ -122,6 +122,16 @@ enum class ImageFitMode : uint8_t {
 // to mean this.
 inline constexpr float kUnbounded = 1e7f;
 
+// One scroll bar's look: 6 pixels wide, and 10 under the pointer or while it's held. It grows
+// over what it's beside, which stays where it is.
+struct GrowingBar {
+    bool pointed = false, held = false;
+    float wide = 0.0f;                                           // 0: thin; 1: wide
+    // `ms` more of its growing, or getting thin again (a tenth of a second in all). True while there's more to come.
+    bool grow(float ms) noexcept;
+    [[nodiscard]] float width() const noexcept { return 6.0f + 4.0f * wide; }
+};
+
 class RenderNode : public std::enable_shared_from_this<RenderNode> {
 public:
     virtual ~RenderNode() noexcept = default;
@@ -259,6 +269,13 @@ public:
     }
 
     virtual void paintSelf(fbx::xrender::DisplayList& displayList, Offset globalOffset) noexcept = 0;
+
+    // For one that draws scroll bars: is `at` (its own coordinates) where a press would be a
+    // bar's; the pointer's there now (null: it's elsewhere); and its bars' next `ms` of growing,
+    // true while there's more to come (see growBars below).
+    [[nodiscard]] virtual bool overBar(Offset) const noexcept { return false; }
+    virtual void pointAtBar(const Offset*) noexcept {}
+    virtual bool growBarsBy(float) noexcept { return false; }
 
     [[nodiscard]] virtual std::shared_ptr<RenderNode> hitTest(Offset localPosition) noexcept {
         // A hidden node keeps the size it last had: it's under no point. (A hidden full-screen
@@ -1145,9 +1162,18 @@ public:
 
         // The scroll bar: where the page is, and how much of it shows.
         if (Thumb t; thumb(t)) {
+            if (bar_.wide > 0.0f) {                              // (over what it's beside: nothing moves for it)
+                fbx::shared::RectData track = {
+                    .x_ = go.x_ + size_.width_ - kBarZone, .y_ = go.y_, .width_ = kBarZone, .height_ = size_.height_,
+                    .r_ = 0.5f, .g_ = 0.5f, .b_ = 0.5f, .a_ = 0.15f * bar_.wide,
+                    .border_radius_ = 0.0f, .shadow_blur_ = 0.0f, .shadow_alpha_ = 0.0f
+                };
+                displayList.addCommand(fbx::shared::CommandType::DrawRect,
+                    {reinterpret_cast<const uint8_t*>(&track), sizeof(track)});
+            }
             fbx::shared::RectData bar = {
                 .x_ = go.x_ + t.x, .y_ = go.y_ + t.y, .width_ = t.w, .height_ = t.h,
-                .r_ = 0.5f, .g_ = 0.5f, .b_ = 0.5f, .a_ = bar_active_ ? 0.75f : 0.45f,
+                .r_ = 0.5f, .g_ = 0.5f, .b_ = 0.5f, .a_ = bar_.held ? 0.75f : 0.45f + 0.15f * bar_.wide,
                 .border_radius_ = t.w / 2.0f, .shadow_blur_ = 0.0f, .shadow_alpha_ = 0.0f
             };
             displayList.addCommand(fbx::shared::CommandType::DrawRect,
@@ -1160,7 +1186,7 @@ public:
     // The scroll bar's thumb, in the view's own coordinates (track: the
     // right edge, 2 in from top and bottom). False with nothing to scroll.
     struct Thumb { float x, y, w, h, track_top, track_len; };
-    static constexpr float kBarZone = 12.0f;   // the strip at the right a press grabs
+    static constexpr float kBarZone = 14.0f;   // the strip at the right a press grabs
     [[nodiscard]] bool thumb(Thumb& t) const noexcept {
         if (max_scroll_ <= 0.0f || children_.empty()) return false;
         const float h = size_.height_;
@@ -1169,8 +1195,8 @@ public:
         t.track_len = std::max(0.0f, h - 4.0f);
         t.h = std::min(t.track_len, std::max(24.0f, t.track_len * h / content));
         t.y = t.track_top + (scroll_y_ / max_scroll_) * (t.track_len - t.h);
-        t.w = 6.0f;
-        t.x = size_.width_ - 8.0f;
+        t.w = bar_.width();
+        t.x = size_.width_ - 2.0f - t.w;
         return true;
     }
     // Scrolled so the thumb's top is at `y` (a drag).
@@ -1180,8 +1206,14 @@ public:
         setScrollY((y - t.track_top) / (t.track_len - t.h) * max_scroll_);
         applyScroll();
     }
-    void setBarActive(bool on) noexcept { bar_active_ = on; }
-    [[nodiscard]] bool barHeld() const noexcept { return bar_active_; }   // its thumb is being dragged
+    void setBarActive(bool on) noexcept { bar_.held = on; }
+    [[nodiscard]] bool overBar(Offset at) const noexcept override {
+        Thumb t;
+        return at.x_ >= size_.width_ - kBarZone && at.x_ <= size_.width_ && at.y_ >= 0.0f && at.y_ <= size_.height_ && thumb(t);
+    }
+    void pointAtBar(const Offset* at) noexcept override;
+    bool growBarsBy(float ms) noexcept override { return bar_.grow(ms); }
+    [[nodiscard]] bool barHeld() const noexcept { return bar_.held; }   // its thumb is being dragged
 
     void setScrollY(float y) noexcept { scroll_y_ = std::max(0.0f, y); }
     // Its content moved to where it's scrolled, as far as it was last laid out to go.
@@ -1205,9 +1237,21 @@ private:
     float scroll_y_{0.0f};
     float max_scroll_{0.0f};
     bool fills_{false};
-    bool bar_active_{false};
+    GrowingBar bar_;
     Flinger flinger_;
 };
+
+// What has a scroll bar at `at` (the root's coordinates), the outermost: a press there is its.
+[[nodiscard]] inline std::shared_ptr<RenderNode> scrollBarAt(RenderNode& root, Offset at) noexcept {
+    std::shared_ptr<RenderNode> found;
+    for (auto n = root.hitTest(at); n; n = n->parent()) {
+        const Offset o = n->getAbsoluteOffset();
+        if (n->overBar({at.x_ - o.x_, at.y_ - o.y_})) found = n;
+    }
+    return found;
+}
+// One of its bars is pointed at or held, or no longer is: they grow, or get thin, a bit a frame.
+void growBars(const std::shared_ptr<RenderNode>& node) noexcept;
 
 // Scrolls each scroll view `node` sits in just far enough that the node
 // shows, `margin` clear of the edge where there's room for that: innermost
