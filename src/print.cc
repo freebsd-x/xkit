@@ -1,5 +1,6 @@
 #include "xkit/print.h"
 #include "shared/protocol.h"
+#include "shared/personal_data.h"
 #include "xkit/application.h"
 #include "xkit/file_dialog.h"
 #include "xkit/toast.h"
@@ -80,7 +81,7 @@ void Print::document(const std::string& title, Document document, Make make) {
     auto* bus = XApplication::getBus();
     if (!bus || !make || g_asking) return;
     shared::PrintAsk ask{};
-    std::strncpy(ask.title_, title.c_str(), sizeof(ask.title_) - 1);
+    shared::personal::put(ask.title_, title);
     ask.pages_ = document.pages > 0 ? static_cast<uint32_t>(document.pages) : 0;
     ask.own_pages_ = document.own_pages ? 1 : 0;
     g_asking = true;

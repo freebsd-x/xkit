@@ -25,6 +25,7 @@
 #include "xserver/crash_handler.h"
 #include "xserver/ipc_socket.h"
 #include "shared/icons.h"
+#include "shared/personal_data.h"
 #include "shared/protocol.h"
 #include "shared/logger.h"
 #include <iostream>
@@ -2577,7 +2578,7 @@ void XApplication::setTitle(const std::string& title) noexcept {
     if (!g_xbus || g_surface_id == 0) return;
     shared::WindowTitleRequest req{};
     req.surface_id_ = g_surface_id;
-    std::strncpy(req.title_, title.c_str(), sizeof(req.title_) - 1);
+    shared::personal::put(req.title_, title);
     g_xbus->Call("com.freebsdx.Window",
                  static_cast<uint32_t>(shared::WindowOpcode::SetTitle),
                  {reinterpret_cast<const uint8_t*>(&req), sizeof(req)},
