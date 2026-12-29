@@ -614,13 +614,14 @@ void closeTab(uint32_t id, std::function<void(bool)> done) noexcept {
 }
 
 // A request whose answer is text attached (nothing if it says no).
-static void askText(shared::FetchOpcode op, std::function<void(std::optional<std::string>)> done) noexcept {
+static void askText(shared::FetchOpcode op, std::function<void(std::optional<std::string>)> done, uint32_t flags = 0) noexcept {
     XBusClient* bus = XApplication::getBus();
     if (!bus) {
         if (done) done(std::nullopt);
         return;
     }
     shared::FetchRequest req{};
+    req.flags_ = flags;
     bus->Call("com.freebsdx.Fetch", static_cast<uint32_t>(op), {reinterpret_cast<const uint8_t*>(&req), sizeof(req)},
               [bus, done = std::move(done)](const shared::XBusMessage& m) {
                   shared::FetchReply rep{};
@@ -636,7 +637,7 @@ void reopenClosedTab(std::function<void(std::optional<std::string>)> done) noexc
     askText(shared::FetchOpcode::TabReopen, std::move(done));
 }
 
-void restoreSession(std::function<void(std::vector<std::string>)> done) noexcept {
+void restoreSession(std::function<void(std::vector<std::string>)> done, bool look) noexcept {
     askText(shared::FetchOpcode::SessionRestore, [done = std::move(done)](std::optional<std::string> text) {
         // "<length>\n<state>" each (as xserver/tab_session.h packs them).
         std::vector<std::string> states;
@@ -651,7 +652,7 @@ void restoreSession(std::function<void(std::vector<std::string>)> done) noexcept
             rest.remove_prefix(n);
         }
         if (done) done(std::move(states));
-    });
+    }, look ? shared::kSessionLook : 0);
 }
 
 static void sendBrowsing(shared::FetchOpcode op, const std::string& state, std::function<void(bool)> done, uint32_t flags) noexcept {

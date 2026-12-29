@@ -142,12 +142,13 @@ struct TabGroup {
 void listTabs(std::function<void(std::optional<TabGroup>)> done) noexcept;
 void closeTab(uint32_t id, std::function<void(bool closed)> done) noexcept;
 // Tabs kept for later, by the compositor: this tab's state as each page is shown (the
-// open ones come back on the next start); the tab closed last (Ctrl+Shift+T), nothing if none; and, for a Browser
-// started on its own, the tabs open when it last ended (none if other tabs are open).
+// open ones are there to restore after a sudden end); the tab closed last (Ctrl+Shift+T),
+// nothing if none; and, for a Browser just started, the tabs open when it last ended
+// suddenly (none if other tabs are open): `look`, to ask the user, or taken for good.
 // UI thread.
 void saveTabState(const std::string& state) noexcept;
 void reopenClosedTab(std::function<void(std::optional<std::string>)> done) noexcept;
-void restoreSession(std::function<void(std::vector<std::string>)> done) noexcept;
+void restoreSession(std::function<void(std::vector<std::string>)> done, bool look = false) noexcept;
 
 // Web fetches (fetchWebBlocking and the rest) over a connection of the app's own, sent
 // and answered off the UI thread, which a busy page's had to wait for. Asked for before
