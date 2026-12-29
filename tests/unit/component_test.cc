@@ -540,4 +540,73 @@ TEST_F(ComponentTest, AStepperShowsEachStep) {   // (it was drawn with its first
     EXPECT_EQ(at(e, {0, 0, 1})->getRenderNode()->visibleText(), "6");
 }
 
+// ── Values ──
+
+TEST_F(ComponentTest, AValueReadHasItSaidAgain) {
+    Value<int> n = 1;
+    Value<std::string> unread = std::string("a");
+    auto s = std::make_shared<Screen>([&] { return column({label(std::to_string(n))}); });
+    auto e = show(s);
+    n = 2;
+    ++n;
+    n += 4;
+    EXPECT_EQ(s->built, 1);   // (before the next frame, once for all)
+    frame(e);
+    EXPECT_EQ(s->built, 2);
+    EXPECT_EQ(at(e, {0, 0})->getRenderNode()->visibleText(), "7");
+    n = 7;                    // the same
+    unread = "b";             // nobody's
+    frame(e);
+    EXPECT_EQ(s->built, 2);
+    --n;                      // (it's still read: each time it's built)
+    frame(e);
+    EXPECT_EQ(at(e, {0, 0})->getRenderNode()->visibleText(), "6");
+}
+
+TEST_F(ComponentTest, OnlyThoseWhoReadAValueAreSaidAgain) {
+    Value<int> left = 0, both = 0;
+    auto a = std::make_shared<Screen>([&] { return label(std::to_string(left + both)); });
+    auto b = std::make_shared<Screen>([&] { return label(std::to_string(both)); });
+    auto top = std::make_shared<Screen>([&] { return column({a, b}); });
+    auto e = show(top);
+    left = 1;
+    frame(e);
+    EXPECT_EQ(a->built, 2);
+    EXPECT_EQ(b->built, 1);
+    both = 1;
+    frame(e);
+    EXPECT_EQ(a->built, 3);
+    EXPECT_EQ(b->built, 2);
+    EXPECT_EQ(top->built, 1);   // what's in it isn't what it read
+}
+
+TEST_F(ComponentTest, AListInAValueIsChangedInPlace) {
+    Value<std::vector<std::string>> names;
+    auto s = std::make_shared<Screen>([&] {
+        std::vector<W> rows;
+        for (const auto& n : names.get()) rows.push_back(field(n, n));
+        return column(rows);
+    });
+    auto e = show(s);
+    names.change([](auto& n) { n.push_back("b"); });
+    frame(e);
+    const auto b = at(e, {0, 0});
+    ASSERT_TRUE(b);
+    names.change([](auto& n) { n.insert(n.begin(), "a"); });
+    frame(e);
+    EXPECT_EQ(names->size(), 2u);
+    EXPECT_EQ(at(e, {0, 1}), b);   // the same field, moved down
+}
+
+TEST_F(ComponentTest, AValueMayOutliveItsReaders) {
+    Value<int> n = 0;
+    {
+        auto s = std::make_shared<Screen>([&] { return label(std::to_string(n)); });
+        auto e = show(s);
+        e->unmount();
+    }
+    n = 1;
+    EXPECT_EQ(n.get(), 1);
+}
+
 }  // namespace fbx::xkit::testing

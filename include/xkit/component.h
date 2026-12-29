@@ -26,13 +26,17 @@
 //  - A video, a drawing surface, a canvas (CanvasWidget) and a picture the app draws start
 //    afresh at each build(), and a canvas draws everything again: keep the widget in a member.
 //  - A widget kept in a member and returned again is left as it is.
+// State can also be in Values (below): changing one is enough, without setState().
 // On the UI's thread only: from another, XApplication::post.
 #pragma once
 
 #include "xkit/application.h"
 #include "xkit/widget.h"
 #include <memory>
+#include <string>
+#include <type_traits>
 #include <utility>
+#include <vector>
 
 namespace fbx::xkit {
 
@@ -65,6 +69,65 @@ protected:
 private:
     friend class ComponentElement;
     bool dirty_{true};
+};
+
+// The components that read a value while they said their screen.
+class ValueReaders {
+public:
+    void read() const;      // by the one whose build() is running, if one is
+    void changed() const;   // they're said again before the next frame
+
+private:
+    mutable std::vector<std::weak_ptr<Widget>> readers_;
+};
+
+// A piece of state that has the screen said again by itself: whichever components read it in
+// their build() are built again when it changes, and no others.
+//
+//     class Counter : public Component {
+//         Value<int> n_ = 0;
+//         std::shared_ptr<Widget> build() override {
+//             return Button(std::to_string(n_), [this] { ++n_; });
+//         }
+//     };
+//
+// It can be a member, or in something several components share (a std::shared_ptr<Model>).
+// Reading it anywhere else is only reading. A number or a text set to what it was is no change.
+// What it holds is changed whole, or in place with change(): notes_.change([&](auto& n) { n.push_back(…); }).
+// As with setState(), don't change in build() what it reads.
+template <class T>
+class Value {
+public:
+    Value() = default;
+    Value(T first) : value_(std::move(first)) {}
+    Value(const Value&) = delete;              // (its readers are its own: copy what's in it, get())
+    Value& operator=(const Value&) = delete;
+
+    [[nodiscard]] const T& get() const { readers_.read(); return value_; }
+    operator const T&() const { return get(); }
+    const T* operator->() const { return &get(); }
+
+    void set(T next) {
+        if constexpr (std::is_scalar_v<T> || std::is_same_v<T, std::string>)
+            if (next == value_) return;
+        value_ = std::move(next);
+        readers_.changed();
+    }
+    Value& operator=(T next) { set(std::move(next)); return *this; }
+
+    template <class Change>
+    void change(Change&& how) {
+        std::forward<Change>(how)(value_);
+        readers_.changed();
+    }
+    Value& operator++() requires std::is_arithmetic_v<T> { set(static_cast<T>(value_ + 1)); return *this; }
+    Value& operator--() requires std::is_arithmetic_v<T> { set(static_cast<T>(value_ - 1)); return *this; }
+    Value& operator+=(const T& more) { change([&](T& v) { v += more; }); return *this; }
+    Value& operator-=(const T& less) { change([&](T& v) { v -= less; }); return *this; }
+
+private:
+    T value_{};
+    ValueReaders readers_;
 };
 
 }  // namespace fbx::xkit

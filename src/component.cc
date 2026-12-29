@@ -2,6 +2,7 @@
 #include "widget_internal.h"
 #include "xkit/component.h"
 
+#include <algorithm>
 #include <typeinfo>
 
 namespace fbx::xkit {
@@ -17,7 +18,23 @@ bool within(const std::shared_ptr<Element>& e, const Element& top) {
     return false;
 }
 
+// The component whose build() is running.
+Component* g_building = nullptr;
+
 }  // namespace
+
+void ValueReaders::read() const {
+    if (!g_building) return;
+    const auto who = g_building->weak_from_this();
+    std::erase_if(readers_, [](const auto& r) { return r.expired(); });
+    if (std::none_of(readers_.begin(), readers_.end(), [&](const auto& r) { return !r.owner_before(who) && !who.owner_before(r); }))
+        readers_.push_back(who);
+}
+void ValueReaders::changed() const {
+    // (Each reads it again when it's built, if it still does.)
+    for (const auto& r : std::exchange(readers_, {}))
+        if (const auto w = r.lock()) static_cast<Component&>(*w).rebuild();
+}
 
 // Off the screen: the keyboard and the pointer aren't left with it.
 void dropElement(const std::shared_ptr<Element>& e) noexcept {
@@ -116,7 +133,10 @@ public:
 private:
     void build() noexcept {
         component_->dirty_ = false;   // (first: a change made meanwhile isn't lost)
-        child_ = reconcile(std::move(child_), component_->build(), shared_from_this());
+        Component* const outer = std::exchange(g_building, component_.get());
+        const auto next = component_->build();
+        g_building = outer;
+        child_ = reconcile(std::move(child_), next, shared_from_this());
         renderNode_->clearChildren();
         if (child_) renderNode_->addChild(child_->getRenderNode());
     }

@@ -145,6 +145,24 @@ class Counter : public Component {
 };
 ```
 
+**Values.** State in a `Value` needs no `setState()`: changing it is enough.
+The components that read it in their `build()` are built again, and no others,
+so a value several of them share can sit in one place.
+
+```cpp
+class Counter : public Component {
+    Value<int> n_ = 0;
+    Value<std::vector<std::string>> names_;
+    std::shared_ptr<Widget> build() override {
+        return Column{
+            Button("Pressed " + std::to_string(n_), [this] { ++n_; }),
+            Button("Add a name", [this] { names_.change([](auto& all) { all.push_back("New"); }); }),
+            Text(std::to_string(names_->size()) + " names"),
+        }.gap(8);
+    }
+};
+```
+
 What the user is doing stays: the keyboard's focus, the caret, half-typed text
 and how far a list is scrolled, because an element goes on as the one at its
 place if it has the same type and key. So give each of a list's rows a key:

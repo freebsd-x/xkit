@@ -1,5 +1,5 @@
 // Counter: the smallest whole app. What it knows is one number; build() says what the
-// screen is for that number; setState() changes it, and the screen is said again.
+// screen is for that number; the number is a Value, so changing it has the screen said again.
 
 #include <xkit/app_settings.h>
 #include <xkit/application.h>
@@ -17,14 +17,14 @@ class Screen : public Component {
 public:
     // The number it had last time. (Kept for an installed app: ./bundle.sh installs it.)
     void start() {
-        AppSettings::load("count", [this](const std::string& kept) { setState([&] { count_ = std::atoi(kept.c_str()); }); });
+        AppSettings::load("count", [this](const std::string& kept) { count_ = std::atoi(kept.c_str()); });
     }
 
 private:
-    int count_ = 0;
+    Value<int> count_ = 0;
 
     void set(int now) {
-        setState([&] { count_ = now; });
+        count_ = now;
         AppSettings::save("count", std::to_string(now));
     }
 
