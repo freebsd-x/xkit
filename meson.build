@@ -92,6 +92,7 @@ if gtest_dep.found()
     ['xkit_image',         'tests/unit/image_test.cc',         'xkit ImageWidget'],
     ['xkit_layout',        'tests/unit/layout_test.cc',        'xkit Layout'],
     ['xkit_animation',     'tests/unit/animation_test.cc',     'xkit Animation'],
+    ['xkit_post_at_exit',  'tests/unit/post_at_exit_test.cc',  'xkit PostAtExit'],
     ['xkit_hit_test',      'tests/unit/hit_test.cc',           'xkit HitTest'],
     ['xkit_component',     'tests/unit/component_test.cc',     'xkit Component'],
     ['xkit_ui',            'tests/unit/ui_test.cc',            'xkit Ui'],

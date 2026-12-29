@@ -87,8 +87,13 @@ static bool g_pressing = false, g_moved_in_press = false;
 static std::string g_pressed_name;                   // what that control was called then
 
 static std::function<void()>      g_frame_cb;         // XApplication::setOnFrame
-static std::mutex                         g_post_mu;  // XApplication::post queue
-static std::vector<std::function<void()>> g_posted;
+// XApplication::post's queue. Made once and never destroyed: a thread of the app's own (a
+// once-a-second tick, detached) can post while the program ends, after exit() has run the
+// destructors of what's static; a destroyed mutex then threw in this noexcept function, and
+// that was an abort (the second screen's taskbar, twice in each full test run, 2026-12-29).
+// Posted then, it's never run, and that's all.
+static std::mutex& g_post_mu = *new std::mutex;
+static std::vector<std::function<void()>>& g_posted = *new std::vector<std::function<void()>>;
 static std::shared_ptr<XBusClient> g_xbus = nullptr;
 static uint32_t g_surface_id = 0;
 
