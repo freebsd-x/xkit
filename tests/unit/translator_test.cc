@@ -2,6 +2,7 @@
 
 #include "xkit/translator.h"
 #include "xkit/local_time.h"
+#include "xkit/clock_text.h"
 #include <cstdlib>
 #include <set>
 #include <sstream>
@@ -11,6 +12,8 @@
 #include <cstdio>
 
 using fbx::xkit::Translator;
+using fbx::xkit::clockFrom;
+using fbx::xkit::clockTextIn;
 
 // ── languageOf ────────────────────────────────────────────────────────────────
 
@@ -194,6 +197,24 @@ TEST(LocalTimeTest, EnglishAsEachPlaceHadItKoreanInKoreanOrder) {
     EXPECT_EQ(localTimeIn(true, tm, "", kClock, true), "오전 12:05");
     tm.tm_hour = 12;
     EXPECT_EQ(localTimeIn(true, tm, "", kClock, true), "오후 12:05");
+}
+
+TEST(ClockText, TwelveHoursOrTwentyFour) {
+    EXPECT_EQ(clockTextIn(false, 870, true), "2:30 PM");
+    EXPECT_EQ(clockTextIn(true, 870, true), "오후 2:30");
+    EXPECT_EQ(clockTextIn(true, 870, false), "14:30");
+    EXPECT_EQ(clockTextIn(false, 5, true), "12:05 AM");
+    EXPECT_EQ(clockTextIn(false, 720, true), "12:00 PM");
+}
+
+// What's shown is read back, and what's typed otherwise.
+TEST(ClockText, ReadAsTyped) {
+    for (int m = 0; m < 1440; ++m)
+        for (const bool korean : {false, true})
+            for (const bool h12 : {false, true}) ASSERT_EQ(clockFrom(clockTextIn(korean, m, h12)), m);
+    for (const auto& [typed, m] : {std::pair{"9", 540}, {"9 30", 570}, {" 0730 ", 450}, {"730", 450}, {"2pm", 840}, {"2.30 p.m.", 870}, {"14:30 PM", 870}, {"12 am", 0}})
+        EXPECT_EQ(clockFrom(typed), m) << typed;
+    for (const char* no : {"", "pm", "24:00", "7:5", "7:60", "x", "12345", ":30", "1:2:3", "14:30 am", "-1"}) EXPECT_FALSE(clockFrom(no)) << no;
 }
 
 TEST(TranslatorTest, TheSameLanguageAgainKeepsTheCatalog) {
