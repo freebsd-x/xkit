@@ -1630,6 +1630,14 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
     // Last cursor shape we told the compositor to show while hovering our surface,
     // so we only send a set-shape request when the hovered widget's cursor changes.
     uint32_t last_cursor_shape = static_cast<uint32_t>(CursorShape::Default);
+    bool pointer_here = false;   // a mouse is over the window (none was yet, or it left)
+    const auto tell_cursor_shape = [&](const std::shared_ptr<RenderNode>& root) {
+        if (!g_xbus) return;
+        const uint32_t shape = static_cast<uint32_t>(root && g_bar.expired() ? root->resolveCursorAt({cursor_x, cursor_y}) : CursorShape::Default);
+        if (shape == last_cursor_shape) return;
+        last_cursor_shape = shape;
+        g_xbus->Call("com.freebsdx.Input", 0x03, {reinterpret_cast<const uint8_t*>(&shape), sizeof(shape)}, nullptr);
+    };
 
     // One finger: a widget's own touch handling, else a tap is a click, a drag
     // scrolls what's under it (or drags as a mouse would).
@@ -2243,17 +2251,9 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
                                                   input_msg.value_a_ < 0 && input_msg.value_b_ < 0;
                         if (input_msg.type_ == shared::InputEventType::MouseMove)
                             hoverAt(root_element->getRenderNode(), pointer_gone, {cursor_x, cursor_y});
-                        if (input_msg.type_ == shared::InputEventType::MouseMove && g_xbus && !pointer_gone) {
-                            auto rn = root_element->getRenderNode();
-                            CursorShape cs = rn && g_bar.expired() ? rn->resolveCursorAt({cursor_x, cursor_y})
-                                                : CursorShape::Default;
-                            uint32_t shape = static_cast<uint32_t>(cs);
-                            if (shape != last_cursor_shape) {
-                                last_cursor_shape = shape;
-                                g_xbus->Call("com.freebsdx.Input", 0x03,
-                                    {reinterpret_cast<const uint8_t*>(&shape), sizeof(shape)},
-                                    nullptr);
-                            }
+                        if (input_msg.type_ == shared::InputEventType::MouseMove) {
+                            pointer_here = !pointer_gone;
+                            if (pointer_here) tell_cursor_shape(root_element->getRenderNode());
                         }
                       }
                     }
@@ -2431,6 +2431,9 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
         }
 
         present(root_node);
+        // What's under a pointer that's still may be another thing now: a list scrolled, a
+        // page moved. (Asked after a move only, the hand of a link that had gone stayed.)
+        if (pointer_here) tell_cursor_shape(root_node);
         report("drawn");
 
         // Pacing is handled by the poll() at the top of the loop — no fixed
