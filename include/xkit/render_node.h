@@ -872,7 +872,7 @@ public:
     }
 private:
     static constexpr float kLabelSide = 12.0f;
-    static constexpr float kButtonRadius = 12.0f;
+    static constexpr float kButtonRadius = radius::card;
     float desiredWidth_, desiredHeight_;
     bool  button_layout_{false};
     bool  hovered_{false};
