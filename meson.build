@@ -143,6 +143,17 @@ if gtest_dep.found()
     suite : 'unit',
   )
 
+  # Licences for protected media (media_licence.cc is built into this test alone until
+  # something fetches licences: it's the one thing here that needs libcrypto).
+  test('xkit MediaLicence',
+    executable('xkit_media_licence', ['tests/unit/media_licence_test.cc', 'src/media_licence.cc'],
+      include_directories : xkit_inc,
+      dependencies        : [gtest_dep, xkit_dep, meson.get_compiler('cpp').find_library('crypto')],
+      cpp_args            : ['-DXKIT_TEST_DATA="' + meson.current_source_dir() / 'tests' / 'data' + '"'],
+    ),
+    suite : 'unit',
+  )
+
   # Runtime test: drives the real VulkanEngine and reads pixels back. Needs a GPU
   # (skips itself when Vulkan is unavailable), so it lives in the 'runtime' suite,
   # not 'unit'. Links vulkan explicitly since it constructs the engine directly
