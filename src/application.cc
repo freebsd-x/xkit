@@ -1746,6 +1746,9 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
             auto send_res = shared_socket->sendMessage(payload, dmabuf_fd.get());
             if (!send_res) {
                 LOG_ERROR("Failed to send FrameReady: {}", send_res.error().message());
+                renderer.frameLost();   // (or, with nothing changing after it, the old one would stay in the window)
+                g_frame_wanted = true;
+                if (!g_frame_at) g_frame_at = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
             } else {
                 lent.sent(frame.buffer_index_);
             }

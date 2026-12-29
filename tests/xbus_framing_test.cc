@@ -200,3 +200,30 @@ TEST(XBusFramingTest, CallsFromThreadsWhileRepliesCome) {
     EXPECT_EQ(replied, kThreads * kCalls);
     ::close(sv[1]);
 }
+
+// The desktop reads nothing for a while: every request still gets there once it does, in order.
+TEST(XBusFramingTest, RequestsWaitForABusyDesktop) {
+    int sv[2]; ASSERT_EQ(0, ::socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0, sv));
+    auto app = std::make_shared<fbx::xserver::IpcSocket>(fbx::xserver::UniqueFd(sv[0]));
+    fbx::xserver::IpcSocket desktop{fbx::xserver::UniqueFd(sv[1])};
+    XBusClient c(app);
+    constexpr uint32_t kCalls = 1000;   // (the kernel holds about 190)
+    int answers = 0;
+    for (uint32_t i = 1; i <= kCalls; ++i) c.Call("com.freebsdx.Test", i, {}, [&](const XBusMessage&) { ++answers; });
+    ASSERT_TRUE(app->hasUnsent());
+    std::vector<uint32_t> asked, ids;
+    for (int idle = 0; idle < 2;) {
+        const auto got = desktop.receiveMessage();
+        if (!got) { ++idle; (void)app->flushUnsent(); continue; }
+        idle = 0;
+        ASSERT_EQ(got->first.size(), sizeof(XBusMessage));
+        XBusMessage m;
+        std::memcpy(&m, got->first.data(), sizeof(m));
+        asked.push_back(m.opcode_);
+        ids.push_back(m.transaction_id_);
+    }
+    ASSERT_EQ(asked.size(), kCalls);
+    for (uint32_t i = 0; i < kCalls; ++i) EXPECT_EQ(asked[i], i + 1);
+    EXPECT_TRUE(c.HandleIncoming(makeCoalesced(ids)));
+    EXPECT_EQ(answers, static_cast<int>(kCalls));
+}

@@ -71,6 +71,8 @@ public:
     // what's painted, laid out in logical pixels, is drawn scaled to them.
     bool init(int w, int h, float scale = 1.0f);
     RenderResult paint(std::shared_ptr<RenderNode> root);
+    // The last one painted didn't get to the compositor: the next is sent whole, the same or not.
+    void frameLost() noexcept { have_last_frame_ = false; }
     // The window's now this size (logical), at this scale (or the one it had): new
     // buffers to draw in (the old ones stay, and false, if they can't be had).
     bool resize(int w, int h) { return resize(w, h, scale_); }

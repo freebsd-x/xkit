@@ -47,7 +47,10 @@ void XBusClient::Call(const std::string& service, uint32_t opcode, std::span<con
     }
 
     std::span<const uint8_t> msg_span(reinterpret_cast<const uint8_t*>(&msg), sizeof(msg));
-    (void)socket_->sendMessage(msg_span, fd_opt ? fd_opt->get() : -1);
+    // With the desktop too busy to take it, it waits its turn: lost, its answer would never come
+    // and what waits for that would wait for ever. (One with a descriptor can't be kept.)
+    if (fd_opt) (void)socket_->sendMessage(msg_span, fd_opt->get());
+    else (void)socket_->sendSurely(msg_span);
 }
 
 bool XBusClient::HandleIncoming(const std::span<const uint8_t>& data, xserver::UniqueFd* fd) noexcept {
