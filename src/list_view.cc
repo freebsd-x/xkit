@@ -228,7 +228,12 @@ private:
             }
             float taken = 0.0f;
             if (!row.detail.empty()) {
-                s.detail = fitted(row.detail, 12.0f * textScale(), room * 0.45f);
+                // (Places: a name comes before what's said about it, which is whole or not there.)
+                const float left = room - widthOf(row.text, 15.0f * textScale()) - 16.0f;
+                if (!list->plain()) s.detail = fitted(row.detail, 12.0f * textScale(), room * 0.45f);
+                else if (widthOf(row.detail, 12.0f * textScale()) <= left) s.detail = row.detail;
+            }
+            if (!s.detail.empty()) {
                 const float w = widthOf(s.detail, 12.0f * textScale());
                 taken = w + 16.0f;
                 s.detail_x = end - columns - 8.0f - w;

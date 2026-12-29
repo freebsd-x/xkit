@@ -291,3 +291,21 @@ TEST(ListView, LongNamesKeepTheirEnding) {
     EXPECT_NE(lines[0].text.find("…"), std::string::npos);
     EXPECT_LT(lines[0].at.x_ + xrender::FontManager::measureText(lines[0].text, 15.0f), lines[1].at.x_);
 }
+
+// In a list of places a name comes first: what's beside it is whole, or not there.
+TEST(ListView, APlacesNameComesFirst) {
+    Fixture f(1);
+    const auto shows = [&](const std::string& name, const std::string& type) {
+        f.list->setRows({{name, ListRow::Icon::Drive, type, false}});
+        f.frame();
+        std::vector<std::string> out;
+        for (const auto& l : f.el->getRenderNode()->children()[0]->visibleLines()) out.push_back(l.text);
+        out.pop_back();                                      // (the "⋯")
+        return out;
+    };
+    using S = std::vector<std::string>;
+    f.list->setPlain(true);
+    EXPECT_EQ(shows("HOLIDAY", "FAT32"), (S{"HOLIDAY", "FAT32"}));
+    const std::string name = "Pictures of the summer, all of them";
+    EXPECT_EQ(shows(name, "FAT32"), S{name});
+}
