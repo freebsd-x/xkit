@@ -2447,6 +2447,7 @@ There's something in “To” that isn't an email address.=“받는 사람”�
 There's something in “Cc” that isn't an email address.=“참조”에 이메일 주소가 아닌 것이 있습니다.
 Who is it for? Fill in “To”.=누구에게 보낼까요? “받는 사람”을 채우세요.
 Sending…=보내는 중…
+Not in the music folder=음악 폴더에 없음
 The mail server is being told. Mail closes then; close it again to close it now.=메일 서버에 전하는 중입니다. 끝나면 메일이 닫힙니다. 지금 닫으려면 한 번 더 닫으세요.
 Not sent: {0}=보내지 못했습니다: {0}
 “{0}” wasn't sent: {1}. It's in Drafts.=“{0}”을(를) 보내지 못했습니다: {1}. 임시 보관함에 있습니다.
