@@ -1,3 +1,4 @@
+#include "sws_open.h"
 #include "xkit/video_decoder.h"
 
 #include "xkit/media_file.h"
@@ -124,8 +125,7 @@ struct VideoDecoder::Ff {
             oh = std::max<uint32_t>(1, static_cast<uint32_t>(static_cast<uint64_t>(oh) * kMaxWidth / ow));
             ow = kMaxWidth;
         }
-        SwsContext* made = sws_getContext(w, h, static_cast<AVPixelFormat>(format), static_cast<int>(ow), static_cast<int>(oh), AV_PIX_FMT_RGBA,
-                                          SWS_BILINEAR, nullptr, nullptr, nullptr);
+        SwsContext* made = fbx::xkit::openSwsToRgba(w, h, static_cast<AVPixelFormat>(format), static_cast<int>(ow), static_cast<int>(oh));
         if (!made) return false;
         if (sws) sws_freeContext(sws);
         sws = made;

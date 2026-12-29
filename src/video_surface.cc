@@ -1,3 +1,4 @@
+#include "sws_open.h"
 #include "xkit/video_surface.h"
 #include "clocked_ring.h"
 #include "xkit/application.h"
@@ -290,10 +291,7 @@ bool XVideoSurface::attach(std::unique_ptr<FfCtx> ff, const std::string& path) n
     ff->rgb_frame->height = dst_h;
     ff->rgb_frame->format = AV_PIX_FMT_RGBA;
 
-    ff->sws = sws_getContext(
-        ff->vid_ctx->width, ff->vid_ctx->height, ff->vid_ctx->pix_fmt,
-        dst_w, dst_h, AV_PIX_FMT_RGBA,
-        SWS_BILINEAR, nullptr, nullptr, nullptr);
+    ff->sws = fbx::xkit::openSwsToRgba(ff->vid_ctx->width, ff->vid_ctx->height, ff->vid_ctx->pix_fmt, dst_w, dst_h);
 
     file_path_ = path;
     ff_ = std::move(ff);

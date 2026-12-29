@@ -1,3 +1,4 @@
+#include "sws_open.h"
 #include "xkit/media_file.h"
 
 extern "C" {
@@ -102,10 +103,8 @@ static bool takePicture(const AVFrame* frame, uint32_t& width, uint32_t& height,
     width  = std::max(1u, static_cast<uint32_t>(src_w * scale));
     height = std::max(1u, static_cast<uint32_t>(src_h * scale));
 
-    SwsContext* sws = sws_getContext(static_cast<int>(src_w), static_cast<int>(src_h),
-                                     static_cast<AVPixelFormat>(frame->format),
-                                     static_cast<int>(width), static_cast<int>(height), AV_PIX_FMT_RGBA,
-                                     SWS_BILINEAR, nullptr, nullptr, nullptr);
+    SwsContext* sws = fbx::xkit::openSwsToRgba(static_cast<int>(src_w), static_cast<int>(src_h), static_cast<AVPixelFormat>(frame->format),
+                                               static_cast<int>(width), static_cast<int>(height));
     if (!sws) { error = "unsupported pixel format"; return false; }
     // Room past the image: swscale's vector loops may write beyond a line's end, and
     // its last line's overrun went into whatever the heap had next (a page's script
