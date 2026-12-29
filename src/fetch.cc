@@ -311,10 +311,10 @@ WebFetchResult webBlocking(const std::string& url, std::optional<std::string> po
 namespace {
 
 // What a page's site keeps (`which`: its cookies, or its storage), read or, with `set`, changed.
-std::optional<std::string> askForPage(uint32_t which, const std::string& url, const std::string* set, std::chrono::milliseconds timeout) noexcept {
+std::optional<std::string> askForPage(uint32_t which, const std::string& url, const std::string* set, std::chrono::milliseconds timeout, const char* how = "W") noexcept {
     FetchChannel* channel = g_channel.load();
     if (!channel || url.find('\n') != std::string::npos) return std::nullopt;   // the window's connection would wait on this thread
-    const std::string text = url + "\n" + (set ? "W" + *set : std::string("R"));
+    const std::string text = url + "\n" + (set ? how + *set : std::string("R"));
     shared::FetchRequest req{};
     req.flags_ = shared::kFetchWeb | shared::kFetchCookies | which;
     xserver::UniqueFd fd(shm_open(SHM_ANON, O_RDWR | O_CLOEXEC, 0600));
@@ -348,6 +348,10 @@ std::optional<std::string> documentCookie(const std::string& url, const std::str
 
 std::optional<std::string> siteStorage(const std::string& url, const std::string* changes, std::chrono::milliseconds timeout) noexcept {
     return askForPage(shared::kFetchDocStorage, url, changes, timeout);
+}
+
+std::optional<std::string> siteDatabaseBlocking(const std::string& url, const std::string& request, std::chrono::milliseconds timeout) noexcept {
+    return askForPage(shared::kFetchDocStorage, url, &request, timeout, "I");
 }
 
 WebFetchResult fetchWebBlocking(const std::string& url, std::chrono::milliseconds timeout) noexcept {

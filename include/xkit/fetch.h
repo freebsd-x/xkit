@@ -111,6 +111,10 @@ std::optional<std::string> documentCookie(const std::string& url, const std::str
 // it; otherwise what its scripts changed, giving back "" (both as in shared/site_storage.h).
 std::optional<std::string> siteStorage(const std::string& url, const std::string* changes,
                                        std::chrono::milliseconds timeout = std::chrono::seconds(2)) noexcept;
+// And its IndexedDB: a request to the address's store and the answer (xweb's script_idb.h
+// says what they are). Not for the UI thread: a large change may take a while.
+std::optional<std::string> siteDatabaseBlocking(const std::string& url, const std::string& request,
+                                                std::chrono::milliseconds timeout = std::chrono::seconds(30)) noexcept;
 
 // Browsing carried on in a new process: a browser process is one site's (the compositor
 // sends cookies for no other), so a link to another site opens in a new one, which
