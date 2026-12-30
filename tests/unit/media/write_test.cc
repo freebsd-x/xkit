@@ -176,6 +176,36 @@ int main() {
         if (opusSetup(head) != Bytes{0, 2, 0x01, 0x38, 0, 0, 0xBB, 0x80, 0, 0, 0}) { ++bad; std::printf("opusSetup is wrong\n"); }
         if (!opusSetup(std::span<const uint8_t>(head, 10)).empty() || !flacSetup(std::span<const uint8_t>(head, 19)).empty()) { ++bad; std::printf("a setup was made of too little\n"); }
     }
+    // Opus says how far before a place a player must start decoding to be right there (80 ms:
+    // four packets of 20 ms, eight of 10): in every piece and in the last index. Others don't.
+    {
+        const auto count = [](const Bytes& b, const Bytes& what) { size_t n = 0; for (auto at = b.begin(); (at = std::search(at, b.end(), what.begin(), what.end())) != b.end(); ++at) ++n; return n; };
+        const auto written = [](const char* codec, uint32_t lasts, int packets) {
+            MemorySink sink;
+            Mp4Writer w(sink);
+            w.piece_seconds = 0.5;
+            Track t; t.kind = Track::Audio; t.codec = codec; t.timescale = 48000; t.sample_rate = 48000; t.channels = 2; t.bits = 16;
+            if (t.codec == "opus") { t.extra.assign(11, 0); t.extra[1] = 2; }
+            const int n = w.addTrack(t);
+            const Bytes packet(40, 0x5A);
+            bool ok = n >= 0;
+            for (int i = 0; ok && i < packets; ++i) ok = w.add(n, int64_t{i} * lasts, int64_t{i} * lasts, true, packet, lasts);
+            return ok && w.finish() ? sink.bytes : Bytes{};
+        };
+        const Bytes head = {'s', 'g', 'p', 'd', 1, 0, 0, 0, 'r', 'o', 'l', 'l', 0, 0, 0, 2, 0, 0, 0, 1};
+        const auto with = [&](int16_t distance) { Bytes b = head; b.push_back(static_cast<uint8_t>(static_cast<uint16_t>(distance) >> 8)); b.push_back(static_cast<uint8_t>(distance)); return b; };
+        const Bytes twenty = written("opus", 960, 100), ten = written("opus", 480, 100), plain = written("pcm_s16le", 960, 100);
+        // (Two seconds in pieces of half a second: four pieces, and the index.)
+        if (twenty.empty() || count(twenty, with(-4)) != 5 || count(twenty, head) != 5) { ++bad; std::printf("Opus of 20 ms packets: %zu roll descriptions of -4 (of %zu), not 5\n", count(twenty, with(-4)), count(twenty, head)); }
+        if (ten.empty() || count(ten, with(-8)) != count(ten, head) || count(ten, head) < 2) { ++bad; std::printf("Opus of 10 ms packets: %zu roll descriptions of -8 (of %zu)\n", count(ten, with(-8)), count(ten, head)); }
+        // The whole file's: every one of its hundred packets, by the index's first description.
+        const Bytes all = {'s', 'b', 'g', 'p', 0, 0, 0, 0, 'r', 'o', 'l', 'l', 0, 0, 0, 1, 0, 0, 0, 100, 0, 0, 0, 1};
+        if (count(twenty, all) != 1) { ++bad; std::printf("the index doesn't put all 100 Opus packets in the roll group\n"); }
+        if (plain.empty() || count(plain, {'s', 'g', 'p', 'd'}) || count(plain, {'s', 'b', 'g', 'p'})) { ++bad; std::printf("plain samples were given a roll group\n"); }
+        // And our own reader still reads it as it was written.
+        std::vector<std::vector<Given>> got;
+        if (!read(twenty, got) || got.size() != 1 || got[0].size() != 100) { ++bad; std::printf("our reader read %zu of the 100 Opus packets\n", got.empty() ? size_t{0} : got[0].size()); }
+    }
     std::printf(bad ? "FAILED\n" : "all right\n");
     return bad ? 1 : 0;
 }

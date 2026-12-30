@@ -353,6 +353,7 @@ private:
                 o.u32(static_cast<uint32_t>(s.later));
             }
             o.close(trun);
+            if (take[i]) roll(o, x, static_cast<uint32_t>(take[i]), x.waiting[0].duration, 0x10001);      // (the description is this piece's own)
             o.close(traf);
         }
         o.close(moof);
@@ -397,6 +398,22 @@ private:
 
     // moov: at the start, saying only what the tracks are (the pieces say the rest); at the
     // end (`whole`), with every packet's place, size and time.
+    // Opus needs 80 ms of sound decoded before what it gives is right: so a player that
+    // jumps into the middle starts that many packets earlier and plays from where it meant to.
+    // Said as a "roll" group that every packet is in (the description, then who's in it).
+    static void roll(mp4w::Out& o, const T& x, uint32_t packets, uint32_t packet_lasts, uint32_t description) {
+        if (x.t.codec != "opus" || !packets || !packet_lasts) return;
+        const uint64_t needed = (3840ull * static_cast<uint64_t>(x.t.timescale) + 47999) / 48000;
+        const int16_t distance = static_cast<int16_t>(-static_cast<int64_t>(std::min<uint64_t>((needed + packet_lasts - 1) / packet_lasts, 32767)));
+        const size_t sgpd = o.open("sgpd", 1, 0);
+        o.name("roll"); o.u32(2); o.u32(1);                // (each description is two bytes long; there's one)
+        o.u8(static_cast<uint8_t>(static_cast<uint16_t>(distance) >> 8)); o.u8(static_cast<uint8_t>(distance));
+        o.close(sgpd);
+        const size_t sbgp = o.open("sbgp", 0, 0);
+        o.name("roll"); o.u32(1); o.u32(packets); o.u32(description);
+        o.close(sbgp);
+    }
+
     void movie(mp4w::Out& o, bool whole) const {
         // The film's own clock: one every track's clock divides, so that where a track begins
         // is said exactly (a thousandth of a second if that would be an absurd number).
@@ -508,6 +525,7 @@ private:
             o.u32(full ? static_cast<uint32_t>(x.places.size()) : 0);
             if (full) for (uint64_t p : x.places) { if (wide) o.u64(p); else o.u32(static_cast<uint32_t>(p)); }
             o.close(b);
+            if (full && !x.durations.empty()) roll(o, x, static_cast<uint32_t>(x.sizes.size()), x.durations[0].value, 1);
             o.close(stbl); o.close(minf); o.close(mdia); o.close(trak);
         }
         if (!whole) {
