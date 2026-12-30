@@ -2953,6 +2953,13 @@ On a Mac, choose Go > Connect to Server in the Finder and type smb://{0}.local/ 
 They sign in with the user name and sharing password of someone who uses this computer. Each person sets their own sharing password in Accounts.=이 컴퓨터를 쓰는 사람의 사용자 이름과 공유 암호로 로그인합니다. 공유 암호는 각자 계정에서 정합니다.
 Others may change what's in {0}=다른 사람이 {0}의 내용을 바꿀 수 있음
 Stop Sharing=공유 중지
+It can be changed from other computers=다른 컴퓨터에서 내용을 바꿀 수 있음
+Only I can open it=나만 열 수 있음
+Only I can open it (from another computer, with my sharing password)=나만 열 수 있음(다른 컴퓨터에서 내 공유 암호로)
+Read and write=읽기 및 쓰기
+Only you=나만
+Anyone with a sharing password=공유 암호가 있는 사람 누구나
+What's in {0} can be changed from other computers=다른 컴퓨터에서 {0}의 내용을 바꿀 수 있음
 Stop sharing {0}={0} 공유 중지
 Others may change it=다른 사람이 바꿀 수 있음
 Read only=읽기 전용
