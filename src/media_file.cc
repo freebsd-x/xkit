@@ -7,6 +7,7 @@ extern "C" {
 #include <libswscale/swscale.h>
 }
 
+#include "xkit/sound_shape.h"
 #include "xkit/video_decoder.h"
 #include "picture_scaler.h"
 
@@ -25,10 +26,18 @@ namespace {
 struct Reader {
     int     fd;
     int64_t pos = 0;
+    std::string_view bytes{};   // these, not a descriptor's, if fd is -1
 };
 
 int readPacket(void* opaque, uint8_t* buf, int size) {
     auto* r = static_cast<Reader*>(opaque);
+    if (r->fd < 0) {
+        if (r->pos < 0 || static_cast<size_t>(r->pos) >= r->bytes.size()) return AVERROR_EOF;
+        const size_t some = std::min(static_cast<size_t>(size), r->bytes.size() - static_cast<size_t>(r->pos));
+        std::memcpy(buf, r->bytes.data() + r->pos, some);
+        r->pos += static_cast<int64_t>(some);
+        return static_cast<int>(some);
+    }
     ssize_t n;
     do {
         n = ::pread(r->fd, buf, static_cast<size_t>(size), r->pos);
@@ -42,6 +51,17 @@ int readPacket(void* opaque, uint8_t* buf, int size) {
 int64_t seekTo(void* opaque, int64_t offset, int whence) {
     auto* r = static_cast<Reader*>(opaque);
     struct stat st{};
+    if (r->fd < 0) {
+        const auto size = static_cast<int64_t>(r->bytes.size());
+        if (whence & AVSEEK_SIZE) return size;
+        switch (whence & ~AVSEEK_FORCE) {
+        case SEEK_SET: r->pos = offset; break;
+        case SEEK_CUR: r->pos += offset; break;
+        case SEEK_END: r->pos = size + offset; break;
+        default: return AVERROR(EINVAL);
+        }
+        return r->pos;
+    }
     if (whence & AVSEEK_SIZE)
         return ::fstat(r->fd, &st) == 0 ? static_cast<int64_t>(st.st_size) : AVERROR(errno);
     switch (whence & ~AVSEEK_FORCE) {
@@ -56,13 +76,11 @@ int64_t seekTo(void* opaque, int64_t offset, int whence) {
     return r->pos;
 }
 
-} // namespace
-
-AVFormatContext* openMediaFd(int fd, const std::string& name) noexcept {
+AVFormatContext* openReader(const Reader& what, const std::string& name) noexcept {
     constexpr int kBufferSize = 64 * 1024;
     auto* buffer = static_cast<uint8_t*>(av_malloc(kBufferSize));
     if (!buffer) return nullptr;
-    auto* reader = new (std::nothrow) Reader{fd};
+    auto* reader = new (std::nothrow) Reader(what);
     AVIOContext* io = reader ? avio_alloc_context(buffer, kBufferSize, 0, reader, readPacket, nullptr, seekTo)
                              : nullptr;
     AVFormatContext* ctx = io ? avformat_alloc_context() : nullptr;
@@ -82,6 +100,10 @@ AVFormatContext* openMediaFd(int fd, const std::string& name) noexcept {
     }
     return ctx;
 }
+
+} // namespace
+
+AVFormatContext* openMediaFd(int fd, const std::string& name) noexcept { return openReader(Reader{fd}, name); }
 
 void closeMediaFd(AVFormatContext*& ctx) noexcept {
     if (!ctx) return;
@@ -247,6 +269,65 @@ bool applyDisplayMatrix(const int32_t* m, std::vector<uint8_t>& rgba, uint32_t& 
     width = static_cast<uint32_t>(ow);
     height = static_cast<uint32_t>(oh);
     return turns;
+}
+
+bool decodeSound(std::string_view bytes, int rate, std::vector<std::vector<float>>& channels, std::string& error) noexcept {
+    channels.clear();
+    AVFormatContext* fmt = openReader(Reader{-1, 0, bytes}, {});
+    if (!fmt) { error = "not a readable sound"; return false; }
+    struct Done {
+        AVFormatContext*& fmt;
+        AVCodecContext* codec = nullptr;
+        AVFrame* frame = av_frame_alloc();
+        AVPacket* packet = av_packet_alloc();
+        ~Done() {
+            av_packet_free(&packet);
+            av_frame_free(&frame);
+            avcodec_free_context(&codec);
+            closeMediaFd(fmt);
+        }
+    } done{fmt};
+    const AVCodec* decoder = nullptr;
+    if (avformat_find_stream_info(fmt, nullptr) < 0 || !done.frame || !done.packet) { error = "not a readable sound"; return false; }
+    const int stream = av_find_best_stream(fmt, AVMEDIA_TYPE_AUDIO, -1, -1, &decoder, 0);
+    if (stream < 0 || !decoder) { error = "no sound in it, or none that can be decoded"; return false; }
+    done.codec = avcodec_alloc_context3(decoder);
+    if (!done.codec || avcodec_parameters_to_context(done.codec, fmt->streams[stream]->codecpar) < 0 || avcodec_open2(done.codec, decoder, nullptr) < 0) {
+        error = "no decoder for this sound";
+        return false;
+    }
+    const bool one = done.codec->ch_layout.nb_channels == 1;
+    channels.resize(one ? 1 : 2);
+    const auto shape = SoundShape::make(rate, fbx::media::Resampler::Quality::Best);
+    const size_t most = static_cast<size_t>(rate) * 3600;
+    std::vector<int16_t> pcm;
+    const auto take = [&] {
+        for (size_t i = 0; i + 1 < pcm.size(); i += 2)
+            for (size_t c = 0; c < channels.size(); ++c) channels[c].push_back(static_cast<float>(pcm[i + c]) / 32768.0f);
+    };
+    bool flushed = false;
+    while (channels[0].size() < most) {
+        const int rc = avcodec_receive_frame(done.codec, done.frame);
+        if (rc == 0) {
+            if (shape->convert(*done.frame, pcm)) take();
+            continue;
+        }
+        if (rc != AVERROR(EAGAIN) || flushed) break;
+        if (av_read_frame(fmt, done.packet) < 0) {
+            avcodec_send_packet(done.codec, nullptr);
+            flushed = true;
+            continue;
+        }
+        if (done.packet->stream_index == stream) avcodec_send_packet(done.codec, done.packet);   // (one that's damaged is passed over)
+        av_packet_unref(done.packet);
+    }
+    if (shape->finish(pcm)) take();
+    if (channels[0].empty()) {
+        channels.clear();
+        error = "the sound data is damaged";
+        return false;
+    }
+    return true;
 }
 
 bool readAllFd(int fd, std::string& out, size_t max_bytes) noexcept {

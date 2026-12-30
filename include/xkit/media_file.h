@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 struct AVFormatContext;
@@ -39,6 +40,11 @@ struct ImageFrame { std::vector<uint8_t> rgba; int ms = 100; };
 bool applyDisplayMatrix(const int32_t* matrix, std::vector<uint8_t>& rgba, uint32_t& width, uint32_t& height);
 // Whether it would change places of width and height.
 [[nodiscard]] bool displayMatrixTurns(const int32_t* matrix) noexcept;
+
+// A sound file's bytes, all of it as samples at `rate` a second, each speaker's by itself
+// (one, or left and right: more are mixed to those). Anything FFmpeg reads: MP3, AAC, Ogg,
+// WAV, FLAC and so on. An hour at most. On failure, false, and why in `error`.
+[[nodiscard]] bool decodeSound(std::string_view bytes, int rate, std::vector<std::vector<float>>& channels, std::string& error) noexcept;
 
 // The whole file; false on a read error. Stops at max_bytes and fails.
 [[nodiscard]] bool readAllFd(int fd, std::string& out, size_t max_bytes = 256u << 20) noexcept;

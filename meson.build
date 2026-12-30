@@ -127,6 +127,7 @@ if gtest_dep.found()
     ['xkit_canvas',        'tests/unit/canvas_test.cc',        'xkit Canvas'],
     ['xkit_time_stretch',  'tests/unit/time_stretch_test.cc',  'xkit TimeStretch'],
     ['xkit_startup_sound', 'tests/unit/startup_sound_test.cc', 'xkit StartupSound'],
+    ['xkit_decode_sound',  'tests/unit/decode_sound_test.cc',  'xkit DecodeSound'],
     ['xkit_theme_keep_dark','tests/unit/theme_keep_dark_test.cc','xkit ThemeKeepDark'],
   ]
     test(t[2],
