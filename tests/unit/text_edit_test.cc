@@ -1,5 +1,6 @@
 // Unit tests for the pure text-editing model (cursor + selection).
 #include "xkit/text_edit.h"
+#include "xkit/line_ends.h"
 #include <gtest/gtest.h>
 
 using fbx::xkit::TextEditState;
@@ -137,6 +138,22 @@ TEST(TextEdit, MovesAndDeletesByWord) {
     s.text = "say “안녕” now";                // a double click leaves the quotes
     s.selectWordAt(s.text.find("녕"));
     EXPECT_EQ(s.selectedText(), "안녕");
+}
+
+TEST(LineEnds, TakenOffAndPutBack) {
+    using fbx::xkit::takeDosEnds, fbx::xkit::withDosEnds;
+    for (const std::string file : {"a\r\nb\r\n", "a\r\n\r\n\r\nb", "\r\n"}) {
+        std::string t = file;
+        EXPECT_TRUE(takeDosEnds(t));
+        EXPECT_EQ(t.find('\r'), std::string::npos);
+        EXPECT_EQ(withDosEnds(t), file);
+        EXPECT_EQ(withDosEnds(t + "\nnew"), file + "\r\nnew");
+    }
+    for (const std::string file : {"", "a", "a\nb\n", "a\r\nb\n", "a\nb\r\n", "a\r\r\nb", "a\rb\r\n", "a\r\nb\r"}) {   // left as they are
+        std::string t = file;
+        EXPECT_FALSE(takeDosEnds(t));
+        EXPECT_EQ(t, file);
+    }
 }
 
 TEST(TextEdit, HomeEndActOnCurrentLine) {

@@ -3,6 +3,7 @@
 #include "widget_internal.h"
 
 #include "widget_text_internal.h"
+#include "xkit/line_ends.h"
 #include <limits>
 
 namespace fbx::xkit {
@@ -459,7 +460,10 @@ public:
                 if (auto bus = XApplication::getBus())
                     Clipboard::getString(*bus, [this, there = weak_from_this()](const std::string& pasted) {
                         if (there.expired()) return;   // (closed meanwhile)
-                        edit_.insert(pasted); commitEdit();
+                        // (With Windows' line ends, in a text that has none: as the text has them.)
+                        std::string lines = pasted;
+                        if (edit_.text.find('\r') == std::string::npos) (void)takeDosEnds(lines);
+                        edit_.insert(lines); commitEdit();
                     });
                 return true;
             } else if (ctrl && kc == 30) {       // Ctrl+A
