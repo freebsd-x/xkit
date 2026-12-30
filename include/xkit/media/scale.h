@@ -37,7 +37,14 @@ public:
         if (from_w < 1 || from_h < 1 || to_w < 1 || to_h < 1 || from_w > most || from_h > most || to_w > most || to_h > most || channels < 1 || channels > 4) return;
         ok_ = weights(from_w, to_w, filter, across_) && weights(from_h, to_h, filter, down_);
         if (!ok_) return;
-        mid_.resize(static_cast<size_t>(sh_) * static_cast<size_t>(dw_) * static_cast<size_t>(ch_));
+        if (!(ch_ == 1 && dh_ < sh_)) mid_.resize(static_cast<size_t>(sh_) * static_cast<size_t>(dw_) * static_cast<size_t>(ch_));
+        if (ch_ == 1) {
+            taps8_ = (across_.taps + 7) & ~7;
+            across8_.assign(static_cast<size_t>(dw_) * static_cast<size_t>(taps8_), 0);
+            for (int x = 0; x < dw_; ++x) std::copy_n(across_.weight.data() + static_cast<size_t>(x) * static_cast<size_t>(across_.taps), across_.taps, across8_.data() + static_cast<size_t>(x) * static_cast<size_t>(taps8_));
+            // (How many outputs, from the first, have eight inputs to read: all but the last few.)
+            while (fast_ < dw_ && across_.first[static_cast<size_t>(fast_)] + 8 <= sw_) ++fast_;
+        }
     }
 
     bool ok() const { return ok_; }
@@ -51,11 +58,15 @@ public:
         if (!ok_) return;
         const size_t ch = static_cast<size_t>(ch_), row = static_cast<size_t>(dw_) * ch;
         if (sw_ == dw_ && sh_ == dh_) { for (int y = 0; y < sh_; ++y) std::memcpy(to + y * to_stride, from + y * from_stride, row); return; }
+        // One plane (a video's luma, or one of its colour planes) that gets less tall: down the columns
+        // first, eight at a time, so that the costlier step along the rows has fewer rows to do.
+        if (ch == 1 && dh_ < sh_) { planeDownFirst(from, from_stride, to, to_stride); return; }
         // Along the rows: every input row to the new width, kept with six more bits.
         for (int y = 0; y < sh_; ++y) {
             const uint8_t* in = from + y * from_stride;
             int16_t* out = mid_.data() + static_cast<size_t>(y) * row;
             const int taps = across_.taps;
+            if (ch == 1) { alongRow(in, out, nullptr); continue; }
             for (int x = 0; x < dw_; ++x) {
                 const uint8_t* p = in + static_cast<size_t>(across_.first[static_cast<size_t>(x)]) * ch;
                 const int16_t* w = across_.weight.data() + static_cast<size_t>(x) * static_cast<size_t>(taps);
@@ -127,6 +138,91 @@ public:
     }
 
 private:
+    // A row of a single plane taken along to the new width: from bytes to the 16-bit numbers
+    // between the two steps (six more bits), or from those to bytes. Four outputs at a time
+    // where each one's weights fit a run of eight and eight inputs can be read for it.
+    template <typename T>
+    void alongRow(const T* in, int16_t* to16, uint8_t* to8) const {
+        const int32_t round = to8 ? 1 << 19 : 128;
+        const int shift = to8 ? 20 : 8;
+        int x = 0;
+#if defined(__SSE2__)
+        if (!plain_only && taps8_ == 8) {
+            const int32_t* first = across_.first.data();
+            const int16_t* w = across8_.data();
+            const __m128i zero = _mm_setzero_si128(), add = _mm_set1_epi32(round), count = _mm_cvtsi32_si128(shift);
+            const auto eight = [&](int i) {
+                if constexpr (sizeof(T) == 1) return _mm_unpacklo_epi8(_mm_loadl_epi64(reinterpret_cast<const __m128i*>(in + first[i])), zero);
+                else return _mm_loadu_si128(reinterpret_cast<const __m128i*>(in + first[i]));
+            };
+            const auto weights = [&](int i) { return _mm_loadu_si128(reinterpret_cast<const __m128i*>(w + static_cast<size_t>(i) * 8)); };
+            for (; x + 4 <= fast_; x += 4) {
+                // Each output's eight products as four sums of two; then the four outputs' sums side by side.
+                const __m128i a = _mm_madd_epi16(eight(x), weights(x)), b = _mm_madd_epi16(eight(x + 1), weights(x + 1));
+                const __m128i c = _mm_madd_epi16(eight(x + 2), weights(x + 2)), d = _mm_madd_epi16(eight(x + 3), weights(x + 3));
+                const __m128i ab0 = _mm_unpacklo_epi32(a, b), ab1 = _mm_unpackhi_epi32(a, b), cd0 = _mm_unpacklo_epi32(c, d), cd1 = _mm_unpackhi_epi32(c, d);
+                __m128i sum = _mm_add_epi32(_mm_add_epi32(_mm_unpacklo_epi64(ab0, cd0), _mm_unpackhi_epi64(ab0, cd0)), _mm_add_epi32(_mm_unpacklo_epi64(ab1, cd1), _mm_unpackhi_epi64(ab1, cd1)));
+                sum = _mm_sra_epi32(_mm_add_epi32(sum, add), count);
+                const __m128i narrow = _mm_packs_epi32(sum, sum);
+                if (to8) { const int32_t four = _mm_cvtsi128_si32(_mm_packus_epi16(narrow, narrow)); std::memcpy(to8 + x, &four, 4); }
+                else _mm_storel_epi64(reinterpret_cast<__m128i*>(to16 + x), narrow);
+            }
+        }
+#endif
+        const int taps = across_.taps;
+        for (; x < dw_; ++x) {
+            const T* p = in + across_.first[static_cast<size_t>(x)];
+            const int16_t* w = across_.weight.data() + static_cast<size_t>(x) * static_cast<size_t>(taps);
+            int32_t sum = round;
+            for (int k = 0; k < taps; ++k) sum += w[k] * p[k];
+            if (to8) to8[x] = static_cast<uint8_t>(std::clamp(sum >> shift, 0, 255));
+            else to16[x] = static_cast<int16_t>(std::clamp(sum >> shift, -32768, 32767));
+        }
+    }
+
+    void planeDownFirst(const uint8_t* from, ptrdiff_t from_stride, uint8_t* to, ptrdiff_t to_stride) {
+        const size_t w = static_cast<size_t>(sw_);
+        mid_.resize(w + 8);
+        int16_t* mid = mid_.data();
+        for (int y = 0; y < dh_; ++y) {
+            // Down: this output row's input rows, weighed into one row of the old width, kept with six more bits.
+            const int vt = down_.taps;
+            const int16_t* vw = down_.weight.data() + static_cast<size_t>(y) * static_cast<size_t>(vt);
+            const uint8_t* rows = from + static_cast<ptrdiff_t>(down_.first[static_cast<size_t>(y)]) * from_stride;
+            size_t i = 0;
+#if defined(__SSE2__)
+            if (!plain_only) {
+                const __m128i zero = _mm_setzero_si128(), half = _mm_set1_epi32(128);
+                for (; i + 8 <= w; i += 8) {
+                    __m128i lo = half, hi = half;
+                    int k = 0;
+                    for (; k + 2 <= vt; k += 2) {
+                        const __m128i a = _mm_unpacklo_epi8(_mm_loadl_epi64(reinterpret_cast<const __m128i*>(rows + k * from_stride + static_cast<ptrdiff_t>(i))), zero);
+                        const __m128i b = _mm_unpacklo_epi8(_mm_loadl_epi64(reinterpret_cast<const __m128i*>(rows + (k + 1) * from_stride + static_cast<ptrdiff_t>(i))), zero);
+                        const __m128i pair = _mm_set1_epi32(static_cast<int32_t>(static_cast<uint16_t>(vw[k]) | static_cast<uint32_t>(static_cast<uint16_t>(vw[k + 1])) << 16));
+                        lo = _mm_add_epi32(lo, _mm_madd_epi16(_mm_unpacklo_epi16(a, b), pair));
+                        hi = _mm_add_epi32(hi, _mm_madd_epi16(_mm_unpackhi_epi16(a, b), pair));
+                    }
+                    if (k < vt) {
+                        const __m128i a = _mm_unpacklo_epi8(_mm_loadl_epi64(reinterpret_cast<const __m128i*>(rows + k * from_stride + static_cast<ptrdiff_t>(i))), zero);
+                        const __m128i pair = _mm_set1_epi32(static_cast<int32_t>(static_cast<uint16_t>(vw[k])));
+                        lo = _mm_add_epi32(lo, _mm_madd_epi16(_mm_unpacklo_epi16(a, zero), pair));
+                        hi = _mm_add_epi32(hi, _mm_madd_epi16(_mm_unpackhi_epi16(a, zero), pair));
+                    }
+                    _mm_storeu_si128(reinterpret_cast<__m128i*>(mid + i), _mm_packs_epi32(_mm_srai_epi32(lo, 8), _mm_srai_epi32(hi, 8)));
+                }
+            }
+#endif
+            for (; i < w; ++i) {
+                int sum = 128;
+                for (int k = 0; k < vt; ++k) sum += vw[k] * rows[k * from_stride + static_cast<ptrdiff_t>(i)];
+                mid[i] = static_cast<int16_t>(std::clamp(sum >> 8, -32768, 32767));
+            }
+            // Along.
+            alongRow(mid, nullptr, to + y * to_stride);
+        }
+    }
+
     // For each output place: the first input place it draws on, and `taps` weights that sum to 16384.
     struct Weights {
         int taps = 0;
@@ -191,6 +287,8 @@ private:
     int sw_, sh_, dw_, dh_, ch_;
     bool ok_ = false;
     Weights across_, down_;
+    std::vector<int16_t> across8_;          // across_'s weights, each output's in a run that's a multiple of eight long
+    int taps8_ = 0, fast_ = 0;
     std::vector<int16_t> mid_;
 };
 

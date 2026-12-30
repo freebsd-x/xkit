@@ -113,7 +113,8 @@ struct VideoDecoder::Ff {
     SwsContext* sws = nullptr;
     PictureKind sws_from;                     // what it was made to scale from
     uint32_t out_w = 0, out_h = 0;            // and to
-    fbx::media::ToBgra colours;               // (ours, when the size stays)
+    fbx::media::ToBgra colours;               // (ours: the colours, and for 8-bit pictures the size)
+    PlaneScaler resize;
     AVStream* st = nullptr;
     // The scaler for pictures of this size, format and colours (made again when they change):
     // shown at their sample aspect ratio, no wider than kMaxWidth.
@@ -812,10 +813,15 @@ void VideoDecoder::publish(double at) noexcept {
     std::vector<uint8_t> out(bytes + scalerRoom(f.out_w));
     uint8_t* dst[4] = {out.data(), nullptr, nullptr, nullptr};
     const int stride[4] = {static_cast<int>(f.out_w * 4), 0, 0, 0};
-    // Our own conversion where the picture keeps its size and is of a usual kind; swscale's otherwise.
-    fbx::media::Planes planes;
+    // Our own conversion (and scaling, for 8-bit pictures) where the picture is of a usual kind; swscale's otherwise.
+    fbx::media::Planes planes, sized;
     const bool same = f.out_w == static_cast<uint32_t>(f.frame->width) && f.out_h == static_cast<uint32_t>(f.frame->height);
-    if (!(same && !swscale_only && planesToRgba(*f.frame, true, planes) && f.colours.convert(planes, out.data(), stride[0])))
+    bool ours = !swscale_only && planesToRgba(*f.frame, true, planes);
+    if (ours && !same) {
+        ours = f.resize.scale(planes, static_cast<int>(f.out_w), static_cast<int>(f.out_h), sized);
+        planes = sized;
+    }
+    if (!(ours && f.colours.convert(planes, out.data(), stride[0])))
         sws_scale(f.sws, f.frame->data, f.frame->linesize, 0, f.frame->height, dst, stride);
     out.resize(bytes);
     uint32_t w = f.out_w, h = f.out_h;

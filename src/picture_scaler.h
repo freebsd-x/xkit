@@ -1,6 +1,6 @@
 #pragma once
-// A decoded picture to RGBA, in the picture's own colours: by our own conversion where the
-// size stays (planesToRgba), else by swscale's scaler. Left to
+// A decoded picture to RGBA, in the picture's own colours: by our own conversion
+// (planesToRgba; PlaneScaler first if the size changes), else by swscale's scaler. Left to
 // itself swscale takes every picture to be as standard-definition video is (BT.601), and
 // HD video, which is BT.709, came out with its greens and reds off.
 
@@ -13,7 +13,11 @@ extern "C" {
 #include <cstdint>
 #include <utility>
 
+#include <memory>
+#include <vector>
+
 #include "xkit/media/colour.h"
+#include "xkit/media/scale.h"
 
 namespace fbx::xkit {
 
@@ -91,6 +95,55 @@ inline bool planesToRgba(const AVFrame& f, bool video, fbx::media::Planes& p) no
     p.red_first = true;
     return true;
 }
+
+// Such a picture's planes brought to another size by our own scaler (xkit/media/scale.h),
+// for the colour conversion to take from there: the 8-bit ones (deeper ones that change
+// size are still swscale's). Weighed between neighbours, as swscale was asked to.
+class PlaneScaler {
+public:
+    bool scale(const fbx::media::Planes& in, int to_w, int to_h, fbx::media::Planes& out) noexcept {
+        if (in.bits != 8 || to_w <= 0 || to_h <= 0) return false;
+        const bool grey = !in.u || !in.v;
+        const int cw = (in.w + in.sx) >> in.sx, ch = (in.h + in.sy) >> in.sy, to_cw = (to_w + in.sx) >> in.sx, to_ch = (to_h + in.sy) >> in.sy;
+        const Kind kind{in.w, in.h, in.sx, in.sy, to_w, to_h, grey};
+        if (!luma_ || kind != kind_) {
+            using fbx::media::Scaler;
+            auto luma = std::make_unique<Scaler>(in.w, in.h, to_w, to_h, 1, Scaler::Filter::Linear);
+            auto chroma = grey ? nullptr : std::make_unique<Scaler>(cw, ch, to_cw, to_ch, 1, Scaler::Filter::Linear);
+            if (!luma->ok() || (chroma && !chroma->ok())) return false;
+            luma_ = std::move(luma);
+            chroma_ = std::move(chroma);
+            kind_ = kind;
+            y_.resize(static_cast<size_t>(to_w) * static_cast<size_t>(to_h));
+            u_.resize(grey ? 0 : static_cast<size_t>(to_cw) * static_cast<size_t>(to_ch));
+            v_.resize(u_.size());
+        }
+        luma_->scale(in.y, in.y_stride, y_.data(), to_w);
+        if (!grey) {
+            chroma_->scale(in.u, in.c_stride, u_.data(), to_cw);
+            chroma_->scale(in.v, in.c_stride, v_.data(), to_cw);
+        }
+        out = in;
+        out.y = y_.data();
+        out.u = grey ? nullptr : u_.data();
+        out.v = grey ? nullptr : v_.data();
+        out.y_stride = to_w;
+        out.c_stride = to_cw;
+        out.w = to_w;
+        out.h = to_h;
+        return true;
+    }
+
+private:
+    struct Kind {
+        int w = 0, h = 0, sx = 0, sy = 0, to_w = 0, to_h = 0;
+        bool grey = false;
+        bool operator==(const Kind&) const = default;
+    };
+    Kind kind_;
+    std::unique_ptr<fbx::media::Scaler> luma_, chroma_;
+    std::vector<uint8_t> y_, u_, v_;
+};
 
 // Room to leave past an RGBA picture's end: swscale's vector loops may write beyond a line's.
 constexpr size_t scalerRoom(uint32_t w) noexcept { return static_cast<size_t>(w) * 4 * 2 + 256; }

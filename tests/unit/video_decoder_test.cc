@@ -550,7 +550,8 @@ TEST(VideoDecoder, AVideosColoursAreItsOwn) {
 // and swscale takes the nearest, so there each of red, green and blue is held as a whole.
 // (That ours is the exact one, to a step, is media/colour_test's to show.)
 TEST(VideoDecoder, OurColourConversionGivesSwscalesPictures) {
-    for (const char* name : {"tone.mp4", "frags.mp4", "video_only.mp4", "tracks.mkv", "green_hd.mp4", "green_hd_unsaid.mp4", "green_small.mp4"}) {
+    // (The last two change size on the way: one is wider than is shown, the other's pixels are twice as wide as tall.)
+    for (const char* name : {"tone.mp4", "frags.mp4", "video_only.mp4", "tracks.mkv", "green_hd.mp4", "green_hd_unsaid.mp4", "green_small.mp4", "green_wide.mp4", "wide_pixels.mp4"}) {
         xkit::VideoDecoder::swscale_only = true;
         const std::vector<uint8_t> theirs = firstPicture(name, {});
         xkit::VideoDecoder::swscale_only = false;
@@ -571,15 +572,37 @@ TEST(VideoDecoder, OurColourConversionGivesSwscalesPictures) {
 }
 
 // And they are the exact ones, to a step: the green clips' samples (Y, Cb, Cr: 123, 97, 75
-// as BT.709; 110, 103, 78 as BT.601) by the standards' own numbers are 29.6, 159.4, 59.1 and
-// 29.7, 159.9, 59.0.
+// as BT.709; 110, 103, 78 as BT.601; 121, 97, 75 as BT.709 in the one that's made smaller)
+// by the standards' own numbers are 29.6, 159.4, 59.1; 29.7, 159.9, 59.0; and 27.2, 157.1, 56.8.
 TEST(VideoDecoder, AVideosColoursAreExactToAStep) {
-    for (const char* name : {"green_hd.mp4", "green_hd_unsaid.mp4", "green_small.mp4"}) {
-        const std::vector<uint8_t> p = firstPicture(name, {});
-        ASSERT_GE(p.size(), 4u) << name;
+    struct Clip { const char* name; int r, g, b; };
+    for (const Clip& c : {Clip{"green_hd.mp4", 30, 159, 59}, Clip{"green_hd_unsaid.mp4", 30, 159, 59}, Clip{"green_small.mp4", 30, 160, 59}, Clip{"green_wide.mp4", 27, 157, 57}}) {
+        const std::vector<uint8_t> p = firstPicture(c.name, {});
+        ASSERT_GE(p.size(), 4u) << c.name;
         const size_t at = p.size() / 8 * 4;
-        EXPECT_NEAR(p[at], 30, 1) << name;
-        EXPECT_NEAR(p[at + 1], 160, 1) << name;
-        EXPECT_NEAR(p[at + 2], 59, 1) << name;
+        EXPECT_NEAR(p[at], c.r, 1) << c.name;
+        EXPECT_NEAR(p[at + 1], c.g, 1) << c.name;
+        EXPECT_NEAR(p[at + 2], c.b, 1) << c.name;
     }
+}
+
+// A picture that changes size on the way (by our own scaler): as wide as is shown at most,
+// and non-square pixels made square.
+TEST(VideoDecoder, PicturesComeAtTheSizeTheyreShown) {
+    const auto sizeOf = [](const char* name, uint32_t& w, uint32_t& h) {
+        const int fd = ::open((std::string(XKIT_TEST_DATA "/") + name).c_str(), O_RDONLY | O_CLOEXEC);
+        xkit::VideoDecoder d;
+        const bool opened = d.open(fd, name);
+        ::close(fd);
+        std::vector<uint8_t> rgba;
+        uint64_t version = 0;
+        return opened && d.frame(version, rgba, w, h) && rgba.size() == static_cast<size_t>(w) * h * 4;
+    };
+    uint32_t w = 0, h = 0;
+    ASSERT_TRUE(sizeOf("green_wide.mp4", w, h));      // 2560 by 1440
+    EXPECT_EQ(w, 1920u);
+    EXPECT_EQ(h, 1080u);
+    ASSERT_TRUE(sizeOf("wide_pixels.mp4", w, h));     // 64 by 48, each pixel two wide
+    EXPECT_EQ(w, 128u);
+    EXPECT_EQ(h, 48u);
 }
