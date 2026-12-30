@@ -3833,3 +3833,5 @@ A kind of message Chat can't show yet.=채팅이 아직 표시할 수 없는 종
 (edited)=(수정됨)
 Not sent=보내지 못함
 No messages yet.=아직 메시지가 없습니다.
+The file couldn't be fetched from the server=서버에서 파일을 가져오지 못했습니다
+That file is empty.=빈 파일입니다.
