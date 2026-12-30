@@ -140,6 +140,8 @@ bool XApplication::hour12() noexcept { return g_hour12; }
 static std::function<void()> g_close_request_cb;   // set: we ask before closing (kAsksToClose)
 static std::function<void(bool)> g_shown_cb;
 static bool g_unseen = false;   // no one can see it, in an app that hasn't asked to be told: looked at less often
+static bool g_in_front = false;        // the person is at this window (RenderMessageStatus::InFront)
+bool XApplication::inFront() noexcept { return g_in_front; }
 static bool g_window_hidden = false;   // no one can see it (minimized, behind another tab): nothing drawn
 static std::vector<XApplication::BarTab> g_bar_tabs;   // setTitleBarTabs
 static float g_title_bar = 0.0f;                   // setTitleBar: how tall, 0 if it has none
@@ -2085,6 +2087,10 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
                     }
                     if (takeRelease(data)) {
                         ++releases;
+                        continue;
+                    }
+                    if (rm->status_ == shared::RenderMessageStatus::InFront && rm->surface_id_ == my_surface_id) {
+                        g_in_front = rm->width_ != 0;
                         continue;
                     }
                     if (rm->status_ == shared::RenderMessageStatus::Visibility && rm->surface_id_ == my_surface_id) {

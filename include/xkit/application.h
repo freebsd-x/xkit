@@ -110,6 +110,11 @@ public:
     // (true). While hidden nothing is drawn; frames' callbacks still run. The sign-in and lock
     // screens: the display went dark, or was lit again.
     static void setOnShown(std::function<void(bool shown)> cb) noexcept;
+    // Whether this window is the one the person is at: it (or a menu or question of its own)
+    // has the keyboard, with the screen lit and unlocked. False until the desktop says so,
+    // which it does a moment after the window opens in front. For what needn't be said to
+    // somebody looking at it (a notification of a message they can see arrive).
+    [[nodiscard]] static bool inFront() noexcept;
     // The window's top `height` pixels are its title bar: the app draws it (tabs, a
     // toolbar), and the desktop draws only the window's buttons, over its right end.
     // Dragging it moves the window and a double click maximizes it, except on controls
