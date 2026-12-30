@@ -27,7 +27,8 @@ int main(int argc, char** argv) {
     std::mt19937 rng(20261230);
     long cases = 0, pixels = 0, off_by_one = 0;
     int worst = 0;
-    for (int bits : {8, 10, 12, 16}) for (int layout = 0; layout < 4; ++layout) for (Matrix m : {Matrix::Bt601, Matrix::Bt709, Matrix::Bt2020}) for (bool full : {false, true}) for (int kind = 0; kind < 3; ++kind) {
+    for (int bits : {8, 10, 12, 16}) for (int layout = 0; layout < 4; ++layout) for (Matrix m : {Matrix::Bt601, Matrix::Bt709, Matrix::Bt2020}) for (bool full : {false, true}) for (int kind = 0; kind < 3; ++kind) for (bool centred : {false, true}) {
+        if (centred && layout > 1) continue;      // (only where there's a colour sample to two columns: as JPEG places them)
         const int w = kind == 0 ? 37 : kind == 1 ? 2 : 67, h = kind == 0 ? 23 : kind == 1 ? 1 : 5;
         const int sx = layout == 0 || layout == 1 ? 1 : 0, sy = layout == 0 ? 1 : 0;
         const bool grey = layout == 3;
@@ -39,7 +40,7 @@ int main(int argc, char** argv) {
         const auto pack = [&](const std::vector<uint16_t>& v, std::vector<uint8_t>& o) { o.resize(v.size() * static_cast<size_t>(bytes)); if (bytes == 2) std::memcpy(o.data(), v.data(), o.size()); else for (size_t i = 0; i < v.size(); ++i) o[i] = static_cast<uint8_t>(v[i]); };
         pack(Y, y8); pack(U, u8); pack(V, v8);
         Planes p; p.y = y8.data(); p.u = grey ? nullptr : u8.data(); p.v = grey ? nullptr : v8.data();
-        p.y_stride = w * bytes; p.c_stride = cw * bytes; p.w = w; p.h = h; p.sx = sx; p.sy = sy; p.bits = bits; p.matrix = m; p.full_range = full;
+        p.y_stride = w * bytes; p.c_stride = cw * bytes; p.w = w; p.h = h; p.sx = sx; p.sy = sy; p.bits = bits; p.matrix = m; p.full_range = full; p.centred = centred;
         std::vector<uint8_t> out(static_cast<size_t>(w * h * 4));
         ToBgra c;
         if (!c.convert(p, out.data(), w * 4)) { std::puts("refused"); return 1; }
@@ -54,7 +55,7 @@ int main(int argc, char** argv) {
         const auto chroma = [&](const std::vector<uint16_t>& C, int x, int y) {
             int r0 = y, r1 = y; double w0 = 1, w1 = 0;
             if (sy) { r0 = y / 2; w0 = 0.75; w1 = 0.25; r1 = std::clamp((y & 1) ? r0 + 1 : r0 - 1, 0, ch - 1); }
-            const auto across = [&](int r) { if (!sx) return double(C[static_cast<size_t>(r * cw + x)]); const int i = x / 2, j = (x & 1) ? std::min(i + 1, cw - 1) : i; return (C[static_cast<size_t>(r * cw + i)] + C[static_cast<size_t>(r * cw + j)]) / 2.0; };
+            const auto across = [&](int r) { if (!sx) return double(C[static_cast<size_t>(r * cw + x)]); if (centred) { const int i = x / 2, j = (x & 1) ? std::min(i + 1, cw - 1) : std::max(i - 1, 0); return 0.75 * C[static_cast<size_t>(r * cw + i)] + 0.25 * C[static_cast<size_t>(r * cw + j)]; } const int i = x / 2, j = (x & 1) ? std::min(i + 1, cw - 1) : i; return (C[static_cast<size_t>(r * cw + i)] + C[static_cast<size_t>(r * cw + j)]) / 2.0; };
             return w0 * across(r0) + w1 * across(r1);
         };
         for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {

@@ -95,6 +95,8 @@ inline bool planesToRgba(const AVFrame& f, bool video, fbx::media::Planes& p) no
     p.sy = sy;
     p.bits = depth;
     p.red_first = true;
+    // (JPEG says its colour samples lie between the columns; WebP, which is the same, doesn't say.)
+    p.centred = f.chroma_location == AVCHROMA_LOC_CENTER || (!video && f.chroma_location == AVCHROMA_LOC_UNSPECIFIED);
     return true;
 }
 

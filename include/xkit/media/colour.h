@@ -31,6 +31,10 @@ struct Planes {
     Matrix matrix = Matrix::Bt709;
     bool full_range = false;
     bool red_first = false;                     // RGBA out, not BGRA
+    // Where a colour sample lies across, when there's one to two columns (sx): on the left
+    // one of its pair, as video has it, or between the two (`centred`), as JPEG and WebP do.
+    // (Down, it lies between its two rows for all of them.)
+    bool centred = false;
 };
 
 class ToBgra {
@@ -82,7 +86,7 @@ private:
         const int32_t half = 1 << (k.shift - 1), y_off = k.y_off;
         const int shift = k.shift, w = p.w, mid8 = 8 * k.c_mid;
         u16_.assign(static_cast<size_t>(w) + 16, 0);
-        mix_.assign(static_cast<size_t>(w) + 16, 0);
+        mix_.assign(static_cast<size_t>(w) + 17, 0);
         v16_.assign(static_cast<size_t>(w) + 16, 0);
         for (int y = 0; y < p.h; ++y) {
             if (!grey) {
@@ -97,7 +101,7 @@ private:
                     const S* __restrict b = static_cast<const S*>(static_cast<const void*>(plane + r1 * p.c_stride));
                     int16_t* __restrict out = c == 0 ? u16_.data() : v16_.data();
                     // The two rows weighed into one (4 times the value), with its last sample once more after it.
-                    int16_t* __restrict t = mix_.data();
+                    int16_t* __restrict t = mix_.data() + 1;      // (room for the first sample once more before it)
                     const int n = p.sx ? cw : w;
                     int i = 0;
 #if defined(__SSE2__)
@@ -111,6 +115,7 @@ private:
 #endif
                     for (; i < n; ++i) t[i] = static_cast<int16_t>(w0 * a[i] + w1 * b[i]);
                     t[n] = t[n - 1];
+                    t[-1] = t[0];
                     // Spread across to 8 times the value, less 8 times the middle (within ±1024). Even
                     // columns sit on a chroma sample; odd ones lie midway to the next, the last to itself.
                     i = 0;
@@ -121,6 +126,15 @@ private:
                             const __m128i v = _mm_loadu_si128(reinterpret_cast<const __m128i*>(t + i));
                             _mm_storeu_si128(reinterpret_cast<__m128i*>(out + i), _mm_sub_epi16(_mm_slli_epi16(v, 1), mid));
                         }
+                        else if (p.centred) for (const __m128i one = _mm_set1_epi16(1); i + 8 <= n; i += 8) {
+                            // (A quarter of the way to the sample before, and to the one after: 3 and 1, halved to 8 times the value.)
+                            const __m128i here = _mm_loadu_si128(reinterpret_cast<const __m128i*>(t + i)), next = _mm_loadu_si128(reinterpret_cast<const __m128i*>(t + i + 1)),
+                                          before = _mm_loadu_si128(reinterpret_cast<const __m128i*>(t + i - 1));
+                            const __m128i three = _mm_add_epi16(_mm_add_epi16(here, _mm_slli_epi16(here, 1)), one);
+                            const __m128i even = _mm_sub_epi16(_mm_srli_epi16(_mm_add_epi16(three, before), 1), mid), odd = _mm_sub_epi16(_mm_srli_epi16(_mm_add_epi16(three, next), 1), mid);
+                            _mm_storeu_si128(reinterpret_cast<__m128i*>(out + 2 * i), _mm_unpacklo_epi16(even, odd));
+                            _mm_storeu_si128(reinterpret_cast<__m128i*>(out + 2 * i + 8), _mm_unpackhi_epi16(even, odd));
+                        }
                         else for (; i + 8 <= n; i += 8) {
                             const __m128i here = _mm_loadu_si128(reinterpret_cast<const __m128i*>(t + i)), next = _mm_loadu_si128(reinterpret_cast<const __m128i*>(t + i + 1));
                             const __m128i even = _mm_sub_epi16(_mm_slli_epi16(here, 1), mid), odd = _mm_sub_epi16(_mm_add_epi16(here, next), mid);
@@ -130,6 +144,10 @@ private:
                     }
 #endif
                     if (!p.sx) for (; i < n; ++i) out[i] = static_cast<int16_t>(2 * t[i] - mid8);
+                    else if (p.centred) for (; i < n; ++i) {
+                        out[2 * i] = static_cast<int16_t>(((3 * t[i] + t[i - 1] + 1) >> 1) - mid8);
+                        out[2 * i + 1] = static_cast<int16_t>(((3 * t[i] + t[i + 1] + 1) >> 1) - mid8);
+                    }
                     else for (; i < n; ++i) {
                         out[2 * i] = static_cast<int16_t>(2 * t[i] - mid8);
                         out[2 * i + 1] = static_cast<int16_t>(t[i] + t[i + 1] - mid8);      // (one past an odd width's end: there's room, and it isn't used)
@@ -248,6 +266,15 @@ private:
                     const S* b = samples(plane + r1 * p.c_stride);
                     int* out = c == 0 ? us : vs;
                     if (!p.sx) for (int x = 0; x < p.w; ++x) out[x] = 2 * (w0 * a[x] + w1 * b[x]);
+                    else if (p.centred) {
+                        // (Each column a quarter of the way from its own sample to the one before, or after.)
+                        for (int i = 0; i < cw; ++i) {
+                            const int here = w0 * a[i] + w1 * b[i];
+                            const int h = std::max(i - 1, 0), j = std::min(i + 1, cw - 1), before = w0 * a[h] + w1 * b[h], next = w0 * a[j] + w1 * b[j];
+                            out[2 * i] = (3 * here + before + 1) >> 1;
+                            if (2 * i + 1 < p.w) out[2 * i + 1] = (3 * here + next + 1) >> 1;
+                        }
+                    }
                     else {
                         // (Even columns sit on a chroma sample; odd ones lie midway to the next, the last to itself.)
                         for (int i = 0; i < cw; ++i) {
