@@ -148,6 +148,30 @@ if gtest_dep.found()
     suite : 'unit',
   )
 
+  # The media layer of our own (include/xkit/media: readers, sound decoders, colour, scaling,
+  # resampling, the MP4 writer): headers only, each test a plain program. No ffmpeg in them;
+  # where ffmpeg's answer is what's expected, it was taken when the test files were made
+  # (tools/media/README.md).
+  xkit_media_data = '-DXKIT_TEST_DATA="' + meson.current_source_dir() / 'tests' / 'data' + '"'
+  foreach t : [
+    ['files',       [dependency('libcrypto')]],
+    ['mp3_frames',  []],
+    ['write',       []],
+    ['resample',    []],
+    ['scale',       []],
+    ['colour',      []],
+    ['colour_back', []],
+  ]
+    test('xkit media ' + t[0],
+      executable('xkit_media_' + t[0], 'tests/unit/media/' + t[0] + '_test.cc',
+        include_directories : xkit_inc,
+        dependencies        : t[1],
+        cpp_args            : [xkit_media_data],
+      ),
+      suite : 'unit',
+    )
+  endforeach
+
   # Licences for protected media.
   test('xkit MediaLicence',
     executable('xkit_media_licence', ['tests/unit/media_licence_test.cc'],
