@@ -3846,3 +3846,5 @@ Please enter a valid value.=올바른 값을 입력해 주세요.
 Choose a colour=색상 선택
 Hue=색조
 Saturation=채도
+{0} new chat messages=새 메시지 {0}개
+{0} in {1}={1}의 {0}
