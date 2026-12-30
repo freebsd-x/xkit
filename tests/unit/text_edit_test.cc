@@ -64,6 +64,81 @@ TEST(TextEdit, BackspaceDeletesWholeCodepoint) {
 }
 
 // ── Line-aware Home / End ────────────────────────────────────────────────────────
+// What's read as one character is passed and deleted as one.
+TEST(TextEdit, CharactersOfSeveralCodepointsAreWhole) {
+    for (const std::string c : {"👨‍👩‍👧", "🇰🇷", "👍🏽", "❤️", "🏴󠁧󠁢󠁳󠁣󠁴󠁿", "1️⃣", "\u1112\u1161\u11AB", "가\u11AB", "é", "한", "\r\n"}) {
+        TextEditState s;
+        s.text = "a" + c + "b";
+        s.setCursor(1, false);
+        s.moveRight(false);
+        EXPECT_EQ(s.cursor, 1 + c.size()) << c;
+        s.moveLeft(false);
+        EXPECT_EQ(s.cursor, 1u) << c;
+        s.deleteForward();
+        EXPECT_EQ(s.text, "ab") << c;
+        s.text = "a" + c + "b";
+        s.setCursor(1 + c.size(), false);
+        s.backspace();
+        EXPECT_EQ(s.text, "ab") << c;
+    }
+    TextEditState s;
+    s.text = "🇰🇷🇯🇵";                       // two flags: the second goes
+    s.moveToEnd(false);
+    s.backspace();
+    EXPECT_EQ(s.text, "🇰🇷");
+    s.text = "e\u0301";                      // an accent of its own: off its letter
+    s.moveToEnd(false);
+    s.backspace();
+    EXPECT_EQ(s.text, "e");
+    s.text = "👍👍";                          // two that aren't joined
+    s.moveToEnd(false);
+    s.backspace();
+    EXPECT_EQ(s.text, "👍");
+    s.text = "ab\r\ncd";                     // End: before the line's end, not in it
+    s.setCursor(0, false);
+    s.moveEnd(false);
+    EXPECT_EQ(s.cursor, 2u);
+}
+
+// Whatever the bytes, moving ends, and goes there and back.
+TEST(TextEdit, MovingEndsWhateverTheBytes) {
+    unsigned seed = 7;
+    const std::string some[] = {"\x80", "\xF0", "\xE1\x84", "\u1112", "\u1161", "\u200D", "👍", "\U0001F1F0", "\r", "\n", " ", "a", "\u0301", "가", "\xFF"};
+    for (int round = 0; round < 3000; ++round) {
+        TextEditState s;
+        for (int i = 0; i < 8; ++i) { seed = seed * 1103515245u + 12345u; s.text += some[(seed >> 16) % std::size(some)]; }
+        std::vector<std::size_t> at{0};
+        while (at.back() < s.text.size()) { const auto n = s.nextIndex(at.back()); ASSERT_GT(n, at.back()); at.push_back(n); }
+        for (std::size_t i = at.size(); --i > 0;) ASSERT_EQ(s.prevIndex(at[i]), at[i - 1]);
+        for (std::size_t i = 0; i < s.text.size();) { const auto n = s.wordAfter(i); ASSERT_GT(n, i); i = n; }
+        for (std::size_t i = s.text.size(); i > 0;) { const auto n = s.wordBefore(i); ASSERT_LT(n, i); i = n; }
+        for (std::size_t i = 0; i <= s.text.size(); ++i) { const auto r = s.wordBounds(i); ASSERT_LE(r.begin, r.end); ASSERT_LE(r.end, s.text.size()); }
+    }
+}
+
+TEST(TextEdit, MovesAndDeletesByWord) {
+    TextEditState s;
+    s.text = "one  two.three\n  안녕 “하세요”";
+    std::vector<std::string> left;
+    for (std::size_t i = 0; i < s.text.size();) { i = s.wordAfter(i); left.push_back(s.text.substr(i)); }
+    EXPECT_EQ(left, (std::vector<std::string>{"two.three\n  안녕 “하세요”", ".three\n  안녕 “하세요”", "three\n  안녕 “하세요”", "\n  안녕 “하세요”",
+                                              "안녕 “하세요”", "“하세요”", "하세요”", "”", ""}));
+    left.clear();
+    for (std::size_t i = s.text.size(); i > 0;) { i = s.wordBefore(i); left.push_back(s.text.substr(0, i)); }
+    EXPECT_EQ(left, (std::vector<std::string>{"one  two.three\n  안녕 “하세요", "one  two.three\n  안녕 “", "one  two.three\n  안녕 ", "one  two.three\n  ",
+                                              "one  two.three", "one  two.", "one  two", "one  ", ""}));
+    s.text = "one two";
+    s.moveToEnd(false);
+    s.deleteWordBefore();
+    EXPECT_EQ(s.text, "one ");
+    s.setCursor(0, false);
+    s.deleteWordAfter();
+    EXPECT_EQ(s.text, "");
+    s.text = "say “안녕” now";                // a double click leaves the quotes
+    s.selectWordAt(s.text.find("녕"));
+    EXPECT_EQ(s.selectedText(), "안녕");
+}
+
 TEST(TextEdit, HomeEndActOnCurrentLine) {
     auto t = at("ab\ncde", 5);            // cursor between 'd' and 'e' on line 2
     t.moveHome(false); EXPECT_EQ(t.cursor, 3u);   // start of "cde"

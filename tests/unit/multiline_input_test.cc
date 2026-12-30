@@ -353,6 +353,30 @@ TEST(EditorField, FoldsABlockAndOpensItWhereTheCaretGoes) {
     EXPECT_TRUE(has(f.draw(), "    two"));
 }
 
+// Ctrl with the arrows, Home, End, Backspace and Delete; and a page at a time.
+TEST(EditorField, MovesByWordPageAndWhole) {
+    std::string text;
+    for (int i = 0; i < 30; ++i) text += "line " + std::to_string(i) + "\n";
+    auto w = std::make_shared<MultilineTextInputWidget>(text);
+    Field f(w);
+    w->select(0, 0);
+    f.key(106, 0, 2);                    // Ctrl+Right
+    EXPECT_EQ(5u, w->caret().cursor);
+    f.key(107, 0, 3);                    // Ctrl+Shift+End
+    EXPECT_EQ(5u, w->caret().anchor);
+    EXPECT_EQ(text.size(), w->caret().cursor);
+    f.key(102, 0, 2);                    // Ctrl+Home
+    EXPECT_EQ(0u, w->caret().cursor);
+    f.key(109);                          // Page Down (ten lines, with nothing to scroll)
+    EXPECT_EQ(text.find("line 10"), w->caret().cursor);
+    f.key(104);
+    EXPECT_EQ(0u, w->caret().cursor);
+    f.key(111, 0, 2);                    // Ctrl+Delete
+    EXPECT_TRUE(w->text().starts_with("0\nline 1\n"));
+    f.key(44, 0, 2);                     // Ctrl+Z
+    EXPECT_EQ(text, w->text());
+}
+
 TEST(EditorField, FoldsStayWithTheirText) {
     auto w = std::make_shared<MultilineTextInputWidget>("a\n  b\nc\n  d");
     w->setLineNumbers(true);

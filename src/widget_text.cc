@@ -226,7 +226,7 @@ public:
             std::size_t idx = indexAtX(static_cast<float>(event.value_a_));
             int clicks = countClicks(idx);
             if (clicks == 2) {          // double-click → select word; drag by word
-                auto r = edit_.wordBounds(idx);
+                auto r = masked() ? TextEditState::Range{0, edit_.text.size()} : edit_.wordBounds(idx);
                 edit_.anchor = r.begin; edit_.cursor = r.end;
                 sel_lo_ = r.begin; sel_hi_ = r.end; drag_mode_ = DragMode::Word;
             } else if (clicks >= 3) {   // triple-click → select line; drag by line
@@ -286,6 +286,8 @@ public:
             } else if (isRedoKey(ctrl, shift, kc)) {
                 if (applyRedo(history_, edit_)) commit();
                 last_kind_ = EditKind::Boundary; return true;
+            } else if (ctrl && (kc == 46 || kc == 45) && masked()) {
+                return true;                     // (a password isn't copied: anyone could paste it, to see it)
             } else if (ctrl && kc == 46) {       // Ctrl+C — copy selection (or all)
                 if (auto bus = XApplication::getBus())
                     Clipboard::setString(*bus, edit_.hasSelection() ? edit_.selectedText() : edit_.text);
@@ -301,8 +303,9 @@ public:
             } else if (ctrl && kc == 47) {       // Ctrl+V — paste (replaces selection)
                 undoCheckpoint(history_, edit_, EditKind::Boundary, last_kind_);
                 if (auto bus = XApplication::getBus())
-                    Clipboard::getString(*bus, [this](const std::string& pasted) {
-                        edit_.insert(pasted); commit();
+                    Clipboard::getString(*bus, [this, there = weak_from_this()](const std::string& pasted) {
+                        if (there.expired()) return;   // (closed meanwhile)
+                        edit_.insert(oneLine(pasted, masked())); commit();
                     });
                 return true;
             } else if (ctrl && kc == 30) {       // Ctrl+A — select all
@@ -312,6 +315,13 @@ public:
                 auto tw = std::static_pointer_cast<TextInputWidget>(widget_);
                 if (const auto& cb = tw->onSubmit()) cb(edit_.text);
                 return true;
+            } else if (ctrl && (kc == 105 || kc == 106)) {   // Ctrl+← → — by word (a password shows none)
+                edit_.setCursor(kc == 105 ? wordLeft() : wordRight(), shift);
+                last_kind_ = EditKind::Boundary; refreshField(); return true;
+            } else if (ctrl && (kc == 14 || kc == 111)) {    // Ctrl+Backspace, Ctrl+Delete — a word
+                undoCheckpoint(history_, edit_, EditKind::Boundary, last_kind_);
+                if (!edit_.hasSelection()) edit_.anchor = kc == 14 ? wordLeft() : wordRight();
+                edit_.deleteSelection(); commit(); return true;
             } else if (kc == 105) { edit_.moveLeft(shift);  last_kind_ = EditKind::Boundary; refreshField(); return true; }  // ←
             else if   (kc == 106) { edit_.moveRight(shift); last_kind_ = EditKind::Boundary; refreshField(); return true; }  // →
             else if   (kc == 102) { edit_.moveHome(shift);  last_kind_ = EditKind::Boundary; refreshField(); return true; }  // Home
@@ -394,6 +404,9 @@ private:
     }
     void sendImeDeactivate() noexcept { imeLeave(this); }
 
+    [[nodiscard]] std::size_t wordLeft() const noexcept { return masked() ? 0 : edit_.wordBefore(edit_.cursor); }
+    [[nodiscard]] std::size_t wordRight() const noexcept { return masked() ? edit_.text.size() : edit_.wordAfter(edit_.cursor); }
+
     // The rendered form of the buffer: in password mode a dot for each character, as
     // Windows has it (an asterisk sits near the top of the line, not in its middle).
     static constexpr const char* kDot = "\u2022";
@@ -443,7 +456,7 @@ private:
     // (sel_lo_..sel_hi_) to the unit under the pointer, snapping to unit bounds.
     void extendByUnit(std::size_t idx) noexcept {
         std::size_t b, e;
-        if (drag_mode_ == DragMode::Word) { auto r = edit_.wordBounds(idx); b = r.begin; e = r.end; }
+        if (drag_mode_ == DragMode::Word && !masked()) { auto r = edit_.wordBounds(idx); b = r.begin; e = r.end; }
         else { b = edit_.lineStart(idx); e = edit_.lineEnd(idx); }
         if (b >= sel_hi_)      { edit_.anchor = sel_lo_; edit_.cursor = e; }   // forward
         else if (e <= sel_lo_) { edit_.anchor = sel_hi_; edit_.cursor = b; }   // backward

@@ -22,13 +22,13 @@ inline std::size_t cpNext(const std::string& s, std::size_t i) noexcept {
     return i;
 }
 // Map a horizontal offset x (px, relative to the text's left edge) to the nearest
-// codepoint boundary in `disp`, by measuring prefixes. Clamps to [0, size].
+// character's edge in `disp`, by measuring prefixes. Clamps to [0, size].
 inline std::size_t indexFromX(const std::string& disp, float x, float fs) noexcept {
     if (x <= 0.0f || disp.empty()) return 0;
     std::size_t i = 0;
     float prev = 0.0f;
     while (i < disp.size()) {
-        std::size_t j = cpNext(disp, i);
+        std::size_t j = detail::charAfter(disp, i);
         float w = fbx::xrender::FontManager::measureText(disp.substr(0, j), fs);
         if (w >= x) return (x - prev) <= (w - x) ? i : j;   // nearer boundary wins
         prev = w; i = j;
@@ -64,6 +64,19 @@ inline std::string utf8Of(uint32_t cp) {
         s += static_cast<char>(0x80 | (cp & 0x3F));
     }
     return s;
+}
+
+// What's pasted, for a field of one line: no line breaks at its ends, a space for those
+// inside; a password without any.
+inline std::string oneLine(const std::string& pasted, bool password) {
+    const std::size_t from = pasted.find_first_not_of("\r\n");
+    if (from == std::string::npos) return {};
+    std::string out;
+    for (std::size_t i = from, to = pasted.find_last_not_of("\r\n"); i <= to; ++i) {
+        if (pasted[i] != '\r' && pasted[i] != '\n') out += pasted[i];
+        else if (!password && pasted[i - 1] != '\r' && pasted[i - 1] != '\n') out += ' ';
+    }
+    return out;
 }
 
 // Focused text fields activate the compositor IME; locale 0 means "the system

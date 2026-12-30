@@ -430,7 +430,7 @@ public:
             const bool ctrl  = (event.modifiers_ & 2);
             const bool shift = (event.modifiers_ & 1);
             const int  kc    = event.value_a_;   // Linux evdev keycode
-            if (kc != 103 && kc != 108) goal_valid_ = false;  // any non-vertical key drops the goal x
+            if (kc != 103 && kc != 108 && kc != 104 && kc != 109) goal_valid_ = false;  // any non-vertical key drops the goal x
             if (isUndoKey(ctrl, shift, kc)) {
                 if (applyUndo(history_, edit_)) commitEdit();
                 last_kind_ = EditKind::Boundary; return true;
@@ -457,7 +457,8 @@ public:
             } else if (ctrl && kc == 47) {       // Ctrl+V
                 undoCheckpoint(history_, edit_, EditKind::Boundary, last_kind_);
                 if (auto bus = XApplication::getBus())
-                    Clipboard::getString(*bus, [this](const std::string& pasted) {
+                    Clipboard::getString(*bus, [this, there = weak_from_this()](const std::string& pasted) {
+                        if (there.expired()) return;   // (closed meanwhile)
                         edit_.insert(pasted); commitEdit();
                     });
                 return true;
@@ -483,6 +484,17 @@ public:
                 edit_.insert(w->tabText());
                 commitEdit();
                 return true;
+            } else if (ctrl && (kc == 105 || kc == 106 || kc == 102 || kc == 107)) {   // by word, or to the text's start or end
+                edit_.setCursor(kc == 105 ? edit_.wordBefore(edit_.cursor) : kc == 106 ? edit_.wordAfter(edit_.cursor)
+                                : kc == 102 ? 0 : edit_.text.size(), shift);
+                last_kind_ = EditKind::Boundary; refresh(); return true;
+            } else if (ctrl && (kc == 14 || kc == 111)) {    // Ctrl+Backspace, Ctrl+Delete — a word
+                undoCheckpoint(history_, edit_, EditKind::Boundary, last_kind_);
+                kc == 14 ? edit_.deleteWordBefore() : edit_.deleteWordAfter();
+                commitEdit(); return true;
+            } else if (!ctrl && (kc == 104 || kc == 109)) {  // Page Up, Page Down
+                visualMove((kc == 104 ? -1 : 1) * pageLines(), shift);
+                last_kind_ = EditKind::Boundary; refresh(); return true;
             } else if (kc == 105) { edit_.moveLeft(shift);  last_kind_ = EditKind::Boundary; refresh(); return true; }  // ←
             else if   (kc == 106) { edit_.moveRight(shift); last_kind_ = EditKind::Boundary; refresh(); return true; }  // →
             else if   (kc == 103) { visualMove(-1, shift);  last_kind_ = EditKind::Boundary; refresh(); return true; }  // ↑
@@ -539,7 +551,7 @@ private:
         if (event.type_ != T::KeyPress || event.value_b_ == 0) return true;
         const int kc = event.value_a_;
         const bool ctrl = (event.modifiers_ & 2) != 0;
-        if (ctrl) return kc == 46 || kc == 30;                 // Ctrl+C, Ctrl+A
+        if (ctrl) return kc == 46 || kc == 30 || kc == 105 || kc == 106 || kc == 102 || kc == 107;   // Ctrl+C, Ctrl+A, and moving
         return kc == 1 || kc == 105 || kc == 106 || kc == 103 || kc == 108 || kc == 102 || kc == 107;   // ← → ↑ ↓ Home End
     }
 
@@ -1007,6 +1019,12 @@ private:
         const WrapSegment& d = segments_[static_cast<std::size_t>(tgt)];
         std::string lineText = edit_.text.substr(d.start, d.end - d.start);
         edit_.setCursor(d.start + indexFromX(lineText, goal_x_, fs_), extend);
+    }
+    // The lines a page has: what's in sight, less one to go on from.
+    [[nodiscard]] int pageLines() const noexcept {
+        const RenderScrollView* sv = scrollView();
+        const float line = linesNode().lineTop(1) - linesNode().lineTop(0);
+        return sv && line > 0.0f ? std::max(1, static_cast<int>(sv->getSize().height_ / line) - 1) : 10;
     }
     // Home/End act on the current *visual* line (soft-wrap aware).
     void visualHome(bool extend) noexcept {

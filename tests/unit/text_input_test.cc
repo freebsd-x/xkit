@@ -206,6 +206,26 @@ TEST_F(TextInputTest, SetThenAllChosenIsTypedOver) {
     EXPECT_EQ(w->text(), "abc");
 }
 
+// Ctrl+Backspace takes a word; in a password, which shows no words, all before the caret.
+TEST_F(TextInputTest, DeletesAWordButNotInAPassword) {
+    for (const bool password : {false, true}) {
+        auto w = std::make_shared<TextInputWidget>("two words");
+        w->setPasswordMode(password);
+        auto element = w->createElement();
+        element->mount(nullptr);
+        XApplication::requestFocus(element);
+        const auto press = [&](int key, uint32_t mods) {
+            shared::InputMessage m{.type_ = shared::InputEventType::KeyPress, .value_a_ = key, .value_b_ = 1};
+            m.modifiers_ = mods;
+            (void)element->handleEvent(m);
+        };
+        press(107, 0);
+        press(14, 2);
+        EXPECT_EQ(w->text(), password ? "" : "two ");
+        XApplication::requestFocus(nullptr);
+    }
+}
+
 TEST_F(TextInputTest, ShortcutExpandsOnBoundaryButNotInPasswordFields) {
     char tmpl[] = "/tmp/xkit-textrepl.XXXXXX";
     ASSERT_NE(::mkdtemp(tmpl), nullptr);
