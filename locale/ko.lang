@@ -3374,6 +3374,7 @@ Syncthing didn't answer. Is it running?=Syncthing이 응답하지 않습니다. 
 The computer wasn't woken=컴퓨터를 깨우지 못함
 Nothing could be sent. Is this computer connected to the network?=신호를 보내지 못했습니다. 이 컴퓨터가 네트워크에 연결되어 있나요?
 The computer wasn't added=컴퓨터를 추가하지 못함
+The computer wasn't removed=컴퓨터를 제거하지 못함
 It needs a name, and an address like 00:11:22:33:44:55.=이름과 00:11:22:33:44:55 같은 주소가 필요합니다.
 The backup {0} failed={0} 백업 실패
 Is the disk it goes to connected, and is there room on it?=백업할 디스크가 연결되어 있고 공간이 있나요?
