@@ -29,7 +29,7 @@ extern "C" {
 }
 
 #include "picture_scaler.h"
-#include "sound_shape.h"
+#include "xkit/sound_shape.h"
 
 namespace fbx::xkit {
 

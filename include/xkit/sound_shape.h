@@ -1,7 +1,8 @@
 #pragma once
 // A decoder's sound as it's played: any usual kind of samples, any arrangement of speakers
 // and any rate, to two channels of 16 bits at the rate asked for. By our own mixer and
-// resampler (xkit/media), in place of swresample.
+// resampler (xkit/media), in place of swresample. For those who decode with libavcodec:
+// xkit's own players, and the apps that play sound themselves.
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -26,6 +27,13 @@ public:
         if (!s->shapeFor(a.sample_fmt, a.sample_rate, a.ch_layout)) return nullptr;
         return s;
     }
+    // One that takes its kind from the first frame it's given. `quality`: how near half the
+    // lower rate the resampler keeps the sound whole (music: Best).
+    static std::unique_ptr<SoundShape> make(int rate, fbx::media::Resampler::Quality quality) noexcept {
+        auto s = std::unique_ptr<SoundShape>(new SoundShape(rate));
+        s->quality_ = quality;
+        return s;
+    }
 
     // A decoded frame, as frames of two 16-bit samples in `out` (which is emptied first). A
     // stream may change its kind as it goes (as AAC does when it turns out to be stereo).
@@ -40,6 +48,17 @@ public:
         mixer_->mix(given_, mixed_);
         timed_.clear();
         rate_->push(mixed_, timed_);
+        out.resize(timed_.size());
+        fbx::media::toS16(timed_, out.data());
+        return !out.empty();
+    }
+
+    // The end of the sound: the last of it, which the resampler kept back. False if none.
+    bool finish(std::vector<int16_t>& out) noexcept {
+        out.clear();
+        if (!rate_) return false;
+        timed_.clear();
+        rate_->finish(timed_);
         out.resize(timed_.size());
         fbx::media::toS16(timed_, out.data());
         return !out.empty();
@@ -89,7 +108,7 @@ private:
         }
         av_channel_layout_uninit(&said);
         auto mixer = std::make_unique<fbx::media::Mixer>(speakers, 2);
-        auto resampler = std::make_unique<fbx::media::Resampler>(rate, to_rate_, 2);
+        auto resampler = std::make_unique<fbx::media::Resampler>(rate, to_rate_, 2, quality_);
         if (!mixer->ok() || !resampler->ok()) return false;
         av_channel_layout_uninit(&layout_);
         if (av_channel_layout_copy(&layout_, &layout) < 0) return false;
@@ -103,6 +122,7 @@ private:
     }
 
     int to_rate_;
+    fbx::media::Resampler::Quality quality_ = fbx::media::Resampler::Quality::Good;
     int format_ = AV_SAMPLE_FMT_NONE, from_rate_ = 0;
     AVChannelLayout layout_{};
     fbx::media::Samples kind_ = fbx::media::Samples::S16;

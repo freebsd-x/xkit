@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "shared/protocol.h"
+#include "xkit/sound_shape.h"
 #include "xkit/video_decoder.h"
 #include "xkit/video_surface.h"
 
@@ -726,4 +727,35 @@ TEST(StillPictures, AGreyJpegIsItsSamples) {
     for (size_t i = 0; i < g.rgba.size(); i += 4) ASSERT_TRUE(g.rgba[i] == g.rgba[i + 1] && g.rgba[i] == g.rgba[i + 2]) << "a grey picture has a colour at " << i / 4;
     EXPECT_NEAR(mean(g, 0), 151.0, 0.1);
     EXPECT_NEAR(mean(still("still_grey.jpg", 40), 1), 151.0, 0.5);
+}
+
+// A decoder's sound shaped for playing (SoundShape), as the Music Player uses it: taking its
+// kind from the first frame, and giving the last of the sound at the end, so that what
+// comes out is as long as what went in and as loud.
+TEST(SoundShape, TheWholeOfASoundAtItsOwnLevel) {
+    const int rate = 48000, frames = rate;     // a second of a 1 kHz tone on one channel, at half strength
+    std::vector<float> in(static_cast<size_t>(frames));
+    for (int i = 0; i < frames; ++i) in[static_cast<size_t>(i)] = static_cast<float>(0.5 * std::sin(2 * 3.14159265358979 * 1000 * i / rate));
+    auto shape = xkit::SoundShape::make(44100, fbx::media::Resampler::Quality::Best);
+    ASSERT_TRUE(shape);
+    std::vector<int16_t> heard, part;
+    EXPECT_FALSE(shape->finish(part)) << "nothing yet";
+    for (int at = 0; at < frames; at += 960) {
+        AVFrame* f = av_frame_alloc();
+        f->format = AV_SAMPLE_FMT_FLT;
+        f->sample_rate = rate;
+        f->nb_samples = 960;
+        av_channel_layout_default(&f->ch_layout, 1);
+        f->data[0] = reinterpret_cast<uint8_t*>(in.data() + at);
+        f->extended_data = f->data;
+        if (shape->convert(*f, part)) heard.insert(heard.end(), part.begin(), part.end());
+        f->data[0] = nullptr;
+        av_frame_free(&f);
+    }
+    if (shape->finish(part)) heard.insert(heard.end(), part.begin(), part.end());
+    ASSERT_EQ(heard.size(), 44100u * 2) << "a second, on two channels";
+    double sum = 0;
+    for (size_t i = 0; i < heard.size(); i += 2) { ASSERT_EQ(heard[i], heard[i + 1]); sum += static_cast<double>(heard[i]) * heard[i]; }
+    EXPECT_NEAR(std::sqrt(sum / 44100) / 32768, 0.5 / std::sqrt(2.0), 0.002) << "one channel on both sides, as loud as it was";
+    EXPECT_GT(std::abs(heard[heard.size() - 20]), 300) << "the tone runs to the end";
 }
