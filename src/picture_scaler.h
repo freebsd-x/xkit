@@ -81,7 +81,9 @@ inline bool planesToRgba(const AVFrame& f, bool video, fbx::media::Planes& p) no
     }
     // (The "J" formats are the plain ones with the whole range: the old way to say it.)
     const bool j = f.format == AV_PIX_FMT_YUVJ420P || f.format == AV_PIX_FMT_YUVJ422P || f.format == AV_PIX_FMT_YUVJ444P;
-    p.full_range = j || f.color_range == AVCOL_RANGE_JPEG;
+    // (A grey still picture that doesn't say is a JPEG of one plane, whose samples are the
+    // whole range; a video that doesn't say has the narrower one.)
+    p.full_range = j || f.color_range == AVCOL_RANGE_JPEG || (grey && !video && f.color_range == AVCOL_RANGE_UNSPECIFIED);
     p.y = f.data[0];
     p.u = grey ? nullptr : f.data[1];
     p.v = grey ? nullptr : f.data[2];
@@ -101,11 +103,15 @@ inline bool planesToRgba(const AVFrame& f, bool video, fbx::media::Planes& p) no
 // size are still swscale's). Weighed between neighbours, as swscale was asked to.
 class PlaneScaler {
 public:
-    bool scale(const fbx::media::Planes& in, int to_w, int to_h, fbx::media::Planes& out) noexcept {
+    // `whole_chroma`: the colour planes come out at the picture's new size, not at a half of
+    // it again. For a still picture made small, which else has only a half of the colour its
+    // size could show (a video's frames, which are many, keep to the cheaper way).
+    bool scale(const fbx::media::Planes& in, int to_w, int to_h, fbx::media::Planes& out, bool whole_chroma = false) noexcept {
         if (in.bits != 8 || to_w <= 0 || to_h <= 0) return false;
         const bool grey = !in.u || !in.v;
-        const int cw = (in.w + in.sx) >> in.sx, ch = (in.h + in.sy) >> in.sy, to_cw = (to_w + in.sx) >> in.sx, to_ch = (to_h + in.sy) >> in.sy;
-        const Kind kind{in.w, in.h, in.sx, in.sy, to_w, to_h, grey};
+        const int to_sx = whole_chroma ? 0 : in.sx, to_sy = whole_chroma ? 0 : in.sy;
+        const int cw = (in.w + in.sx) >> in.sx, ch = (in.h + in.sy) >> in.sy, to_cw = (to_w + to_sx) >> to_sx, to_ch = (to_h + to_sy) >> to_sy;
+        const Kind kind{in.w, in.h, in.sx, in.sy, to_w, to_h, grey, whole_chroma};
         if (!luma_ || kind != kind_) {
             using fbx::media::Scaler;
             auto luma = std::make_unique<Scaler>(in.w, in.h, to_w, to_h, 1, Scaler::Filter::Linear);
@@ -131,13 +137,15 @@ public:
         out.c_stride = to_cw;
         out.w = to_w;
         out.h = to_h;
+        out.sx = to_sx;
+        out.sy = to_sy;
         return true;
     }
 
 private:
     struct Kind {
         int w = 0, h = 0, sx = 0, sy = 0, to_w = 0, to_h = 0;
-        bool grey = false;
+        bool grey = false, whole_chroma = false;
         bool operator==(const Kind&) const = default;
     };
     Kind kind_;

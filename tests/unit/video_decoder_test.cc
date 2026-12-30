@@ -2,6 +2,7 @@
 // and its pictures kept in time with what's played. The mixer is played here by a thread
 // that moves the ring's played count on at 44100 Hz, as the audio service does.
 
+#include <xkit/media_file.h>
 #include <array>
 #include <gtest/gtest.h>
 
@@ -649,4 +650,80 @@ TEST(VideoSurface, PicturesAtTheViewsSizeInTheirOwnColours) {
         if (std::string(c.name) == "green_wide.mp4") { EXPECT_NEAR(ours[at], 27, 1); EXPECT_NEAR(ours[at + 1], 157, 1); EXPECT_NEAR(ours[at + 2], 57, 1); }
         EXPECT_EQ(ours[at + 3], 255) << c.name;
     }
+}
+
+// Still pictures (a JPEG, a video's first frame) come to pixels by our own scaler and colour
+// conversion too: decodeImageFd.
+namespace {
+struct Still { std::vector<uint8_t> rgba; uint32_t w = 0, h = 0; };
+Still still(const char* name, uint32_t max_dim, bool swscale = false) {
+    Still s;
+    const int fd = ::open((std::string(XKIT_TEST_DATA "/") + name).c_str(), O_RDONLY | O_CLOEXEC);
+    std::string error;
+    xkit::VideoDecoder::swscale_only = swscale;
+    const bool ok = fd >= 0 && xkit::decodeImageFd(fd, name, s.rgba, s.w, s.h, error, max_dim);
+    xkit::VideoDecoder::swscale_only = false;
+    if (fd >= 0) ::close(fd);
+    EXPECT_TRUE(ok) << name << ": " << error;
+    EXPECT_EQ(s.rgba.size(), size_t{s.w} * s.h * 4) << name;
+    return s;
+}
+// The mean of one of a picture's colours (0 to 2), or how many of its pixels aren't opaque (3).
+double mean(const Still& s, size_t channel) {
+    double sum = 0;
+    for (size_t i = channel; i < s.rgba.size(); i += 4) sum += channel == 3 ? s.rgba[i] != 255 : s.rgba[i];
+    return channel == 3 ? sum : sum / (static_cast<double>(s.rgba.size()) / 4);
+}
+}  // namespace
+
+// One colour all over: Y 109, Cb 99, Cr 71 in the file, which as JPEG has it (BT.601, the
+// whole range) is (29, 160, 58). At its own size and made small, every pixel of it.
+TEST(StillPictures, AFlatJpegIsItsOwnColourAtEverySize) {
+    for (const uint32_t max_dim : {4096u, 64u, 20u, 3u}) {
+        const Still s = still("still_flat.jpg", max_dim);
+        ASSERT_EQ(s.w, std::min(96u, max_dim)) << max_dim;
+        ASSERT_EQ(s.h, std::max(1u, static_cast<uint32_t>(64 * std::min(1.0, max_dim / 96.0)))) << max_dim;
+        for (size_t i = 0; i < s.rgba.size(); i += 4) {
+            ASSERT_NEAR(s.rgba[i], 29, 1) << max_dim << " at " << i / 4;
+            ASSERT_NEAR(s.rgba[i + 1], 160, 1) << max_dim << " at " << i / 4;
+            ASSERT_NEAR(s.rgba[i + 2], 58, 1) << max_dim << " at " << i / 4;
+            ASSERT_EQ(s.rgba[i + 3], 255) << max_dim << " at " << i / 4;
+        }
+    }
+}
+
+// A picture made small is as bright as it was, colour by colour (swscale's small ones came
+// out darker, the more so the smaller), and it's near what swscale made of it.
+TEST(StillPictures, MadeSmallTheyKeepTheirBrightness) {
+    for (const char* name : {"still_detail.jpg", "still_grey.jpg", "green_wide.mp4", "tone.mp4"}) {
+        const Still whole = still(name, 8192);
+        const Still theirs = still(name, 8192, true);
+        ASSERT_EQ(whole.rgba.size(), theirs.rgba.size()) << name;
+        for (size_t c = 0; c < 3; ++c) EXPECT_NEAR(mean(whole, c), mean(theirs, c), 2.5) << name << ", colour " << c;
+        EXPECT_EQ(mean(whole, 3), 0) << name;
+        for (const uint32_t max_dim : {200u, 97u, 40u, 16u}) {
+            const Still small = still(name, max_dim);
+            ASSERT_NEAR(std::max(small.w, small.h), std::min(max_dim, std::max(whole.w, whole.h)), 1) << name;   // (a size is rounded down)
+            for (size_t c = 0; c < 3; ++c) EXPECT_NEAR(mean(small, c), mean(whole, c), 1.0) << name << " at " << max_dim << ", colour " << c;
+            EXPECT_EQ(mean(small, 3), 0) << name << " at " << max_dim;
+        }
+    }
+}
+
+// A picture 34 across, whose last two columns swscale left unwritten: every pixel is there.
+TEST(StillPictures, ASmallPicturesEdgeIsDrawn) {
+    const Still s = still("still_34.jpg", 4096);
+    ASSERT_EQ(s.w, 34u);
+    ASSERT_EQ(s.h, 34u);
+    EXPECT_EQ(mean(s, 3), 0);
+}
+
+// A JPEG of one plane is grey all over, and as light as its samples are (their mean is
+// 151.0; taken for a video's narrower range it came out at 157).
+TEST(StillPictures, AGreyJpegIsItsSamples) {
+    const Still g = still("still_grey.jpg", 4096);
+    ASSERT_EQ(g.w, 160u);
+    for (size_t i = 0; i < g.rgba.size(); i += 4) ASSERT_TRUE(g.rgba[i] == g.rgba[i + 1] && g.rgba[i] == g.rgba[i + 2]) << "a grey picture has a colour at " << i / 4;
+    EXPECT_NEAR(mean(g, 0), 151.0, 0.1);
+    EXPECT_NEAR(mean(still("still_grey.jpg", 40), 1), 151.0, 0.5);
 }

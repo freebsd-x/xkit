@@ -7,6 +7,7 @@ extern "C" {
 #include <libswscale/swscale.h>
 }
 
+#include "xkit/video_decoder.h"
 #include "picture_scaler.h"
 
 #include <algorithm>
@@ -104,20 +105,33 @@ static bool takePicture(const AVFrame* frame, uint32_t& width, uint32_t& height,
     width  = std::max(1u, static_cast<uint32_t>(src_w * scale));
     height = std::max(1u, static_cast<uint32_t>(src_h * scale));
 
-    SwsContext* sws = scalerToRgba(PictureKind::of(*frame), static_cast<int>(width), static_cast<int>(height), false);
-    if (!sws) { error = "unsupported pixel format"; return false; }
+    std::vector<uint8_t> rgba;
+    const size_t image_bytes = static_cast<size_t>(width) * height * 4;
+    // Our own scaling and colour conversion (xkit/media) where the picture is of a usual kind:
+    // JPEG's and video's Y'CbCr in planes of 8 bits (or deeper, at its own size). swscale's
+    // otherwise: with transparency, RGB, a palette.
     // Room past the image: swscale's vector loops may write beyond a line's end, and
     // its last line's overrun went into whatever the heap had next (a page's script
     // values, overwritten by a row of a 34-pixel avatar: tistory.com's crashes).
-    std::vector<uint8_t> rgba;
-    const size_t image_bytes = static_cast<size_t>(width) * height * 4;
     rgba.assign(image_bytes + scalerRoom(width), 0);
-    uint8_t* dst[4] = {rgba.data(), nullptr, nullptr, nullptr};
-    int dst_stride[4] = {static_cast<int>(width * 4), 0, 0, 0};
-    const int rows = sws_scale(sws, frame->data, frame->linesize, 0, static_cast<int>(src_h), dst, dst_stride);
-    sws_freeContext(sws);
+    fbx::media::Planes planes, sized;
+    fbx::media::ToBgra colours;
+    PlaneScaler resize;
+    bool ours = !VideoDecoder::swscale_only && planesToRgba(*frame, false, planes);
+    if (ours && (width != src_w || height != src_h)) {
+        ours = resize.scale(planes, static_cast<int>(width), static_cast<int>(height), sized, true);
+        planes = sized;
+    }
+    if (!(ours && colours.convert(planes, rgba.data(), static_cast<int>(width * 4)))) {
+        SwsContext* sws = scalerToRgba(PictureKind::of(*frame), static_cast<int>(width), static_cast<int>(height), false);
+        if (!sws) { error = "unsupported pixel format"; return false; }
+        uint8_t* dst[4] = {rgba.data(), nullptr, nullptr, nullptr};
+        int dst_stride[4] = {static_cast<int>(width * 4), 0, 0, 0};
+        const int rows = sws_scale(sws, frame->data, frame->linesize, 0, static_cast<int>(src_h), dst, dst_stride);
+        sws_freeContext(sws);
+        if (rows <= 0) { error = "unsupported pixel format"; return false; }
+    }
     rgba.resize(image_bytes);
-    if (rows <= 0) { error = "unsupported pixel format"; return false; }
     if (const AVFrameSideData* side = av_frame_get_side_data(frame, AV_FRAME_DATA_DISPLAYMATRIX); side && side->size >= 9 * sizeof(int32_t))
         if (applyDisplayMatrix(reinterpret_cast<const int32_t*>(side->data), rgba, width, height)) std::swap(whole[0], whole[1]);
     const int64_t ticks = frame->duration;
