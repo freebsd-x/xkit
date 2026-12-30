@@ -24,6 +24,8 @@ namespace fbx::xkit {
 class VideoDecoder {
 public:
     static constexpr uint32_t kMaxWidth = 1920;
+    // For the tests: every picture by swscale, to hold our own colour conversion against.
+    static inline std::atomic<bool> swscale_only{false};
 
     VideoDecoder() noexcept;
     ~VideoDecoder() noexcept;

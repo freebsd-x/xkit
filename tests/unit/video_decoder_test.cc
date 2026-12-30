@@ -543,3 +543,43 @@ TEST(VideoDecoder, AVideosColoursAreItsOwn) {
         EXPECT_NEAR(p[at + 2], 60, 4) << name;
     }
 }
+
+// Pictures by our own colour conversion (xkit/media) are the ones swscale gave: the same
+// size and the same colours. Value for value only where the picture is flat: where one
+// colour meets another ours spreads the coarser colour planes from where their samples sit
+// and swscale takes the nearest, so there each of red, green and blue is held as a whole.
+// (That ours is the exact one, to a step, is media/colour_test's to show.)
+TEST(VideoDecoder, OurColourConversionGivesSwscalesPictures) {
+    for (const char* name : {"tone.mp4", "frags.mp4", "video_only.mp4", "tracks.mkv", "green_hd.mp4", "green_hd_unsaid.mp4", "green_small.mp4"}) {
+        xkit::VideoDecoder::swscale_only = true;
+        const std::vector<uint8_t> theirs = firstPicture(name, {});
+        xkit::VideoDecoder::swscale_only = false;
+        const std::vector<uint8_t> ours = firstPicture(name, {});
+        ASSERT_FALSE(ours.empty()) << name;
+        ASSERT_EQ(ours.size(), theirs.size()) << name;
+        const bool flat = std::string(name).starts_with("green");
+        double sum[4] = {};
+        for (size_t i = 0; i < ours.size(); ++i) {
+            const int d = static_cast<int>(ours[i]) - static_cast<int>(theirs[i]);
+            sum[i % 4] += d;
+            if (flat && std::abs(d) > 4) { ADD_FAILURE() << name << ": value " << i << " is " << int{ours[i]} << ", swscale's " << int{theirs[i]}; break; }
+            if (i % 4 == 3 && ours[i] != 255) { ADD_FAILURE() << name << ": not opaque at " << i; break; }
+        }
+        // (swscale's own colours are a step or two darker than the exact ones: see below.)
+        for (double& c : sum) EXPECT_LT(std::abs(c / (static_cast<double>(ours.size()) / 4)), 3.0) << name;
+    }
+}
+
+// And they are the exact ones, to a step: the green clips' samples (Y, Cb, Cr: 123, 97, 75
+// as BT.709; 110, 103, 78 as BT.601) by the standards' own numbers are 29.6, 159.4, 59.1 and
+// 29.7, 159.9, 59.0.
+TEST(VideoDecoder, AVideosColoursAreExactToAStep) {
+    for (const char* name : {"green_hd.mp4", "green_hd_unsaid.mp4", "green_small.mp4"}) {
+        const std::vector<uint8_t> p = firstPicture(name, {});
+        ASSERT_GE(p.size(), 4u) << name;
+        const size_t at = p.size() / 8 * 4;
+        EXPECT_NEAR(p[at], 30, 1) << name;
+        EXPECT_NEAR(p[at + 1], 160, 1) << name;
+        EXPECT_NEAR(p[at + 2], 59, 1) << name;
+    }
+}

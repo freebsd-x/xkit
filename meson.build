@@ -156,6 +156,7 @@ if gtest_dep.found()
   foreach t : [
     ['files',       [dependency('libcrypto')]],
     ['mp3_frames',  []],
+    ['mix',         []],
     ['write',       []],
     ['resample',    []],
     ['scale',       []],

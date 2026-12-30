@@ -25,11 +25,11 @@ extern "C" {
 #include <libavutil/encryption_info.h>
 #include <libavutil/imgutils.h>
 #include <libavutil/opt.h>
-#include <libswresample/swresample.h>
 #include <libswscale/swscale.h>
 }
 
 #include "picture_scaler.h"
+#include "sound_shape.h"
 
 namespace fbx::xkit {
 
@@ -113,6 +113,7 @@ struct VideoDecoder::Ff {
     SwsContext* sws = nullptr;
     PictureKind sws_from;                     // what it was made to scale from
     uint32_t out_w = 0, out_h = 0;            // and to
+    fbx::media::ToBgra colours;               // (ours, when the size stays)
     AVStream* st = nullptr;
     // The scaler for pictures of this size, format and colours (made again when they change):
     // shown at their sample aspect ratio, no wider than kMaxWidth.
@@ -145,7 +146,7 @@ struct VideoDecoder::Ff {
     // Its sound, if it has any: decoded and made 44100 Hz stereo 16-bit.
     int aud_stream = -1;
     AVCodecContext* aud = nullptr;
-    SwrContext* swr = nullptr;
+    std::unique_ptr<SoundShape> shape;        // (the sound decoded, to what's played)
     AVFrame* aud_frame = nullptr;
     double aud_tb = 0;
     AVCodecContext* sub = nullptr;   // of sub_stream
@@ -180,7 +181,6 @@ struct VideoDecoder::Ff {
     double start = 0;   // the stream's first timestamp, which is 0 to a page
     bool streaming = false;   // still coming: no size, no seeking (see open())
     ~Ff() {
-        if (swr) swr_free(&swr);
         if (aud_frame) av_frame_free(&aud_frame);
         if (aud) avcodec_free_context(&aud);
         if (sub) avcodec_free_context(&sub);
@@ -290,11 +290,9 @@ void VideoDecoder::silenceAhead() noexcept {
 void VideoDecoder::writeAudio() noexcept {
     Ff& f = *ff_;
     if (!ring_.load() || !audio_clock_) return;
-    const int max_out = swr_get_out_samples(f.swr, f.aud_frame->nb_samples);
-    if (max_out <= 0) return;
-    std::vector<int16_t> pcm(static_cast<size_t>(max_out) * 2);
-    uint8_t* out[] = {reinterpret_cast<uint8_t*>(pcm.data())};
-    const int got = swr_convert(f.swr, out, max_out, const_cast<const uint8_t**>(f.aud_frame->extended_data), f.aud_frame->nb_samples);
+    std::vector<int16_t> pcm;
+    if (!f.shape || !f.shape->convert(*f.aud_frame, pcm)) return;
+    const int got = static_cast<int>(pcm.size() / 2);
     if (got <= 0) return;
     const int64_t ts = f.aud_frame->best_effort_timestamp;
     if (ts == AV_NOPTS_VALUE) return;
@@ -337,16 +335,13 @@ bool openSound(Ff& f, AVFormatContext* fmt, int as, const AVCodec* acodec) {
         avcodec_free_context(&a);
         return false;
     }
-    AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
-    SwrContext* swr = nullptr;
-    if (swr_alloc_set_opts2(&swr, &stereo, AV_SAMPLE_FMT_S16, kRate, &a->ch_layout, a->sample_fmt, a->sample_rate, 0, nullptr) < 0 || !swr ||
-        swr_init(swr) < 0) {
-        if (swr) swr_free(&swr);
+    auto shape = SoundShape::make(*a, kRate);
+    if (!shape) {
         avcodec_free_context(&a);
         return false;
     }
     f.aud = a;
-    f.swr = swr;
+    f.shape = std::move(shape);
     f.aud_stream = as;
     f.aud_tb = av_q2d(fmt->streams[as]->time_base);
     f.aud_frame = av_frame_alloc();
@@ -591,17 +586,13 @@ bool VideoDecoder::openWith(Source read, int64_t total, const std::string& name)
     if (as >= 0 && acodec) {
         AVCodecContext* a = avcodec_alloc_context3(acodec);
         if (a && avcodec_parameters_to_context(a, ff->fmt->streams[as]->codecpar) >= 0 && avcodec_open2(a, acodec, nullptr) >= 0) {
-            AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
-            SwrContext* swr = nullptr;
-            if (swr_alloc_set_opts2(&swr, &stereo, AV_SAMPLE_FMT_S16, kRate, &a->ch_layout, a->sample_fmt, a->sample_rate, 0, nullptr) >= 0 && swr && swr_init(swr) >= 0) {
+            if (auto shape = SoundShape::make(*a, kRate)) {
                 ff->aud = a;
-                ff->swr = swr;
+                ff->shape = std::move(shape);
                 ff->aud_stream = as;
                 ff->aud_tb = av_q2d(ff->fmt->streams[as]->time_base);
                 ff->aud_frame = av_frame_alloc();
                 a = nullptr;
-            } else if (swr) {
-                swr_free(&swr);
             }
         }
         if (a) avcodec_free_context(&a);
@@ -712,16 +703,15 @@ void VideoDecoder::changeAudio(int stream) noexcept {
     const AVCodec* codec = par->codec_type == AVMEDIA_TYPE_AUDIO ? avcodec_find_decoder(par->codec_id) : nullptr;
     if (!codec) return;
     AVCodecContext* old = std::exchange(f.aud, nullptr);
-    SwrContext* old_swr = std::exchange(f.swr, nullptr);
+    std::unique_ptr<SoundShape> old_shape = std::move(f.shape);
     AVFrame* old_frame = std::exchange(f.aud_frame, nullptr);
     if (!openSound(f, f.fmt, stream, codec)) {   // (stays with the one it has)
         f.aud = old;
-        f.swr = old_swr;
+        f.shape = std::move(old_shape);
         f.aud_frame = old_frame;
         return;
     }
     if (old_frame) av_frame_free(&old_frame);
-    if (old_swr) swr_free(&old_swr);
     if (old) avcodec_free_context(&old);
     audio_track_ = stream;
     resync_ = true;
@@ -822,7 +812,11 @@ void VideoDecoder::publish(double at) noexcept {
     std::vector<uint8_t> out(bytes + scalerRoom(f.out_w));
     uint8_t* dst[4] = {out.data(), nullptr, nullptr, nullptr};
     const int stride[4] = {static_cast<int>(f.out_w * 4), 0, 0, 0};
-    sws_scale(f.sws, f.frame->data, f.frame->linesize, 0, f.frame->height, dst, stride);
+    // Our own conversion where the picture keeps its size and is of a usual kind; swscale's otherwise.
+    fbx::media::Planes planes;
+    const bool same = f.out_w == static_cast<uint32_t>(f.frame->width) && f.out_h == static_cast<uint32_t>(f.frame->height);
+    if (!(same && !swscale_only && planesToRgba(*f.frame, true, planes) && f.colours.convert(planes, out.data(), stride[0])))
+        sws_scale(f.sws, f.frame->data, f.frame->linesize, 0, f.frame->height, dst, stride);
     out.resize(bytes);
     uint32_t w = f.out_w, h = f.out_h;
     if (f.turned) (void)applyDisplayMatrix(f.matrix, out, w, h);
@@ -872,7 +866,7 @@ void VideoDecoder::run() noexcept {
                     if (Source sound = seek_audio_(to)) {
                         f.ain.reset();
                         if (f.aud) avcodec_free_context(&f.aud);
-                        if (f.swr) swr_free(&f.swr);
+                        f.shape.reset();
                         if (f.aud_frame) av_frame_free(&f.aud_frame);
                         openAudioApart(f, std::move(sound));
                     }

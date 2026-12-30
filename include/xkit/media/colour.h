@@ -30,18 +30,23 @@ struct Planes {
     int bits = 8;                               // above 8: samples are 16-bit, this machine's order
     Matrix matrix = Matrix::Bt709;
     bool full_range = false;
+    bool red_first = false;                     // RGBA out, not BGRA
 };
 
 class ToBgra {
 public:
     // `to` gets h rows of w*4 bytes, `stride` apart. False if what's asked can't be.
-    bool convert(const Planes& p, uint8_t* to, ptrdiff_t stride) {
+    bool convert(const Planes& given, uint8_t* to, ptrdiff_t stride) {
+        // (Red first: blue's place gets what red's would, which is the same sum with the two colour planes and their numbers changed over.)
+        Planes p = given;
+        if (p.red_first) std::swap(p.u, p.v);
         if (!p.y || p.w <= 0 || p.h <= 0 || p.w > 16384 || p.h > 16384 || p.bits < 8 || p.bits > 16 || p.sx < 0 || p.sx > 1 || p.sy < 0 || p.sy > 1) return false;
         const bool grey = !p.u || !p.v;
         const int cw = (p.w + p.sx) >> p.sx, ch = (p.h + p.sy) >> p.sy;
         // The standard's numbers as whole numbers, for samples of this depth.
-        const double kr = p.matrix == Matrix::Bt601 ? 0.299 : p.matrix == Matrix::Bt709 ? 0.2126 : 0.2627;
-        const double kb = p.matrix == Matrix::Bt601 ? 0.114 : p.matrix == Matrix::Bt709 ? 0.0722 : 0.0593;
+        double kr = p.matrix == Matrix::Bt601 ? 0.299 : p.matrix == Matrix::Bt709 ? 0.2126 : 0.2627;
+        double kb = p.matrix == Matrix::Bt601 ? 0.114 : p.matrix == Matrix::Bt709 ? 0.0722 : 0.0593;
+        if (p.red_first) std::swap(kr, kb);
         const double kg = 1 - kr - kb, top = static_cast<double>((1 << p.bits) - 1), unit = static_cast<double>(1 << (p.bits - 8));
         const double y_span = p.full_range ? top : 219 * unit, c_span = p.full_range ? top : 224 * unit;
         const int y_off = p.full_range ? 0 : 16 << (p.bits - 8), c_mid = 1 << (p.bits - 1);
@@ -136,6 +141,40 @@ private:
             const int16_t* __restrict ur = u16_.data();
             const int16_t* __restrict vr = v16_.data();
             int x = 0;
+            // Samples of 8 bits (nearly all video) by 16-bit steps, twice as many at once: each product keeps
+            // 4 bits after the point, so the sum is within an eighth of the exact one before it's rounded.
+            if constexpr (sizeof(S) == 1) {
+                const auto k16 = [](int32_t v) { return static_cast<int16_t>(v); };
+#if defined(__SSE2__)
+                if (!plain_only) {
+                    const __m128i zero = _mm_setzero_si128(), off = _mm_set1_epi16(static_cast<int16_t>(y_off)), round = _mm_set1_epi16(9), ones = _mm_set1_epi8(static_cast<char>(0xFF));
+                    const __m128i kY = _mm_set1_epi16(k16(ky)), kRV = _mm_set1_epi16(k16(rv)), kBU = _mm_set1_epi16(k16(bu)), kGU = _mm_set1_epi16(k16(gu)), kGV = _mm_set1_epi16(k16(gv));
+                    for (; x + 8 <= w; x += 8) {
+                        const __m128i y16 = _mm_slli_epi16(_mm_sub_epi16(eight(yr + x, zero), off), 7);
+                        const __m128i u = _mm_slli_epi16(_mm_loadu_si128(reinterpret_cast<const __m128i*>(ur + x)), 4), v = _mm_slli_epi16(_mm_loadu_si128(reinterpret_cast<const __m128i*>(vr + x)), 4);
+                        const __m128i luma = _mm_add_epi16(_mm_mulhi_epi16(y16, kY), round);
+                        const __m128i r = _mm_srai_epi16(_mm_add_epi16(luma, _mm_mulhi_epi16(v, kRV)), 4);
+                        const __m128i g = _mm_srai_epi16(_mm_add_epi16(luma, _mm_add_epi16(_mm_mulhi_epi16(u, kGU), _mm_mulhi_epi16(v, kGV))), 4);
+                        const __m128i b = _mm_srai_epi16(_mm_add_epi16(luma, _mm_mulhi_epi16(u, kBU)), 4);
+                        const __m128i r8 = _mm_packus_epi16(r, zero), g8 = _mm_packus_epi16(g, zero), b8 = _mm_packus_epi16(b, zero);
+                        const __m128i bg = _mm_unpacklo_epi8(b8, g8), ra = _mm_unpacklo_epi8(r8, ones);
+                        _mm_storeu_si128(reinterpret_cast<__m128i*>(o + 4 * x), _mm_unpacklo_epi16(bg, ra));
+                        _mm_storeu_si128(reinterpret_cast<__m128i*>(o + 4 * x + 16), _mm_unpackhi_epi16(bg, ra));
+                    }
+                }
+#endif
+                for (; x < w; ++x) {
+                    const auto high = [](int32_t a, int32_t by) { return (a * by) >> 16; };
+                    const int32_t luma = high((static_cast<int32_t>(yr[x]) - y_off) * 128, k16(ky)) + 9;
+                    const int32_t u = ur[x] * 16, v = vr[x] * 16;
+                    const int32_t r = (luma + high(v, k16(rv))) >> 4, g = (luma + high(u, k16(gu)) + high(v, k16(gv))) >> 4, b = (luma + high(u, k16(bu))) >> 4;
+                    o[4 * x] = static_cast<uint8_t>(std::clamp(b, 0, 255));
+                    o[4 * x + 1] = static_cast<uint8_t>(std::clamp(g, 0, 255));
+                    o[4 * x + 2] = static_cast<uint8_t>(std::clamp(r, 0, 255));
+                    o[4 * x + 3] = 255;
+                }
+                continue;
+            }
 #if defined(__SSE2__)
             if (!plain_only) {
                 const __m128i zero = _mm_setzero_si128(), off = _mm_set1_epi16(static_cast<int16_t>(y_off));
