@@ -14,6 +14,7 @@ extern "C" {
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
+#include <exception>
 #include <functional>
 #include <memory>
 #include <new>
@@ -271,8 +272,9 @@ bool applyDisplayMatrix(const int32_t* m, std::vector<uint8_t>& rgba, uint32_t& 
     return turns;
 }
 
-bool decodeSound(std::string_view bytes, int rate, std::vector<std::vector<float>>& channels, std::string& error) noexcept {
-    channels.clear();
+static bool decodeSoundInto(std::string_view bytes, int rate, std::vector<std::vector<float>>& channels, std::string& error) {
+    if (rate < 3000 || rate > 768000) { error = "not a rate for sound"; return false; }
+    if (bytes.size() > kMostSoundBytes) { error = "too large"; return false; }
     AVFormatContext* fmt = openReader(Reader{-1, 0, bytes}, {});
     if (!fmt) { error = "not a readable sound"; return false; }
     struct Done {
@@ -299,14 +301,13 @@ bool decodeSound(std::string_view bytes, int rate, std::vector<std::vector<float
     const bool one = done.codec->ch_layout.nb_channels == 1;
     channels.resize(one ? 1 : 2);
     const auto shape = SoundShape::make(rate, fbx::media::Resampler::Quality::Best);
-    const size_t most = static_cast<size_t>(rate) * 3600;
     std::vector<int16_t> pcm;
     const auto take = [&] {
         for (size_t i = 0; i + 1 < pcm.size(); i += 2)
             for (size_t c = 0; c < channels.size(); ++c) channels[c].push_back(static_cast<float>(pcm[i + c]) / 32768.0f);
     };
     bool flushed = false;
-    while (channels[0].size() < most) {
+    while (channels[0].size() * channels.size() <= kMostSoundSamples) {
         const int rc = avcodec_receive_frame(done.codec, done.frame);
         if (rc == 0) {
             if (shape->convert(*done.frame, pcm)) take();
@@ -321,6 +322,11 @@ bool decodeSound(std::string_view bytes, int rate, std::vector<std::vector<float
         if (done.packet->stream_index == stream) avcodec_send_packet(done.codec, done.packet);   // (one that's damaged is passed over)
         av_packet_unref(done.packet);
     }
+    if (channels[0].size() * channels.size() > kMostSoundSamples) {
+        channels = {};
+        error = "too long";
+        return false;
+    }
     if (shape->finish(pcm)) take();
     if (channels[0].empty()) {
         channels.clear();
@@ -328,6 +334,17 @@ bool decodeSound(std::string_view bytes, int rate, std::vector<std::vector<float
         return false;
     }
     return true;
+}
+
+bool decodeSound(std::string_view bytes, int rate, std::vector<std::vector<float>>& channels, std::string& error) noexcept {
+    channels.clear();
+    try {
+        return decodeSoundInto(bytes, rate, channels, error);
+    } catch (const std::exception&) {   // (bad_alloc, length_error)
+    }
+    channels = {};
+    error = "out of memory";   // (short enough to need none itself)
+    return false;
 }
 
 bool readAllFd(int fd, std::string& out, size_t max_bytes) noexcept {

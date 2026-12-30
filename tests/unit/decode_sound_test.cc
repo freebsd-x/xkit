@@ -47,6 +47,26 @@ TEST(DecodeSound, OneSpeakerAtAnotherRate) {
     EXPECT_NEAR(0.5, top, 0.01);
 }
 
+// A small file that comes to more than there's room for: refused, and nothing of it kept.
+TEST(DecodeSound, TooLong) {
+    std::vector<std::vector<float>> got;
+    std::string error;
+    EXPECT_FALSE(fbx::xkit::decodeSound(wav(3000, 1, 3000 * 140), 768000, got, error));   // (140 s: 107 million)
+    EXPECT_EQ("too long", error);
+    EXPECT_TRUE(got.empty());
+}
+
+TEST(DecodeSound, RatesOnlyForSound) {
+    std::vector<std::vector<float>> got;
+    std::string error;
+    for (const int rate : {0, -44100, 2999, 768001, 2147483647}) {
+        error.clear();
+        EXPECT_FALSE(fbx::xkit::decodeSound(wav(44100, 1, 1000), rate, got, error)) << rate;
+        EXPECT_EQ("not a rate for sound", error);
+    }
+    EXPECT_TRUE(fbx::xkit::decodeSound(wav(44100, 1, 1000), 3000, got, error)) << error;
+}
+
 TEST(DecodeSound, WhatIsntSound) {
     std::vector<std::vector<float>> got;
     std::string error;

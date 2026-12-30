@@ -43,7 +43,11 @@ bool applyDisplayMatrix(const int32_t* matrix, std::vector<uint8_t>& rgba, uint3
 
 // A sound file's bytes, all of it as samples at `rate` a second, each speaker's by itself
 // (one, or left and right: more are mixed to those). Anything FFmpeg reads: MP3, AAC, Ogg,
-// WAV, FLAC and so on. An hour at most. On failure, false, and why in `error`.
+// WAV, FLAC and so on. On failure, false, and why in `error`: also for more than
+// kMostSoundBytes, or what comes to more than kMostSoundSamples, all speakers together (some
+// 19 minutes in stereo at 44100: 400 MB), as anybody's file may be given; for a rate outside
+// 3000 to 768000; and with no memory for it.
+constexpr size_t kMostSoundBytes = 256u << 20, kMostSoundSamples = 100'000'000;
 [[nodiscard]] bool decodeSound(std::string_view bytes, int rate, std::vector<std::vector<float>>& channels, std::string& error) noexcept;
 
 // The whole file; false on a read error. Stops at max_bytes and fails.
