@@ -415,6 +415,7 @@ namespace {
 // went up through zero in a second, and the subtitles that came.
 struct Heard {
     double seconds = 0, pitch = 0;
+    size_t heard = 0;       // samples of one side that weren't silence
     std::vector<std::string> lines;
 };
 Heard playTracks(double rate, int track) {
@@ -455,6 +456,7 @@ Heard playTracks(double rate, int track) {
         std::this_thread::sleep_for(std::chrono::milliseconds(3));
     }
     h.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    h.heard = all.size();
     // The pitch by the usual distance from one upward crossing to the next, not by counting
     // them: where the reader here runs late (a loaded machine), what it took is spliced, and
     // each splice can add a crossing (CI heard 473 Hz for 440).
@@ -492,7 +494,11 @@ TEST(VideoDecoder, AnotherSoundTrackAndTheSubtitles) {
 
 TEST(VideoDecoder, FasterSoundsAsHighAsBefore) {
     const Heard h = playTracks(2.0, 0);
-    EXPECT_LT(h.seconds, 1.7);
+    // Twice as fast is half as much sound: the clip's two seconds are 90,000 samples a side at
+    // its own speed. (Not by the clock: on a machine with too much to do, playing takes as long
+    // as it takes, and CI once took 1.99 s over this; what's late is left out, never added.)
+    // (That there was sound at all, the pitch below says.)
+    EXPECT_LT(h.heard, 67000u) << "in " << h.seconds << " s";
     EXPECT_NEAR(440, h.pitch, 25);
 }
 
