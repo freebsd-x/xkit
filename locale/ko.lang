@@ -3843,3 +3843,6 @@ Please use the requested length.=정해진 길이에 맞게 입력해 주세요.
 Please enter a value in range.=정해진 범위 안의 값을 입력해 주세요.
 Please enter a number.=숫자를 입력해 주세요.
 Please enter a valid value.=올바른 값을 입력해 주세요.
+Choose a colour=색상 선택
+Hue=색조
+Saturation=채도
