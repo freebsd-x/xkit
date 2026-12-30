@@ -3423,6 +3423,7 @@ The login of {0} wasn't ended={0}의 로그인 종료 안 됨
 It belongs to someone else, or to the system.=다른 사람이나 시스템의 로그인입니다.
 It has ended already.=이미 끝났습니다.
 The timed command wasn't changed=예약 명령을 바꾸지 못함
+The timed command wasn't started=예약 명령을 실행하지 못함
 Your list of them (crontab) couldn't be saved.=예약 명령 목록(crontab)을 저장하지 못했습니다.
 It isn't in your list (crontab) any more.=목록(crontab)에 더 이상 없습니다.
 The key wasn't removed=키를 제거하지 못함
