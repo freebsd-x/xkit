@@ -25,13 +25,12 @@ extern "C" {
 #include <libavformat/avformat.h>
 #include <libavcodec/avcodec.h>
 #include <libswscale/swscale.h>
-#include <libswresample/swresample.h>
-#include <libavutil/opt.h>
 #include <libavutil/imgutils.h>
 #include <libavutil/channel_layout.h>
 }
 
 #include "picture_scaler.h"
+#include "sound_shape.h"
 #include "xkit/video_decoder.h"
 
 namespace fbx::xkit {
@@ -111,7 +110,8 @@ struct XVideoSurface::FfCtx {
     PictureKind      sws_from;       // what it was made to scale from
     fbx::media::ToBgra colours;      // (ours, for the usual kinds of picture)
     PlaneScaler      resize;
-    SwrContext*      swr{nullptr};
+    std::unique_ptr<SoundShape> shape;   // the sound decoded, to what's played
+    std::vector<int16_t> pcm;
     AVFrame*         frame{nullptr};
     AVFrame*         rgb_frame{nullptr};
     AVFrame*         aud_frame{nullptr};
@@ -137,7 +137,6 @@ struct XVideoSurface::FfCtx {
         if (aud_frame) av_frame_free(&aud_frame);
         if (pkt)       av_packet_free(&pkt);
         if (sws)       sws_freeContext(sws);
-        if (swr)       swr_free(&swr);
         if (vid_ctx)   avcodec_free_context(&vid_ctx);
         if (aud_ctx)   avcodec_free_context(&aud_ctx);
         if (media_fd >= 0) { closeMediaFd(fmt_ctx); ::close(media_fd); }
@@ -229,19 +228,8 @@ bool XVideoSurface::attach(std::unique_ptr<FfCtx> ff, const std::string& path) n
             avcodec_free_context(&ff->aud_ctx);
             ff->aud_stream = -1;
         } else {
-            ff->swr = swr_alloc();
-            av_opt_set_chlayout(ff->swr, "in_chlayout",
-                                &ff->aud_ctx->ch_layout, 0);
-            AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
-            av_opt_set_chlayout(ff->swr, "out_chlayout", &stereo, 0);
-            av_opt_set_int(ff->swr, "in_sample_rate",
-                           ff->aud_ctx->sample_rate, 0);
-            av_opt_set_int(ff->swr, "out_sample_rate", 44100, 0);
-            av_opt_set_sample_fmt(ff->swr, "in_sample_fmt",
-                                  ff->aud_ctx->sample_fmt, 0);
-            av_opt_set_sample_fmt(ff->swr, "out_sample_fmt",
-                                  AV_SAMPLE_FMT_S16, 0);
-            swr_init(ff->swr);
+            // (To two channels of 16 bits at 44100, by our own mixer and resampler.)
+            ff->shape = SoundShape::make(*ff->aud_ctx, 44100);
 
             // Create SHM buffer for audio (4 MiB ring)
             const size_t kAudioShmSize = 4 * 1024 * 1024;
@@ -559,17 +547,11 @@ void XVideoSurface::decodeLoop() noexcept {
             if (avcodec_send_packet(f.vid_ctx, f.pkt) == 0) {
                 showDecoded();
             }
-        } else if (f.aud_ctx && f.pkt->stream_index == f.aud_stream && f.swr) {
+        } else if (f.aud_ctx && f.pkt->stream_index == f.aud_stream && f.shape) {
             if (avcodec_send_packet(f.aud_ctx, f.pkt) == 0) {
                 while (avcodec_receive_frame(f.aud_ctx, f.aud_frame) == 0) {
-                    constexpr int kMaxOut = 8192;
-                    int16_t pcm[kMaxOut * 2];
-                    uint8_t* out_ptrs[] = { reinterpret_cast<uint8_t*>(pcm) };
-                    int got = swr_convert(f.swr, out_ptrs, kMaxOut,
-                                          const_cast<const uint8_t**>(f.aud_frame->data),
-                                          f.aud_frame->nb_samples);
-                    if (got > 0 && f.sound)
-                        (void)f.sound->write(pcm, static_cast<size_t>(got) * 2, volume_.load(), kLead);
+                    if (f.shape->convert(*f.aud_frame, f.pcm) && f.sound)
+                        (void)f.sound->write(f.pcm.data(), f.pcm.size(), volume_.load(), kLead);
                 }
             }
         }
