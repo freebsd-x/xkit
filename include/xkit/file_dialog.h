@@ -26,7 +26,9 @@
 #include "xkit/xbus_client.h"
 #include <functional>
 #include <unordered_map>
+#include <memory>
 #include <string>
+#include <vector>
 #include <cstring>
 
 namespace fbx::xkit {
@@ -44,6 +46,21 @@ public:
     static void pickToOpen(XBusClient& xbus, const std::string& title, const std::string& initialDir,
                            std::function<void(Picked)> done) {
         pick(xbus, shared::FileChooserOpcode::OpenFd, title, initialDir, std::move(done));
+    }
+
+    // Any number of files the user picks at once (`filter` as "image/*", "" for all):
+    // `done` once, with each of them in order; one that couldn't be opened has an
+    // `error`. Cancelled: one Picked, saying so.
+    static void pickSeveral(XBusClient& xbus, const std::string& title, const std::string& initialDir, const std::string& filter,
+                            std::function<void(std::vector<Picked>)> done) {
+        auto got = std::make_shared<std::vector<Picked>>();
+        ask(xbus, shared::FileChooserOpcode::OpenFds, title, initialDir, filter,
+            [&xbus, got, done = std::move(done)](const shared::XBusMessage& m) { next(xbus, m, got, done); });
+    }
+    // One file, with a filter.
+    static void pickToOpen(XBusClient& xbus, const std::string& title, const std::string& initialDir, const std::string& filter,
+                           std::function<void(Picked)> done) {
+        pick(xbus, shared::FileChooserOpcode::OpenFd, title, initialDir, std::move(done), filter);
     }
 
     // A file to write to, named by the user; created if new. Its old contents are
@@ -123,15 +140,42 @@ public:
     }
 
 private:
-    static void pick(XBusClient& xbus, shared::FileChooserOpcode op, const std::string& title,
-                     const std::string& initialDir, std::function<void(Picked)> done) {
+    static void ask(XBusClient& xbus, shared::FileChooserOpcode op, const std::string& title, const std::string& initialDir, const std::string& filter,
+                    std::function<void(const shared::XBusMessage&)> answered) {
         using namespace shared;
         FileChooserRequest req{};
         req.opcode_ = static_cast<uint32_t>(op);
         shared::personal::put(req.title_, title);
         shared::personal::put(req.initial_path_, shared::personal::cutSaveStart(initialDir, sizeof(req.initial_path_) - 1));
-        xbus.Call("com.freebsdx.FileChooser", req.opcode_,
-            {reinterpret_cast<const uint8_t*>(&req), sizeof(req)},
+        shared::personal::put(req.filter_mime_, filter);
+        xbus.Call("com.freebsdx.FileChooser", req.opcode_, {reinterpret_cast<const uint8_t*>(&req), sizeof(req)}, std::move(answered));
+    }
+    // One of several has come: it's kept, and the next asked for.
+    static void next(XBusClient& xbus, const shared::XBusMessage& m, const std::shared_ptr<std::vector<Picked>>& got,
+                     const std::function<void(std::vector<Picked>)>& done) {
+        using namespace shared;
+        FileChooserResponse r{};
+        std::memcpy(&r, m.payload_, sizeof(r));
+        r.path_[sizeof(r.path_) - 1] = '\0';
+        Picked p;
+        p.cancelled = r.cancelled_ != 0;
+        p.fd = xbus.takeIncomingFd();
+        if (p.fd) p.path = r.path_;
+        else if (!p.cancelled) p.error = r.path_[0] ? r.path_ : "The file wasn't received";
+        got->push_back(std::move(p));
+        if (r.cancelled_ || r.count_ <= 1 || got->size() >= kMaxPicked) {
+            if (done) done(std::move(*got));
+            return;
+        }
+        FileChooserResponse more{};
+        more.request_id_ = r.request_id_;
+        xbus.Call("com.freebsdx.FileChooser", static_cast<uint32_t>(FileChooserOpcode::NextFd), {reinterpret_cast<const uint8_t*>(&more), sizeof(more)},
+                  [&xbus, got, done](const XBusMessage& n) { next(xbus, n, got, done); });
+    }
+    static void pick(XBusClient& xbus, shared::FileChooserOpcode op, const std::string& title,
+                     const std::string& initialDir, std::function<void(Picked)> done, const std::string& filter = {}) {
+        using namespace shared;
+        ask(xbus, op, title, initialDir, filter,
             [&xbus, done = std::move(done)](const XBusMessage& m) {
                 FileChooserResponse r{};
                 std::memcpy(&r, m.payload_, sizeof(r));
