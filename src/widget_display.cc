@@ -37,7 +37,7 @@ public:
             path_ = resolve_asset_path(img_widget->path());
             // A drawing (SVG) has the pixels it's asked for, so as many as the screen will
             // show; a photo has its own.
-            const bool drawing = path_.ends_with(".svg");
+            const bool drawing = path_.ends_with(".svg") || path_.ends_with(".SVG");
             drawn_scale_ = drawing ? displayScale() : 1.0f;
             tw_ = tw; th_ = th;
             auto image_res = fbx::xrender::ImageDecoder::decode(path_, devicePixels(tw), devicePixels(th));
