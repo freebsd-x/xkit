@@ -244,7 +244,7 @@ public:
         auto w = std::static_pointer_cast<DropdownWidget>(widget_);
         return SemanticNode{
             .id = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(this) & 0xFFFFFFFF),
-            .role = "Dropdown", .label = w->selectedLabel(), .value = w->selectedLabel(),
+            .role = "Dropdown", .label = w->accessibilityLabel().empty() ? w->selectedLabel() : w->accessibilityLabel(), .value = w->selectedLabel(),
             .x = abs.x_, .y = abs.y_, .width = sz.width_, .height = sz.height_,
         };
     }
