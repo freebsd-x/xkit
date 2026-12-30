@@ -86,6 +86,9 @@ public:
     // Widget interface
     [[nodiscard]] std::shared_ptr<Element> createElement() noexcept override;
 
+    // The picture now showing (for the tests to look at).
+    [[nodiscard]] std::shared_ptr<VideoFrameBuffer> frameBuffer() const noexcept { return frame_buf_; }
+
     // Exposed to VideoElement (same TU via friend)
     uint32_t view_w_, view_h_;
 

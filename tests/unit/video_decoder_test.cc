@@ -612,3 +612,41 @@ TEST(VideoDecoder, PicturesComeAtTheSizeTheyreShown) {
     EXPECT_EQ(w, 128u);
     EXPECT_EQ(h, 48u);
 }
+
+// The Video Player's pictures, which are brought to the size of its view by our own scaler
+// and colour conversion: the colours exact to a step, and as swscale had them.
+TEST(VideoSurface, PicturesAtTheViewsSizeInTheirOwnColours) {
+    const auto shown = [](const char* name, uint32_t w, uint32_t h) {
+        auto video = std::make_shared<xkit::XVideoSurface>(w, h);
+        const int fd = ::open((std::string(XKIT_TEST_DATA "/") + name).c_str(), O_RDONLY | O_CLOEXEC);
+        std::vector<uint8_t> pixels;
+        if (fd < 0 || !video->open(fd, name)) return pixels;
+        ::close(fd);
+        // (Opening leaves the buffer black and marked as new: a picture is what comes after that.)
+        const auto buffer = video->frameBuffer();
+        buffer->dirty = false;
+        video->play();
+        for (int i = 0; i < 1000 && !buffer->dirty.load(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        {
+            std::lock_guard lock(buffer->mtx);
+            pixels.assign(buffer->pixels.begin(), buffer->pixels.begin() + static_cast<std::ptrdiff_t>(std::min<size_t>(buffer->pixels.size(), size_t{w} * h * 4)));
+        }
+        video->close();
+        return pixels;
+    };
+    struct Clip { const char* name; uint32_t w, h; };
+    for (const Clip& c : {Clip{"green_wide.mp4", 640, 360}, Clip{"green_wide.mp4", 2560, 1440}, Clip{"tone.mp4", 160, 120}, Clip{"frags.mp4", 64, 48}, Clip{"wide_pixels.mp4", 96, 36}}) {
+        xkit::VideoDecoder::swscale_only = true;
+        const std::vector<uint8_t> theirs = shown(c.name, c.w, c.h);
+        xkit::VideoDecoder::swscale_only = false;
+        const std::vector<uint8_t> ours = shown(c.name, c.w, c.h);
+        ASSERT_EQ(ours.size(), size_t{c.w} * c.h * 4) << c.name;
+        ASSERT_EQ(ours.size(), theirs.size()) << c.name;
+        double sum[4] = {};
+        for (size_t i = 0; i < ours.size(); ++i) sum[i % 4] += static_cast<int>(ours[i]) - static_cast<int>(theirs[i]);
+        for (double& channel : sum) EXPECT_LT(std::abs(channel / (static_cast<double>(ours.size()) / 4)), 3.0) << c.name;
+        const size_t at = (size_t{c.h} / 2 * c.w + c.w / 2) * 4;
+        if (std::string(c.name) == "green_wide.mp4") { EXPECT_NEAR(ours[at], 27, 1); EXPECT_NEAR(ours[at + 1], 157, 1); EXPECT_NEAR(ours[at + 2], 57, 1); }
+        EXPECT_EQ(ours[at + 3], 255) << c.name;
+    }
+}

@@ -32,6 +32,7 @@ extern "C" {
 }
 
 #include "picture_scaler.h"
+#include "xkit/video_decoder.h"
 
 namespace fbx::xkit {
 
@@ -108,6 +109,8 @@ struct XVideoSurface::FfCtx {
     AVCodecContext*  aud_ctx{nullptr};
     SwsContext*      sws{nullptr};
     PictureKind      sws_from;       // what it was made to scale from
+    fbx::media::ToBgra colours;      // (ours, for the usual kinds of picture)
+    PlaneScaler      resize;
     SwrContext*      swr{nullptr};
     AVFrame*         frame{nullptr};
     AVFrame*         rgb_frame{nullptr};
@@ -474,10 +477,19 @@ void XVideoSurface::decodeLoop() noexcept {
                 f.sws_from = from;
             }
             if (!f.sws) continue;
-            sws_scale(f.sws,
-                      f.frame->data, f.frame->linesize, 0,
-                      f.frame->height,
-                      f.rgb_frame->data, f.rgb_frame->linesize);
+            // Our own scaling and colour conversion (xkit/media) where the picture is of a usual
+            // kind (8 bits, if its size changes); swscale's otherwise.
+            fbx::media::Planes planes, sized;
+            bool ours = !VideoDecoder::swscale_only && planesToRgba(*f.frame, true, planes);
+            if (ours && (f.frame->width != static_cast<int>(view_w_) || f.frame->height != static_cast<int>(view_h_))) {
+                ours = f.resize.scale(planes, static_cast<int>(view_w_), static_cast<int>(view_h_), sized);
+                planes = sized;
+            }
+            if (!(ours && f.colours.convert(planes, f.rgb_frame->data[0], f.rgb_frame->linesize[0])))
+                sws_scale(f.sws,
+                          f.frame->data, f.frame->linesize, 0,
+                          f.frame->height,
+                          f.rgb_frame->data, f.rgb_frame->linesize);
 
             // Copy into shared frame buffer
             const size_t row_bytes = view_w_ * 4;
