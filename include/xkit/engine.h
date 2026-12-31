@@ -265,6 +265,8 @@ private:
         uint64_t last_frame = 0;
     };
     std::unordered_map<std::string, ShapedRun> shaped_runs_;
+    static constexpr size_t kShapedBytes = size_t{8} << 20;
+    size_t shaped_bytes_ = 0, shaped_limit_ = kShapedBytes;   // about what they take, and when to look which can go
     std::string shapedRunKey(const xrender::FontFace* face, const std::string& text) const;
     bool shapedRunCached(const xrender::FontFace* face, const std::string& text) const;
     const std::vector<xrender::ShapedGlyph>& shapedRun(const xrender::FontFace* face, const std::string& text);

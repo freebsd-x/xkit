@@ -1646,17 +1646,27 @@ const std::vector<xrender::ShapedGlyph>& VulkanEngine::shapedRun(const xrender::
         it->second.last_frame = frame_no_;
         return it->second.glyphs;
     }
-    // Now and then, the runs no frame has drawn for a while go.
-    if (shaped_runs_.size() > 20000) {
-        for (auto it = shaped_runs_.begin(); it != shaped_runs_.end();)
-            it = it->second.last_frame + 300 < frame_no_ ? shaped_runs_.erase(it) : std::next(it);
-        if (shaped_runs_.size() > 20000) shaped_runs_.clear();
+    // Now and then, the runs no frame has drawn for a while go. (By what they take: 20,000 runs,
+    // as it was, are 60 MB of a web page's lines.)
+    const auto bytes = [](const std::string& k, const ShapedRun& r) { return 160 + k.capacity() + r.glyphs.capacity() * sizeof(xrender::ShapedGlyph); };
+    if (shaped_bytes_ > shaped_limit_) {
+        for (auto it = shaped_runs_.begin(); it != shaped_runs_.end();) {
+            if (it->second.last_frame + 120 < frame_no_) {
+                shaped_bytes_ -= bytes(it->first, it->second);
+                it = shaped_runs_.erase(it);
+            } else ++it;
+        }
+        if (shaped_bytes_ > 4 * kShapedBytes) shaped_runs_.clear(), shaped_bytes_ = 0;
+        shaped_limit_ = std::max(kShapedBytes, 2 * shaped_bytes_);   // (not gone through for each, when that many are in use)
     }
     auto* emoji = xrender::FontManager::getEmojiFace();
     ShapedRun run;
     run.glyphs = text_shaper_->shapeText(text, face->hb_font_, face->face_id_, emoji ? emoji->hb_font_ : nullptr, emoji ? emoji->face_id_ : 0);
+    run.glyphs.shrink_to_fit();
     run.last_frame = frame_no_;
-    return shaped_runs_.emplace(std::move(key), std::move(run)).first->second.glyphs;
+    const auto it = shaped_runs_.emplace(std::move(key), std::move(run)).first;
+    shaped_bytes_ += bytes(it->first, it->second);
+    return it->second.glyphs;
 }
 
 void VulkanEngine::uploadFontAtlas() {
