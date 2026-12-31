@@ -4077,6 +4077,7 @@ The mobile network gave no address. Check the access point name your provider gi
 The modem gave no address.=모뎀이 주소를 주지 않았습니다.
 This modem can't be used to go online here yet.=이 모뎀으로는 아직 인터넷에 연결할 수 없습니다.
 The modem didn't take the PIN.=모뎀이 PIN을 받지 않았습니다.
+That isn't the SIM card's PIN.=SIM 카드의 PIN이 아닙니다.
 The modem refused it.=모뎀이 거부했습니다.
 The system's service for this isn't running.=이 기능을 위한 시스템 서비스가 실행 중이 아닙니다.
 SIM card's PIN=SIM 카드 PIN
