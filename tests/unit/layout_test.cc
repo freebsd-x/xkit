@@ -278,6 +278,26 @@ TEST(ListTile, AWideControlAtTheEndGetsItsRoom) {
     EXPECT_FLOAT_EQ(744, end->getOffset().x_);
 }
 
+// A list in a row (Wi-Fi networks, twelve of them) is inside it, however long, and what's at the end
+// is by the title. What fills its place doesn't make the row endless.
+TEST(ListTile, AListIsInsideItsRow) {
+    auto tile = std::make_shared<fbx::xkit::RenderListTile>();
+    tile->setHasTitle(true);
+    tile->setHasSubtitle(true);
+    tile->setHasTrailing(true);
+    auto title = sized(100, 20), list = sized(200, 480), end = sized(90, 40);
+    for (const auto& n : {title, list, end}) tile->addChild(n);
+    const auto size = tile->layout({0, 800, 0, 5000});
+    EXPECT_FLOAT_EQ(480, list->getSize().height_);
+    EXPECT_LE(list->getOffset().y_ + 480, size.height_);
+    EXPECT_FLOAT_EQ(8, end->getOffset().y_);
+    list->wants = {200, 1e9f};
+    EXPECT_FLOAT_EQ(436, tile->layout({0, 800, 0, 5000}).height_);
+    list->wants = {200, 40};                               // a short one: the end's in the middle
+    const float h = tile->layout({0, 800, 0, 5000}).height_;
+    EXPECT_FLOAT_EQ((h - 40) / 2, end->getOffset().y_);
+}
+
 // ── Wrapping text (TextWidget::setWrap): a sentence on more lines, not past its place ──
 namespace {
 std::string joined(const std::vector<std::string>& lines, const char* between) {

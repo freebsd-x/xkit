@@ -2154,7 +2154,12 @@ public:
             // Any widget may be a subtitle (a segmented control, a field), not
             // just a 12 px line: a 30 px cap squeezed a 40 px control into a
             // slot it overflowed, drawing it over the title.
-            Size s = children_[ci]->layout({0.0f, content_width, 0.0f, 400.0f});
+            // A list (of networks, of devices) is as long as it is; what fills whatever it's
+            // given gets kFill.
+            constexpr float kFill = 400.0f, kEnough = 100000.0f;
+            Size s = children_[ci]->layout({0.0f, content_width, 0.0f, kFill});
+            if (s.height_ >= kFill) s = children_[ci]->layout({0.0f, content_width, 0.0f, kEnough});
+            if (s.height_ >= kEnough) s = children_[ci]->layout({0.0f, content_width, 0.0f, kFill});
             subtitle_h = s.height_;
             ci++;
         }
@@ -2179,7 +2184,9 @@ public:
         }
         if (has_trailing_ && ci < static_cast<int>(children_.size())) {
             float th = children_[ci]->getSize().height_;
-            children_[ci]->setOffset({w - 16.0f - trail_w, (total_h - th) / 2.0f});
+            // In the middle; beside a list, at its top, by the title, and not halfway down it.
+            constexpr float kTall = 160.0f;
+            children_[ci]->setOffset({w - 16.0f - trail_w, total_h > kTall ? 8.0f : (total_h - th) / 2.0f});
             ci++;
         }
         return constraints.clamp({w, total_h});
