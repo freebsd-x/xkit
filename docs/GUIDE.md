@@ -220,6 +220,27 @@ the component is gone. A button's or field's own callback needs no wrapping.
 For timed work
 use `XApplication::setOnFrame` and `wakeIn(ms)`.
 
+**Keys on controls.** A key goes, in this order, to: an open menu; the app's
+`setOnKey` and `setOnShortcut`; focus (Tab, and Enter or Space on what has the
+focus ring); the control that has the keyboard; then scrolling (Page Up/Down,
+Home, End) if nothing used it. What each control does with keys is its
+contract, tested in `tests/unit/overlay_test.cc` (`KeysOnControls`) and the
+controls' own tests, so a screen needn't add rules of its own:
+
+| Control | Tab comes to it | Keys it uses |
+|---|---|---|
+| Button, checkbox, switch, radio button, a section's header | yes, unless disabled | plain Enter and Space: one press, one answer, however long it's held |
+| A number's − and + (stepper) | each, unless disabled | plain Enter and Space, repeating while held |
+| Slider | yes | arrows, Home, End |
+| Text field | yes | everything typed; Enter submits (Ctrl+Enter in a field of several lines); never Esc |
+| List | as one stop | arrows, Home, End, Page Up/Down, Enter, Space |
+| Open menu | (the keyboard stays where it was) | arrows, Home, End, Tab, Enter, Space, Esc |
+| Dialog | its buttons only, while it's up | Esc is its Cancel if it has a button named Cancel; otherwise it waits for an answer |
+
+Enter and Space with Shift, Ctrl, Alt or Super held press nothing: they're the
+app's (a shortcut) or the field's. Segments, tabs and table rows are pressed
+with Enter or Space like buttons; the arrows don't move among them yet.
+
 **Keys.** `XApplication::setOnShortcut` sees every key before the focused
 widget does; return true to consume it. Key codes are evdev's (`S` is 31);
 modifier bits are 1 Shift, 2 Ctrl and 8 Super.

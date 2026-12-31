@@ -582,3 +582,175 @@ TEST_F(MenuKeys, AListGoesOnFromWhatsChosen) {
     EXPECT_EQ(2, list->selected());
     EXPECT_TRUE(OverlayManager::instance().empty());
 }
+
+// ── Keys on what has the ring: each control's contract (docs/GUIDE.md, "Keys on controls") ──
+
+namespace {
+struct Controls {
+    int checks = 0, switches = 0, presses = 0, cancelled = 0;
+    std::shared_ptr<CheckboxWidget> check = std::make_shared<CheckboxWidget>(false, [this](bool) { ++checks; });
+    std::shared_ptr<SwitchWidget> flip = std::make_shared<SwitchWidget>(false, [this](bool) { ++switches; });
+    std::shared_ptr<ButtonWidget> button = std::make_shared<ButtonWidget>("Go", [this] { ++presses; });
+    std::shared_ptr<StepperWidget> number = std::make_shared<StepperWidget>(5.0f, 0.0f, 100.0f);
+    std::shared_ptr<StepperWidget> fixed = std::make_shared<StepperWidget>(5.0f, 0.0f, 100.0f);
+    std::shared_ptr<RadioGroupController> group = RadioGroupController::create();
+    std::shared_ptr<RadioButtonWidget> one = std::make_shared<RadioButtonWidget>(group, 0), two = std::make_shared<RadioButtonWidget>(group, 1),
+                                       off = std::make_shared<RadioButtonWidget>(group, 2);
+    std::shared_ptr<ExpanderWidget> section = std::make_shared<ExpanderWidget>(std::make_shared<TextWidget>("More", 13.0f), std::make_shared<TextWidget>("inside", 13.0f));
+    std::shared_ptr<Element> el;
+    Controls() {
+        OverlayManager::instance().dismissAll();
+        XApplication::requestFocus(nullptr);
+        fixed->setDisabled(true);
+        off->setDisabled(true);
+        for (const auto& r : {one, two, off}) r->setFixedSize(20, 20);
+        el = std::make_shared<OverlayHostWidget>(std::make_shared<FlexColumn>(std::vector<std::shared_ptr<Widget>>{check, flip, button, number, fixed, one, two, off, section}))->createElement();
+        el->mount(nullptr);
+        frame();
+    }
+    ~Controls() { OverlayManager::instance().dismissAll(); XApplication::requestFocus(nullptr); }
+    void frame() { el->syncState(); (void)el->getRenderNode()->layout({600, 600, 600, 600}); }
+    void key(int code, int how = 1, uint32_t mods = 0) {      // how: 1 pressed, 2 held, 0 let go
+        fbx::shared::InputMessage m{};
+        m.type_ = fbx::shared::InputEventType::KeyPress;
+        m.value_a_ = code; m.value_b_ = how; m.modifiers_ = mods;
+        XApplication::keyForTests(m, el);
+        frame();
+    }
+    // Tab until the keyboard is on `w` (or, `last`, on the last stop inside it); whether it got there.
+    bool tabTo(const std::shared_ptr<Widget>& w, bool last = false) {
+        const auto inside = [&] {
+            const auto f = XApplication::getFocusedElement();
+            for (auto n = f ? f->getRenderNode() : nullptr; n; n = n->parent())
+                if (const auto o = n->getOwnerElement(); o && o->sourceWidget() == w) return true;
+            return false;
+        };
+        for (int i = 0; i < 40; ++i) {
+            key(15);
+            if (!inside()) continue;
+            if (!last) return true;
+            const auto here = XApplication::getFocusedElement();
+            key(15);
+            if (!inside()) { key(15, 1, 1); return XApplication::getFocusedElement() == here; }
+            key(15, 1, 1);
+        }
+        return false;
+    }
+    void click(const std::shared_ptr<Element>& on, float along = 0.5f) {
+        const auto n = on->getRenderNode();
+        fbx::shared::InputMessage m{};
+        m.type_ = fbx::shared::InputEventType::MouseButton;
+        m.value_a_ = static_cast<int32_t>(n->getAbsoluteOffset().x_ + n->getSize().width_ * along);
+        m.value_b_ = static_cast<int32_t>(n->getAbsoluteOffset().y_ + n->getSize().height_ / 2);
+        m.modifiers_ = 272u << 16;
+        m.char_value_ = 1;
+        (void)el->handleEvent(m);
+        m.char_value_ = 0;
+        (void)el->handleEvent(m);
+        frame();
+    }
+    std::shared_ptr<Element> elementOf(const std::shared_ptr<Widget>& w) const {
+        std::shared_ptr<Element> found;
+        const std::function<void(const std::shared_ptr<RenderNode>&)> look = [&](const std::shared_ptr<RenderNode>& n) {
+            if (const auto o = n->getOwnerElement(); o && o->sourceWidget() == w) found = o;
+            for (const auto& c : n->children()) if (!found) look(c);
+        };
+        look(el->getRenderNode());
+        return found;
+    }
+};
+constexpr int kEsc = 1, kEnter = 28, kSpace = 57;
+}  // namespace
+
+TEST(KeysOnControls, AHeldKeyFlipsASwitchOnceAndPressesAButtonOnce) {
+    Controls c;
+    ASSERT_TRUE(c.tabTo(c.check));
+    c.key(kSpace);
+    for (int i = 0; i < 5; ++i) c.key(kSpace, 2);
+    c.key(kSpace, 0);
+    EXPECT_EQ(1, c.checks);
+    c.key(kSpace);
+    EXPECT_EQ(2, c.checks) << "pressed again, it's flipped again";
+    ASSERT_TRUE(c.tabTo(c.flip));
+    c.key(kEnter);
+    for (int i = 0; i < 5; ++i) c.key(kEnter, 2);
+    EXPECT_EQ(1, c.switches);
+    ASSERT_TRUE(c.tabTo(c.button));
+    c.key(kEnter);
+    for (int i = 0; i < 5; ++i) c.key(kEnter, 2);
+    EXPECT_EQ(1, c.presses);
+}
+
+TEST(KeysOnControls, OnlyPlainEnterAndSpacePress) {
+    Controls c;
+    ASSERT_TRUE(c.tabTo(c.button));
+    for (const uint32_t mods : {1u, 2u, 4u, 8u}) {
+        c.key(kEnter, 1, mods);
+        c.key(kSpace, 1, mods);
+    }
+    EXPECT_EQ(0, c.presses);
+    c.key(kSpace);
+    EXPECT_EQ(1, c.presses);
+}
+
+TEST(KeysOnControls, ANumbersPlusGoesOnWhileHeldAndADisabledOneStays) {
+    Controls c;
+    ASSERT_TRUE(c.tabTo(c.number, true));           // its +
+    c.key(kEnter);
+    c.key(kEnter, 2);
+    c.key(kEnter, 2);
+    EXPECT_FLOAT_EQ(8.0f, c.number->value());
+    const auto fixed = c.elementOf(c.fixed);
+    ASSERT_TRUE(fixed);
+    c.click(fixed, 0.95f);
+    c.click(fixed, 0.05f);
+    EXPECT_FLOAT_EQ(5.0f, c.fixed->value());
+}
+
+TEST(KeysOnControls, ARadioButtonIsReachedAndChosenWithTheKeyboard) {
+    Controls c;
+    ASSERT_TRUE(c.tabTo(c.two)) << "Tab never came to it";
+    c.key(kSpace);
+    EXPECT_EQ(1, c.group->selectedIndex());
+    EXPECT_FALSE(c.tabTo(c.off)) << "a disabled one took the keyboard";
+    const auto off = c.elementOf(c.off);
+    ASSERT_TRUE(off);
+    c.click(off);
+    EXPECT_EQ(1, c.group->selectedIndex()) << "a disabled one was chosen";
+}
+
+TEST(KeysOnControls, ASectionOpensAndShutsWithTheKeyboard) {
+    Controls c;
+    ASSERT_TRUE(c.tabTo(c.section));
+    const auto header = XApplication::getFocusedElement();
+    c.key(kEnter);
+    EXPECT_TRUE(c.section->expanded());
+    EXPECT_EQ(header, XApplication::getFocusedElement()) << "opened, the keyboard isn't on its header any more";
+    EXPECT_TRUE(header && isShownIn(*c.el->getRenderNode(), header->getRenderNode())) << "the header that had the keyboard is gone";
+    c.key(kSpace);
+    EXPECT_FALSE(c.section->expanded());
+}
+
+TEST(KeysOnControls, EscIsAQuestionsCancelWhereItHasOne) {
+    Controls c;
+    int confirmed = 0;
+    Dialog::confirm("Delete it?", "It's gone then.", "Delete", [&] { ++confirmed; }, [&] { ++c.cancelled; });
+    c.frame();
+    ASSERT_TRUE(Dialog::isOpen());
+    c.key(kEsc);
+    EXPECT_FALSE(Dialog::isOpen());
+    EXPECT_EQ(1, c.cancelled);
+    EXPECT_EQ(0, confirmed);
+
+    Dialog::alert("Done", "It's gone.");            // no Cancel: it waits for its answer
+    c.frame();
+    c.key(kEsc);
+    EXPECT_TRUE(Dialog::isOpen());
+    OverlayManager::instance().dismissAll();
+    c.frame();
+    Dialog::show("Close without saving?", "", {{"Keep open", nullptr, true}, {"Close anyway", [&] { ++confirmed; }, false}});
+    c.frame();
+    c.key(kEsc);
+    EXPECT_TRUE(Dialog::isOpen());
+    EXPECT_EQ(0, confirmed);
+}

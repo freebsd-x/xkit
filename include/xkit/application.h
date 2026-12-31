@@ -66,6 +66,10 @@ public:
     // shows it on the app's icon. 0: none. Said again only when it changes. UI thread.
     static void setBadge(uint32_t count) noexcept;
 
+    // For unit tests: a key as the loop routes it (an open menu, the app's hooks, focus keys,
+    // the control that has the keyboard, scrolling), with `root` the mounted tree.
+    static void keyForTests(const shared::InputMessage& key, const std::shared_ptr<Element>& root);
+
     // Set the window title bar text.
     static void setTitle(const std::string& title) noexcept;
 

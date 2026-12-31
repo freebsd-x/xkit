@@ -31,6 +31,8 @@ struct OverlaySpec {
                                                 //   are its while it's up (application.h, menuKey)
     std::shared_ptr<Widget> chosen;             // its row that's chosen now, for the arrows to go on from
     std::function<void()>   on_dismiss;         // fired when the overlay closes
+    std::function<void()>   on_escape;          // a question's Cancel: what Esc does on it, where it
+                                                //   has one (it isn't closed by Esc otherwise)
     // Auto-dismiss time (toasts); default (epoch) = never auto-dismiss.
     std::chrono::steady_clock::time_point expires{};
     overlay::Rect           bounds{};           // resolved placement (host fills)

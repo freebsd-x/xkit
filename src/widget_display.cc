@@ -234,7 +234,7 @@ public:
                 my >= pos.y_ && my <= pos.y_ + sz.height_) {
                 auto w = std::static_pointer_cast<ExpanderWidget>(widget_);
                 w->toggle();
-                rebuild();
+                rebuild(true);          // (its header goes on as it is: the keyboard may be on it)
                 if (w->onToggle()) w->onToggle()(w->expanded());
                 return true;
             }

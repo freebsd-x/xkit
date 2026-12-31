@@ -60,8 +60,15 @@ uint64_t Dialog::show(const std::string& title, const std::string& message,
     // Action buttons, right-aligned along the bottom.
     std::vector<std::shared_ptr<Widget>> btns;
     btns.reserve(actions.size());
+    std::function<void()> on_escape;
     for (auto& a : actions) {
         auto cb = a.on_tap;
+        // Esc is its Cancel, if it has one.
+        if (!on_escape && !a.primary && (a.label == "Cancel" || a.label == tr("Cancel")))
+            on_escape = [cb, id_holder] {
+                if (cb) cb();
+                OverlayManager::instance().dismiss(*id_holder);
+            };
         auto btn = std::make_shared<ButtonWidget>(tr(a.label), [cb, id_holder]() {
             if (cb) cb();
             OverlayManager::instance().dismiss(*id_holder);
@@ -88,6 +95,7 @@ uint64_t Dialog::show(const std::string& title, const std::string& message,
     spec.content  = std::move(card);
     spec.centered = true;
     spec.modal    = true;
+    spec.on_escape = std::move(on_escape);
     spec.on_dismiss = [] { --g_open; };
     ++g_open;
     *id_holder = OverlayManager::instance().show(std::move(spec));

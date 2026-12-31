@@ -548,9 +548,16 @@ public:
         return true;
     }
     void unmount() noexcept override { parent_.reset(); }
+    void syncState() noexcept override {
+        // The hand, and with it a place among what Tab goes to; not while it's disabled.
+        const bool disabled = widget_->isDisabled();
+        renderNode_->setCursor(disabled ? CursorShape::NotAllowed : CursorShape::Pointer);
+        renderNode_->setOpacity(disabled ? kDisabledOpacity : 1.0f);
+    }
     [[nodiscard]] bool handleEvent(const shared::InputMessage& event) noexcept override {
         if (event.type_ == shared::InputEventType::MouseButton && event.char_value_ != 0) {
             auto w = std::static_pointer_cast<RadioButtonWidget>(widget_);
+            if (w->isDisabled()) return true;
             w->group()->select(w->index());
             return true;
         }
@@ -683,6 +690,7 @@ public:
             float ly = static_cast<float>(event.value_b_) - pos.y_;
             if (ly < 0 || ly > sz.height_ || lx < 0 || lx > sz.width_)
                 return false;                           // outside the control
+            if (w->isDisabled()) return true;           // (there, and not to be changed)
             const float bw = w->buttonWidth();
             bool moved = false;
             if (lx < bw)                 moved = w->stepDown();   // left zone

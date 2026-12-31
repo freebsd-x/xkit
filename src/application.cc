@@ -735,6 +735,13 @@ static void followPlace(const RenderNode& root) {
     g_moved_in_press = g_pressing;
 }
 
+// Whether it's a number's − or + (a StepperWidget's): what a held key goes on pressing.
+static bool inStepper(const std::shared_ptr<RenderNode>& node) {
+    for (auto n = node; n; n = n->parent())
+        if (const auto owner = n->getOwnerElement(); owner && std::dynamic_pointer_cast<StepperWidget>(owner->sourceWidget())) return true;
+    return false;
+}
+
 // A click at the centre of `el` (press + release, left button).
 static void clickElement(const std::shared_ptr<Element>& el) {
     auto node = el->getRenderNode();
@@ -751,7 +758,8 @@ static void clickElement(const std::shared_ptr<Element>& el) {
     // and +, the taskbar's icons. (Not beyond a scrolled view: there it may be out of sight.)
     auto to = el;
     const auto button = std::dynamic_pointer_cast<ButtonWidget>(el->sourceWidget());
-    const bool others = button && !button->onPressed() && !button->isDisabled();
+    // (A section's header row is such a thing too: no button, the section opens.)
+    const bool others = !button || (!button->onPressed() && !button->isDisabled());
     if (!to->handleEvent(m) && others)
         for (auto n = node->parent(); n && !dynamic_cast<RenderScrollView*>(n.get()); n = n->parent())
             if (const auto owner = n->getOwnerElement(); owner && owner != el && owner->handleEvent(m)) { to = owner; break; }
@@ -958,7 +966,13 @@ static bool handleFocusKeys(const shared::InputMessage& in, const RenderNode& ro
         auto& over = OverlayManager::instance();
         for (auto it = over.overlays().rbegin(); it != over.overlays().rend(); ++it) {
             if (!it->interactive) continue;
-            if ((it->modal || it->stays) && !it->escapes) return false;
+            if ((it->modal || it->stays) && !it->escapes) {
+                if (!it->on_escape || (in.modifiers_ & (1u | 2u | 4u | 8u)) || in.value_b_ == 2) return false;
+                const auto cancel = it->on_escape;      // (it closes the question: `it` is gone then)
+                cancel();
+                XApplication::requestFrame();
+                return true;
+            }
             over.dismiss(it->id);
             XApplication::requestFrame();
             return true;
@@ -975,7 +989,8 @@ static bool handleFocusKeys(const shared::InputMessage& in, const RenderNode& ro
         return true;
     }
     if (!(in.modifiers_ & (1u | 2u | 4u | 8u)) && !asked().any && moveInList(root, in.value_a_)) return true;
-    if (in.value_a_ == kEnter || in.value_a_ == kKpEnter || in.value_a_ == kSpace) {
+    // (Plain: Ctrl+Enter and the like are the app's or the field's, not a press of what has the ring.)
+    if ((in.value_a_ == kEnter || in.value_a_ == kKpEnter || in.value_a_ == kSpace) && !(in.modifiers_ & (1u | 2u | 4u | 8u))) {
         auto cur = XApplication::getFocusedElement();
         auto node = cur && !cur->takesEnter() ? cur->getRenderNode() : nullptr;
         // Text fields take Enter/Space themselves; activate buttons, switches…
@@ -989,6 +1004,9 @@ static bool handleFocusKeys(const shared::InputMessage& in, const RenderNode& ro
             const bool repeat = in.value_b_ == 2;
             const std::string name = cur->getSemanticTree().label;
             if (repeat && (!g_pressing || name != g_pressed_name)) return g_moved_in_press = true;
+            // Held, a switch isn't flipped again and again, nor a button pressed: one press, one
+            // answer. Only a number's − and + go on.
+            if (repeat && !inStepper(node)) return true;
             g_pressed_name = name;
             g_pressing = true;
             keepPlace(root, cur, false);             // (what it does may make this list anew)
@@ -1283,6 +1301,42 @@ static void tellBarTabs(xserver::IpcSocket& socket) {
     }
     told = std::move(tabs);
 }
+
+// A key, as the loop gives it: to an open menu, the app's own hooks, focus (Tab, Enter and
+// Space on what has the ring), then the control that has the keyboard, then scrolling.
+static void routeKey(const shared::InputMessage& input_msg, const std::shared_ptr<Element>& root_element) {
+    // Global shortcuts (e.g. Ctrl+S) get first refusal on
+    // key presses, before the focused element — so a text
+    // field doesn't swallow them. A true return consumes it.
+    // (An open menu's keys are its before that.)
+    if (menuKey(input_msg, *root_element->getRenderNode())) {
+        // the menu's
+    } else if (g_key_cb && input_msg.type_ == shared::InputEventType::KeyPress &&
+               g_key_cb(input_msg.value_a_, input_msg.value_b_ != 0, input_msg.modifiers_)) {
+        // the app's own (a game's: every key, down and up)
+    } else if (g_shortcut_cb &&
+        input_msg.type_ == shared::InputEventType::KeyPress &&
+        input_msg.value_b_ != 0 && g_shortcut_cb(input_msg)) {
+        // consumed by a global accelerator
+    } else if (handleFocusKeys(input_msg, *root_element->getRenderNode())) {
+        // Tab moved focus / Enter or Space activated the focused control
+    } else {
+        // Keyboard and other events go to the focused element;
+        // Page Up/Down, Home and End it doesn't use scroll.
+        auto focused = XApplication::getFocusedElement();
+        // (A question's up: what has the keyboard behind it hears nothing.)
+        if (const auto question = asked(); question.any && focused &&
+            !(question.node && isShownIn(*question.node, focused->getRenderNode()))) focused = nullptr;
+        const bool used = focused ? focused->handleEvent(input_msg)
+                                  : root_element->handleEvent(input_msg);
+        const bool esc = input_msg.type_ == shared::InputEventType::KeyPress && input_msg.value_a_ == 1 &&
+                         input_msg.value_b_ == 1 && !(input_msg.modifiers_ & (1u | 2u | 4u | 8u));
+        if (!used && esc && g_escape_cb && !asked().any && g_escape_cb()) XApplication::requestFrame();
+        else if (!used) (void)handleScrollKeys(input_msg, *root_element->getRenderNode(), focused);
+    }
+}
+
+void XApplication::keyForTests(const shared::InputMessage& key, const std::shared_ptr<Element>& root) { routeKey(key, root); }
 
 int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_path_arg, bool allow_background, bool is_shell, InitCallback on_init, bool transparent_bg, uint32_t shell_surface_id) noexcept {
     // $XBUS_SOCKET, set by the compositor that started us, wins over what the app was
@@ -2280,35 +2334,7 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
                                 (void)root_element->handleEvent(input_msg);
                             }
                         } else {
-                            // Global shortcuts (e.g. Ctrl+S) get first refusal on
-                            // key presses, before the focused element — so a text
-                            // field doesn't swallow them. A true return consumes it.
-                            // (An open menu's keys are its before that.)
-                            if (menuKey(input_msg, *root_element->getRenderNode())) {
-                                // the menu's
-                            } else if (g_key_cb && input_msg.type_ == shared::InputEventType::KeyPress &&
-                                       g_key_cb(input_msg.value_a_, input_msg.value_b_ != 0, input_msg.modifiers_)) {
-                                // the app's own (a game's: every key, down and up)
-                            } else if (g_shortcut_cb &&
-                                input_msg.type_ == shared::InputEventType::KeyPress &&
-                                input_msg.value_b_ != 0 && g_shortcut_cb(input_msg)) {
-                                // consumed by a global accelerator
-                            } else if (handleFocusKeys(input_msg, *root_element->getRenderNode())) {
-                                // Tab moved focus / Enter or Space activated the focused control
-                            } else {
-                                // Keyboard and other events go to the focused element;
-                                // Page Up/Down, Home and End it doesn't use scroll.
-                                auto focused = getFocusedElement();
-                                // (A question's up: what has the keyboard behind it hears nothing.)
-                                if (const auto question = asked(); question.any && focused &&
-                                    !(question.node && isShownIn(*question.node, focused->getRenderNode()))) focused = nullptr;
-                                const bool used = focused ? focused->handleEvent(input_msg)
-                                                          : root_element->handleEvent(input_msg);
-                                const bool esc = input_msg.type_ == shared::InputEventType::KeyPress && input_msg.value_a_ == 1 &&
-                                                 input_msg.value_b_ == 1 && !(input_msg.modifiers_ & (1u | 2u | 4u | 8u));
-                                if (!used && esc && g_escape_cb && !asked().any && g_escape_cb()) requestFrame();
-                                else if (!used) (void)handleScrollKeys(input_msg, *root_element->getRenderNode(), focused);
-                            }
+                            routeKey(input_msg, root_element);
                         }
 
                         // Hover feedback: resolve the cursor shape for the widget
