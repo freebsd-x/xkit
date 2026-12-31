@@ -185,6 +185,7 @@ Snapped together: {0}=함께 맞춤 배치: {0}
 {0} windows=창 {0}개
 , open=, 열림
 , {0} windows=, 창 {0}개
+, {0} waiting=, 새 항목 {0}개
 
 # ── Calendar pop-up ──
 , something's on=, 일정 있음

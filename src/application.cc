@@ -2598,6 +2598,17 @@ void XApplication::closeWindow() noexcept {
     requestFrame();   // (wakes the loop)
 }
 
+void XApplication::setBadge(uint32_t count) noexcept {
+    static uint32_t said = 0;
+    if (!g_xbus || g_surface_id == 0 || count == said) return;
+    said = count;
+    shared::WindowBadgeRequest req{};
+    req.surface_id_ = g_surface_id;
+    req.count_ = count;
+    g_xbus->Call("com.freebsdx.Window", static_cast<uint32_t>(shared::WindowOpcode::SetBadge),
+                 {reinterpret_cast<const uint8_t*>(&req), sizeof(req)}, nullptr);
+}
+
 void XApplication::setTitle(const std::string& title) noexcept {
     if (!g_xbus || g_surface_id == 0) return;
     shared::WindowTitleRequest req{};

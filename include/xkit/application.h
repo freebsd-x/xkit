@@ -62,6 +62,10 @@ public:
     // Returns the global XBusClient if the application is connected.
     static XBusClient* getBus() noexcept;
 
+    // How many things wait for the user in this window (unread messages, say): the taskbar
+    // shows it on the app's icon. 0: none. Said again only when it changes. UI thread.
+    static void setBadge(uint32_t count) noexcept;
+
     // Set the window title bar text.
     static void setTitle(const std::string& title) noexcept;
 
