@@ -140,6 +140,8 @@ bool XApplication::hour12() noexcept { return g_hour12; }
 static std::function<void()> g_ending_cb;          // set: told once as Run() ends (setOnEnding)
 static std::atomic<bool> g_asked_to_end{false};    // SIGTERM or SIGHUP came
 static std::function<void()> g_close_request_cb;   // set: we ask before closing (kAsksToClose)
+static std::function<void(bool)> g_tab_close_cb;   // (setOnTabClose)
+static std::weak_ptr<xserver::IpcSocket> g_window_socket;   // the window's connection, while Run() has it
 static std::function<void(bool)> g_shown_cb;
 static bool g_unseen = false;   // no one can see it, in an app that hasn't asked to be told: looked at less often
 static bool g_in_front = false;        // the person is at this window (RenderMessageStatus::InFront)
@@ -1420,6 +1422,7 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
         LOG_ERROR("Failed to send handshake to Display Server.");
         return 1;
     }
+    g_window_socket = shared_socket;
 
     LOG_INFO("Waiting for SurfaceReady acknowledgment from Master Server...");
     bool ready = false;
@@ -2148,6 +2151,11 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
                         got.surface_id_ = my_surface_id;
                         got.status_ = shared::RenderMessageStatus::CloseRequested;
                         (void)shared_socket->sendMessage({reinterpret_cast<const uint8_t*>(&got), sizeof(got)});
+                        if (g_tab_close_cb) {
+                            g_tab_close_cb(rm->stride_ == 1);
+                            requestFrame();
+                            continue;
+                        }
                         // (Asked again while its question is there: that one's still to be
                         // answered, and another on top would ask the same.)
                         if (!g_close_request_cb) g_close_window = true;
@@ -2609,6 +2617,19 @@ void XApplication::setOnEnding(std::function<void()> cb) noexcept { g_ending_cb 
 
 void XApplication::setOnCloseRequest(std::function<void()> cb) noexcept {
     g_close_request_cb = std::move(cb);
+}
+
+void XApplication::setOnTabClose(std::function<void(bool)> cb) noexcept { g_tab_close_cb = std::move(cb); }
+
+void XApplication::tellTabClosing(shared::TabClosing what, bool window) noexcept {
+    const auto socket = g_window_socket.lock();
+    if (!socket) return;
+    shared::RenderMessage m{};
+    m.surface_id_ = g_surface_id;
+    m.status_ = shared::RenderMessageStatus::CloseRequested;
+    m.stride_ = static_cast<uint32_t>(what);
+    m.width_ = window ? 1u : 0u;
+    (void)socket->sendMessage({reinterpret_cast<const uint8_t*>(&m), sizeof(m)});
 }
 
 void XApplication::setTitleBar(float height) noexcept {

@@ -114,6 +114,11 @@ public:
     // it. Set it before Run(): the compositor is told at the window's creation. (An
     // app that stops responding is closed anyway when the user closes it again.)
     static void setOnCloseRequest(std::function<void()> cb) noexcept;
+    // The Browser's tabs, whose closing is the desktop's: `cb` is called when this one is to
+    // close (`window`: with its whole window) after it said MayAsk; it answers with Asking
+    // or Close. See shared::TabClosing.
+    static void setOnTabClose(std::function<void(bool window)> cb) noexcept;
+    static void tellTabClosing(shared::TabClosing what, bool window = false) noexcept;
     // The app is ending: called once, on the UI thread, just before Run() returns, however it
     // came to that: its window closed, the desktop gone, or the system asking it to end
     // (SIGTERM, SIGHUP: with this set those end Run() instead of the process on the spot).
