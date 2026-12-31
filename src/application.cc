@@ -316,6 +316,7 @@ static bool g_frame_wanted = false;           // the next pass draws, whatever i
 static std::optional<std::chrono::steady_clock::time_point> g_frame_at;   // ... and comes by then (requestFrame's own, beside g_wake_at)
 static std::function<void()> g_breathe;       // see breathe
 static bool g_breathing = false;
+static std::function<bool()> g_on_breathe;
 static std::vector<std::function<bool()>> g_scrollers;
 
 // The button under the pointer, lit with the theme's hover (RenderBox::setHovered); none
@@ -360,6 +361,9 @@ void XApplication::breathe() noexcept {
     g_breathe();
     g_breathing = false;
 }
+
+void XApplication::setOnBreathe(std::function<bool()> cb) noexcept { g_on_breathe = std::move(cb); }
+bool XApplication::breathing() noexcept { return g_breathing; }
 
 void XApplication::addScroller(std::function<bool()> step) noexcept { g_scrollers.push_back(std::move(step)); }
 
@@ -1947,7 +1951,9 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
                 held.push_back(std::move(got));
             }
         }
-        if (stepScrollers()) present(root);
+        const bool scrolled = stepScrollers();
+        const bool shows = g_on_breathe && !g_window_hidden && g_on_breathe();
+        if (scrolled || shows) present(root);
     };
 
     // However the loop is left from here on, the app hears that it's ending, once.

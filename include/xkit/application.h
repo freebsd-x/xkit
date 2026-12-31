@@ -187,6 +187,12 @@ public:
     // events come since scroll what they're over, and it's drawn as it was last laid out.
     // Nothing else is done; other messages wait their turn.
     static void breathe() noexcept;
+    // Asked there, 60 times a second at most: has something to show (a video's next picture)
+    // that can be drawn over what was last laid out? True draws it. It may be asked in the
+    // middle of anything that breathes: it takes the new pixels, and does nothing else.
+    static void setOnBreathe(std::function<bool()> cb) noexcept;
+    // In breathe now: what's drawn is between two frames, for that alone.
+    [[nodiscard]] static bool breathing() noexcept;
     // What moves steps here (each frame, and in breathe): false when it's come to rest.
     static void addScroller(std::function<bool()> step) noexcept;
     // A step of each (true: some moved). The frame loop's; and a test's.
