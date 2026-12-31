@@ -2202,6 +2202,8 @@ It may ask about unsaved work first. If it doesn't, anything not saved in it is 
 {0} was asked to close. To force it, choose End Process again.={0}에 닫으라고 했습니다. 강제로 끝내려면 프로세스 끝내기를 다시 누르세요.
 It was asked to close and may be waiting for an answer. Forcing ends it at once, and anything not saved in it is lost.=닫으라고 했으며 답을 기다리고 있을 수 있습니다. 강제로 끝내면 바로 끝나고 저장하지 않은 것은 사라집니다.
 Leave It=그대로 두기
+Changes that weren't saved the last time are back. Save them to keep them.=지난번에 저장하지 않은 변경 내용을 되살렸습니다. 남겨 두려면 저장하세요.
+Changes to {0} weren't saved. Open it to get them back.={0}의 변경 내용이 저장되지 않았습니다. 열면 되살아납니다.
 {0} (recovered)={0} (복구됨)
 Text that wasn't saved the last time is back. Save it to keep it.=지난번에 저장하지 않은 글을 되살렸습니다. 남겨 두려면 저장하세요.
 Force=강제로 끝내기
