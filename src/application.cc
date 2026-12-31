@@ -137,6 +137,8 @@ static void followClock(const shared::XBusMessage& m) {
     ::tzset();
 }
 bool XApplication::hour12() noexcept { return g_hour12; }
+static std::function<void()> g_ending_cb;          // set: told once as Run() ends (setOnEnding)
+static std::atomic<bool> g_asked_to_end{false};    // SIGTERM or SIGHUP came
 static std::function<void()> g_close_request_cb;   // set: we ask before closing (kAsksToClose)
 static std::function<void(bool)> g_shown_cb;
 static bool g_unseen = false;   // no one can see it, in an app that hasn't asked to be told: looked at less often
@@ -1891,9 +1893,23 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
         if (stepScrollers()) present(root);
     };
 
+    // However the loop is left from here on, the app hears that it's ending, once.
+    struct Ending { ~Ending() { if (auto cb = std::exchange(g_ending_cb, nullptr)) cb(); } } ending;
+    if (g_ending_cb) {
+        // (Only a flag and a byte to wake the loop: all a signal's handler may do.)
+        const auto asked = [](int) { g_asked_to_end.store(true); if (g_wake_pipe[1] >= 0) { const char one = 1; (void)::write(g_wake_pipe[1], &one, 1); } };
+        std::signal(SIGTERM, asked);
+        std::signal(SIGHUP, asked);
+    }
+
     // --- Main Application Loop ---
     while (true) {
         AppSettings::tick();
+        if (g_asked_to_end.load()) {   // the system asks it to end: as if its window had been closed
+            AppSettings::flush();
+            LOG_INFO("Asked to end by a signal: exiting.");
+            return 0;
+        }
         if (g_close_window) {   // closeWindow(): the window goes, then the app
             AppSettings::flush();
             shared::RenderMessage bye{};
@@ -2562,6 +2578,8 @@ void XApplication::setOnKey(std::function<bool(int, bool, uint32_t)> cb) noexcep
     g_key_cb = std::move(cb);
 }
 void XApplication::setOnEscape(std::function<bool()> cb) noexcept { g_escape_cb = std::move(cb); }
+
+void XApplication::setOnEnding(std::function<void()> cb) noexcept { g_ending_cb = std::move(cb); }
 
 void XApplication::setOnCloseRequest(std::function<void()> cb) noexcept {
     g_close_request_cb = std::move(cb);

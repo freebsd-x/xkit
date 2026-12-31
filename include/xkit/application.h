@@ -106,6 +106,12 @@ public:
     // it. Set it before Run(): the compositor is told at the window's creation. (An
     // app that stops responding is closed anyway when the user closes it again.)
     static void setOnCloseRequest(std::function<void()> cb) noexcept;
+    // The app is ending: called once, on the UI thread, just before Run() returns, however it
+    // came to that: its window closed, the desktop gone, or the system asking it to end
+    // (SIGTERM, SIGHUP: with this set those end Run() instead of the process on the spot).
+    // Not a question, and nothing can be drawn or asked any more: for keeping what would be
+    // lost (what was being written, where the person was), quickly. Set it before Run().
+    static void setOnEnding(std::function<void()> cb) noexcept;
     // The window was hidden (false: another tab of its group is in front) or shown again
     // (true). While hidden nothing is drawn; frames' callbacks still run. The sign-in and lock
     // screens: the display went dark, or was lit again.
