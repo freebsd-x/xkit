@@ -4147,3 +4147,7 @@ That file isn't a key: a .pub of minisign's, or an .asc of GPG's.=키 파일이 
 That wasn't changed=변경되지 않았습니다
 {0}: apps signed with it aren't trusted any more. To trust them again, add the key again.={0}: 이 키로 서명된 앱을 더 이상 신뢰하지 않습니다. 다시 신뢰하려면 키를 다시 추가하세요.
 Try again.=다시 시도하세요.
+
+# The modem's data used (Settings, mobile.cc)
+Data used this month: {0}=이번 달 사용한 데이터: {0}
+{0} since connecting=연결 후 {0}
