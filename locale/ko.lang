@@ -4103,3 +4103,7 @@ Roaming can cost a lot. It's used the next time you connect.=로밍은 요금이
 Mobile Data=모바일 데이터
 Mobile network=모바일 네트워크
 Mobile network: {0}=모바일 네트워크: {0}
+# The modem's notice when its SIM asks for its PIN (modem_service.cc)
+Type its PIN in Settings to use mobile data.=모바일 데이터를 쓰려면 설정에서 PIN을 입력하세요.
+Unblock it with its PUK in a phone, then plug the modem in again.=휴대폰에서 PUK로 차단을 푼 다음, 모뎀을 다시 꽂으세요.
+Unlock it in a phone, or turn its PIN off there, then plug the modem in again.=휴대폰에서 잠금을 풀거나 PIN을 끈 다음, 모뎀을 다시 꽂으세요.
