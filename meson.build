@@ -26,6 +26,7 @@ xkit_srcs = files(
   'src/web_data.cc',
   'src/clipboard.cc',
   'src/app_settings.cc',
+  'src/kept_aside.cc',
   'src/print.cc',
   'src/print_pdf.cc',
   'src/translator.cc',
