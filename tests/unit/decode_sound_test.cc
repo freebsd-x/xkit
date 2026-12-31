@@ -49,6 +49,12 @@ TEST(DecodeSound, OneSpeakerAtAnotherRate) {
 
 // A small file that comes to more than there's room for: refused, and nothing of it kept.
 TEST(DecodeSound, TooLong) {
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer)
+    // (100 million samples: seconds as it's built for use, a quarter of an hour with the sanitizers.)
+    GTEST_SKIP() << "too slow with the sanitizers";
+#endif
+#endif
     std::vector<std::vector<float>> got;
     std::string error;
     EXPECT_FALSE(fbx::xkit::decodeSound(wav(3000, 1, 3000 * 140), 768000, got, error));   // (140 s: 107 million)
