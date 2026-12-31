@@ -212,7 +212,12 @@ once, after the app is connected: set the title and shortcuts there.
 
 **One thread for the UI.** Widgets aren't thread-safe. Do slow work (a big
 file, a search) on a thread of your own. Hand its results back with
-`XApplication::post(fn)`, which runs `fn` on the UI thread. For timed work
+`XApplication::post(fn)`, which runs `fn` on the UI thread. In a `Component`,
+don't hand `[this]` to anything that may answer after the screen is gone (a
+download, a thread, a timer): wrap it in `whileHere(fn)`, or in
+`fromAnywhere(fn)` if it's called on another thread; both do nothing once
+the component is gone. A button's or field's own callback needs no wrapping.
+For timed work
 use `XApplication::setOnFrame` and `wakeIn(ms)`.
 
 **Keys.** `XApplication::setOnShortcut` sees every key before the focused

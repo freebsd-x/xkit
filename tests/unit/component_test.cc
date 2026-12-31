@@ -10,6 +10,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace fbx::xkit::testing {
@@ -596,6 +597,37 @@ TEST_F(ComponentTest, AListInAValueIsChangedInPlace) {
     frame(e);
     EXPECT_EQ(names->size(), 2u);
     EXPECT_EQ(at(e, {0, 1}), b);   // the same field, moved down
+}
+
+// What's called later does nothing once its component is gone (a `[this]` there would be a crash).
+struct Asker : Component {
+    int answers = 0;
+    std::string last;
+    W build() override { return std::make_shared<TextWidget>(last, 13.0f); }
+    std::function<void(std::string)> asks() { return whileHere([this](std::string a) { ++answers; last = std::move(a); }); }
+    std::function<void(std::string)> asksFromAnywhere() { return fromAnywhere([this](std::string a) { ++answers; last = std::move(a); }); }
+    std::function<void()> counts(int* gone_too) { return whileHere([this, gone_too] { ++answers; ++*gone_too; }); }
+};
+
+TEST_F(ComponentTest, ACallbackForLaterIsNothingOnceItsComponentIsGone) {
+    auto asker = std::make_shared<Asker>();
+    const auto answer = asker->asks();
+    int called = 0;
+    const auto count = asker->counts(&called);
+    answer("first");
+    count();
+    EXPECT_EQ(2, asker->answers);
+    EXPECT_EQ("first", asker->last);
+    EXPECT_EQ(1, called);
+    const auto copy = answer;                    // (a copy is the same callback)
+    const auto far = asker->asksFromAnywhere();  // (queued for the UI's thread, which this test hasn't: only that it can be called from another)
+    std::thread([far] { far("from a thread"); }).join();
+    EXPECT_EQ(2, asker->answers);
+    asker.reset();
+    answer("late");                              // (under ASan: no use of what's freed)
+    copy("later still");
+    count();
+    EXPECT_EQ(1, called);
 }
 
 TEST_F(ComponentTest, AValueMayOutliveItsReaders) {

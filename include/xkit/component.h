@@ -28,6 +28,17 @@
 //  - A widget kept in a member and returned again is left as it is.
 // State can also be in Values (below): changing one is enough, without setState().
 // On the UI's thread only: from another, XApplication::post.
+//
+// What's called later (a download's answer, a thread's result, a timer) may come when this
+// component is gone, and a lambda that captured `this` is then a crash. Don't give `[this]` to
+// anything that outlives the screen: wrap it. whileHere(fn) is fn while this component is
+// there and nothing after; fromAnywhere(fn) is the same and may be called on any thread (fn
+// itself runs on the UI's).
+//
+//     fetch(url, whileHere([this](Answer a) { answer_ = std::move(a); }));
+//     std::thread([done = fromAnywhere([this](Found f) { found_ = std::move(f); })] { done(search()); }).detach();
+//
+// A control's own callback (a button's, a field's) needs none of this: it goes with the screen.
 #pragma once
 
 #include "xkit/application.h"
@@ -66,9 +77,27 @@ protected:
         rebuild();
     }
 
+    // `fn` for as long as this component is there: called after that, it does nothing (and
+    // what it would have returned isn't: it returns nothing). To be called on the UI's thread.
+    template <class Fn>
+    [[nodiscard]] auto whileHere(Fn&& fn) const {
+        return [here = std::weak_ptr<void>(here_), fn = std::forward<Fn>(fn)](auto&&... with) mutable {
+            if (const auto still = here.lock()) fn(std::forward<decltype(with)>(with)...);
+        };
+    }
+    // The same, to be called on any thread: `fn` runs on the UI's (XApplication::post), with
+    // copies of what it was called with, if this component is still there then.
+    template <class Fn>
+    [[nodiscard]] auto fromAnywhere(Fn&& fn) const {
+        return [run = std::make_shared<decltype(whileHere(std::forward<Fn>(fn)))>(whileHere(std::forward<Fn>(fn)))](auto&&... with) {
+            XApplication::post([run, ... kept = std::decay_t<decltype(with)>(std::forward<decltype(with)>(with))]() mutable { (*run)(std::move(kept)...); });
+        };
+    }
+
 private:
     friend class ComponentElement;
     bool dirty_{true};
+    std::shared_ptr<void> here_ = std::make_shared<char>();   // gone with it: what whileHere() asks
 };
 
 // The components that read a value while they said their screen.
