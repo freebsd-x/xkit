@@ -138,6 +138,7 @@ System=시스템
 {0} notifications while Do Not Disturb was on=방해 금지 중에 알림 {0}개
 They're in the list.=알림 목록에 있습니다.
 From {0}={0}에서 보냄
+Open Again=다시 열기
 App crashed: {0}=앱이 비정상적으로 종료됨: {0}
 The application exited unexpectedly.=응용 프로그램이 예기치 않게 종료되었습니다.
 {0} was closed={0} 종료됨
