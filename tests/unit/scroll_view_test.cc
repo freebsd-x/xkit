@@ -3,6 +3,7 @@
 #include "xkit/render_node.h"
 #include "shared/protocol.h"
 #include <gtest/gtest.h>
+#include <cmath>
 #include <cstring>
 #include <memory>
 #include <vector>
@@ -44,6 +45,61 @@ TEST_F(ScrollViewTest, WhatsInsideCanFillIt) {
     (void)scroll_node->layout({0, 500, 300, 300});
     EXPECT_EQ(child_node->getSize().height_, 300.0f);
     EXPECT_EQ(scroll_node->maxScroll(), 0.0f);
+}
+
+// Wider than it's given room for, as a web page may be (a box is as wide as there's room, no more).
+struct WideNode : RenderNode {
+    [[nodiscard]] Size performLayout(const Constraints&) noexcept override { return {900.0f, 1000.0f}; }
+    void paintSelf(fbx::xrender::DisplayList&, Offset) noexcept override {}
+};
+
+// Across: nobody's but whoever sets it. Left alone, what's wider than the view is where it always was.
+TEST_F(ScrollViewTest, AcrossOnlyWhenItsSet) {
+    auto view = std::make_shared<RenderScrollView>();
+    auto wide = std::make_shared<WideNode>();
+    wide->addChild(std::make_shared<RenderBox>(80.0f, 60.0f));
+    wide->children()[0]->setBackgroundColor({1, 0, 0, 1});
+    (void)wide->children()[0]->layout({0, 80, 0, 60});
+    view->addChild(wide);
+    EXPECT_EQ(view->layout({0, 500, 0, 400}).width_, 500.0f);
+    EXPECT_FALSE(std::signbit(wide->getOffset().x_));
+    view->setScrollY(120);
+    view->applyScroll();
+    EXPECT_EQ(wide->getOffset().x_, 0.0f);
+    EXPECT_FALSE(std::signbit(wide->getOffset().x_));
+    EXPECT_EQ(wide->getOffset().y_, -120.0f);
+    EXPECT_EQ(view->getScrollX(), 0.0f);
+    fbx::xrender::DisplayList before;
+    view->paint(before);
+
+    view->setScrollX(150);
+    view->applyScroll();
+    EXPECT_EQ(wide->getOffset().x_, -150.0f);
+    EXPECT_EQ(wide->getOffset().y_, -120.0f);
+    EXPECT_EQ(wide->getAbsoluteOffset().x_, view->getAbsoluteOffset().x_ - 150.0f);
+    EXPECT_EQ(view->getSize().width_, 500.0f);
+    view->setScrollX(5000);                       // (no further than it goes)
+    view->applyScroll();
+    EXPECT_EQ(view->getScrollX(), view->maxScrollX());
+    EXPECT_EQ(view->maxScrollX(), 400.0f);
+    EXPECT_EQ(wide->getOffset().x_, -400.0f);
+
+    view->setScrollX(0);                          // back: drawn to the byte as before
+    view->applyScroll();
+    fbx::xrender::DisplayList after;
+    view->paint(after);
+    ASSERT_EQ(before.commandCount(), after.commandCount());
+    const auto a = before.getDataBuffer(), b = after.getDataBuffer();
+    ASSERT_EQ(a.size(), b.size());
+    EXPECT_EQ(std::memcmp(a.data(), b.data(), a.size()), 0);
+
+    // What isn't wider has nowhere to go; nor a box that would be, which has the room there is.
+    auto narrow = std::make_shared<RenderScrollView>();
+    narrow->addChild(std::make_shared<RenderBox>(900.0f, 1000.0f));
+    (void)narrow->layout({0, 500, 0, 400});
+    narrow->setScrollX(50);
+    narrow->applyScroll();
+    EXPECT_EQ(narrow->getScrollX(), 0.0f);
 }
 
 TEST_F(ScrollViewTest, RowsThatWrapInTheMiddleOrFromTheLeft) {

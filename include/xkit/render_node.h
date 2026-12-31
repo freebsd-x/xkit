@@ -1134,6 +1134,7 @@ public:
         Size ourSize = fixedOr(constraints.clamp(childSize));
         // Clamp scroll so we never show empty space below content.
         max_scroll_ = std::max(0.0f, childSize.height_ - ourSize.height_);
+        max_scroll_x_ = std::max(0.0f, childSize.width_ - ourSize.width_);
         applyScroll();
         return ourSize;
     }
@@ -1230,11 +1231,17 @@ public:
         // On whole pixel rows, but at the end: what's drawn can then be moved instead of
         // drawn again, and is the same as drawn there (see VulkanEngine::findScrolled).
         const float at = scroll_y_ >= max_scroll_ ? scroll_y_ : std::round(scroll_y_);
-        if (!children_.empty()) children_[0]->setOffset({0.0f, -at});
+        scroll_x_ = std::min(scroll_x_, max_scroll_x_);
+        if (!children_.empty()) children_[0]->setOffset({0.0f - std::round(scroll_x_), -at});
     }
     [[nodiscard]] bool atEnd(float direction) const noexcept { return direction < 0 ? scroll_y_ <= 0 : scroll_y_ >= max_scroll_; }
     [[nodiscard]] float getScrollY() const noexcept { return scroll_y_; }
     [[nodiscard]] float maxScroll() const noexcept { return max_scroll_; }
+    // Across, where what's inside is wider than the view (a web page): only by whoever has the
+    // view, which draws a bar for it and hears the wheel and the keys itself.
+    void setScrollX(float x) noexcept { scroll_x_ = std::max(0.0f, x); }
+    [[nodiscard]] float getScrollX() const noexcept { return scroll_x_; }
+    [[nodiscard]] float maxScrollX() const noexcept { return max_scroll_x_; }
     // A finger let go of it at `velocity` (pixels a frame, a sixtieth of a second;
     // 0 stops it): glide on as a wheel's turn does. True if it was gliding. Its
     // element sets how (it owns the glide).
@@ -1244,6 +1251,7 @@ public:
 private:
     float scroll_y_{0.0f};
     float max_scroll_{0.0f};
+    float scroll_x_{0.0f}, max_scroll_x_{0.0f};
     bool fills_{false};
     GrowingBar bar_;
     Flinger flinger_;
