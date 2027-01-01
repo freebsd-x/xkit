@@ -4169,3 +4169,5 @@ Here is guessed from the connection again.=여기를 다시 인터넷 연결로 
 Here is “{0}” now.=이제 여기는 “{0}”입니다.
 {0} isn't heard here=여기서 {0}이(가) 잡히지 않습니다
 You're still on the network you were on. Move closer, or turn Wi-Fi off and on, then try again.=원래 네트워크에 그대로 연결되어 있습니다. 더 가까이 가거나 Wi-Fi를 껐다 켠 뒤 다시 시도하세요.
+{0} isn't there any more, so it wasn't opened again.={0} 파일이 없어져서 다시 열지 않았습니다.
+{0} files that were open aren't there any more.=열려 있던 파일 {0}개가 없어졌습니다.
