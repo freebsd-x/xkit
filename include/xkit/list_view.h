@@ -72,6 +72,11 @@ public:
     void setOnButton(std::function<void(size_t)> f) noexcept { on_button_ = std::move(f); }
     void button(size_t row) const { if (on_button_ && row < rows_.size() && !rows_[row].button.empty()) on_button_(row); }
     void setOnPicked(std::function<void()> f) noexcept { on_picked_ = std::move(f); }
+    // A row was made the current one, by a click (not the second of a double one) or the arrows.
+    void setOnCurrent(std::function<void(size_t, bool clicked)> f) noexcept { on_current_ = std::move(f); }
+    void tellCurrent(size_t row, bool clicked) const { if (on_current_ && row < rows_.size()) on_current_(row, clicked); }
+    // A sign for its icon from now on; the row stays the one it was.
+    void setGlyph(size_t row, std::string glyph) noexcept { if (row < rows_.size()) rows_[row].glyph = std::move(glyph); }
     // What a row is when it's dragged off (text/uri-list); nothing: it can't be.
     void setDragData(std::function<std::optional<std::string>(size_t)> f) noexcept { drag_data_ = std::move(f); }
 
@@ -115,6 +120,7 @@ private:
     std::vector<ListColumn> columns_;
     bool plain_ = false;
     bool double_click_ = false;
+    std::function<void(size_t, bool)> on_current_;
     std::function<size_t(float, float)> row_at_;
     size_t reveal_ = kNone;
     std::function<void(size_t)> on_open_;

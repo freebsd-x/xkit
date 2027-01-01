@@ -432,6 +432,7 @@ private:
                 clicked_ = second ? kNone : row;
                 clicked_at_ = now;
                 if (second) l.open(row);
+                else l.tellCurrent(row, true);
             } else {
                 l.open(row);
             }
@@ -455,6 +456,7 @@ private:
         // menu, never.
         const auto focused = XApplication::getFocusedElement();
         if (list().plain() ? focused.get() != this : focused && focused.get() != this) return false;
+        for (auto p = renderNode_; p; p = p->parent()) if (!p->isVisible()) return false;
         for (const auto& o : OverlayManager::instance().overlays()) if (o.interactive) return false;
         if (e.modifiers_ & (4u | 8u)) return false;
         auto& l = list();
@@ -504,6 +506,7 @@ private:
             l.setCurrent(to);
             reveal(to);
             XApplication::announce(l.rows()[to].text);
+            if (!l.pickedCount()) l.tellCurrent(to, false);
         }
         if (!focused) XApplication::requestFocus(keep);
         XApplication::requestFrame();
