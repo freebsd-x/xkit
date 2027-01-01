@@ -1,3 +1,5 @@
+#include <algorithm>
+#include <poll.h>
 #include <cstdlib>
 #include <fcntl.h>
 #include <sys/mman.h>
@@ -221,6 +223,42 @@ void fetch(const std::string& url, std::function<void(FetchResult)> done) noexce
 
 namespace {
 
+// A web answer's body taken apart into `out`: "<final url>\n<content type>\n", for a
+// script's request "<n>\n" and n bytes of "name: value\r\n" headers, then the body itself.
+bool splitWebBody(const std::string& body, bool script, WebFetchResult& out) noexcept {
+    // "<final url>\n<content type>\n<body>"
+    const size_t first = body.find('\n');
+    const size_t second = first == std::string::npos ? std::string::npos : body.find('\n', first + 1);
+    if (second == std::string::npos) {
+        out.status = shared::FetchStatus::NetworkError;
+        return false;
+    }
+    out.final_url = body.substr(0, first);
+    out.content_type = body.substr(first + 1, second - first - 1);
+    out.body = body.substr(second + 1);
+    if (script) {
+        // "<n>\n" and n bytes of "name: value\r\n" headers, then the body.
+        const size_t eol = out.body.find('\n');
+        const size_t n = eol == std::string::npos ? std::string::npos : static_cast<size_t>(std::strtoull(out.body.c_str(), nullptr, 10));
+        if (eol == std::string::npos || n > out.body.size() - eol - 1) {
+            out.status = shared::FetchStatus::NetworkError;
+            return false;
+        }
+        const std::string block = out.body.substr(eol + 1, n);
+        out.body.erase(0, eol + 1 + n);
+        size_t at = 0;
+        while (at < block.size()) {
+            size_t end = block.find("\r\n", at);
+            if (end == std::string::npos) end = block.size();
+            const std::string line = block.substr(at, end - at);
+            const size_t colon = line.find(':');
+            if (colon != std::string::npos) out.headers.emplace_back(line.substr(0, colon), line.substr(colon + 2 <= line.size() ? colon + 2 : line.size()));
+            at = end + 2;
+        }
+    }
+    return true;
+}
+
 WebFetchResult webBlocking(const std::string& url, std::optional<std::string> post, std::chrono::milliseconds timeout, bool cookies = false,
                            bool script = false, bool navigate = false, bool keep = false) noexcept {
     WebFetchResult out;
@@ -273,36 +311,7 @@ WebFetchResult webBlocking(const std::string& url, std::optional<std::string> po
         return out;
     }
     if (!r.ok()) return out;
-    // "<final url>\n<content type>\n<body>"
-    const size_t first = r.body.find('\n');
-    const size_t second = first == std::string::npos ? std::string::npos : r.body.find('\n', first + 1);
-    if (second == std::string::npos) {
-        out.status = shared::FetchStatus::NetworkError;
-        return out;
-    }
-    out.final_url = r.body.substr(0, first);
-    out.content_type = r.body.substr(first + 1, second - first - 1);
-    out.body = r.body.substr(second + 1);
-    if (script) {
-        // "<n>\n" and n bytes of "name: value\r\n" headers, then the body.
-        const size_t eol = out.body.find('\n');
-        const size_t n = eol == std::string::npos ? std::string::npos : static_cast<size_t>(std::strtoull(out.body.c_str(), nullptr, 10));
-        if (eol == std::string::npos || n > out.body.size() - eol - 1) {
-            out.status = shared::FetchStatus::NetworkError;
-            return out;
-        }
-        const std::string block = out.body.substr(eol + 1, n);
-        out.body.erase(0, eol + 1 + n);
-        size_t at = 0;
-        while (at < block.size()) {
-            size_t end = block.find("\r\n", at);
-            if (end == std::string::npos) end = block.size();
-            const std::string line = block.substr(at, end - at);
-            const size_t colon = line.find(':');
-            if (colon != std::string::npos) out.headers.emplace_back(line.substr(0, colon), line.substr(colon + 2 <= line.size() ? colon + 2 : line.size()));
-            at = end + 2;
-        }
-    }
+    (void)splitWebBody(r.body, script, out);
     return out;
 }
 
@@ -510,6 +519,104 @@ WebFetchResult scriptWebBlocking(const std::string& method, const std::string& u
     }
     request += "\n" + body;
     return webBlocking(url, std::move(request), timeout, cookies, true);
+}
+
+WebFetchStream scriptWebStreamBlocking(const std::string& method, const std::string& url, const std::vector<std::pair<std::string, std::string>>& headers,
+                                       const std::string& body, bool cookies, std::chrono::milliseconds timeout) noexcept {
+    WebFetchStream out;
+    FetchChannel* channel = g_channel.load();
+    if (!channel || XApplication::onUiThread() || method.find('\n') != std::string::npos || url.find('\n') != std::string::npos) {
+        out.head = scriptWebBlocking(method, url, headers, body, cookies, timeout);
+        return out;
+    }
+    std::string request = method + "\n" + url + "\n";
+    for (const auto& [name, value] : headers) {
+        if (name.find_first_of("\r\n:") != std::string::npos || value.find_first_of("\r\n") != std::string::npos) continue;
+        request += name + ": " + value + "\n";
+    }
+    request += "\n" + body;
+    // Either the whole answer, or what it is and the stream its body comes on.
+    struct Got {
+        FetchResult       whole;
+        uint32_t          http_status = 0;
+        xserver::UniqueFd stream;
+    };
+    auto promise = std::make_shared<std::promise<Got>>();
+    auto future = promise->get_future();
+    shared::FetchRequest req{};
+    std::optional<xserver::UniqueFd> long_url;
+    FetchResult failed;
+    const uint32_t flags = shared::kFetchWeb | (cookies ? shared::kFetchCookies : 0u) | shared::kFetchScript | shared::kFetchStream;
+    if (!buildRequest(url, flags, &request, req, long_url, failed)) return out;
+    const bool sent = channel->call(req, std::move(long_url), [promise](const shared::XBusMessage* m, xserver::UniqueFd fd) {
+        Got got;
+        if (m) {
+            shared::FetchReply rep{};
+            std::memcpy(&rep, m->payload_, sizeof(rep));
+            if (rep.streamed_ == 1 && rep.status_ == static_cast<int32_t>(shared::FetchStatus::Ok) && fd) {
+                got.http_status = rep.http_status_;
+                got.stream = std::move(fd);
+            } else {
+                got.whole = resultOf(*m, fd);
+            }
+        }
+        promise->set_value(std::move(got));
+    });
+    if (!sent || future.wait_for(timeout) != std::future_status::ready) return out;
+    Got got = future.get();
+    if (!got.stream) {
+        out.head.status = got.whole.status;
+        out.head.http_status = got.whole.http_status;
+        if (got.whole.ok()) (void)splitWebBody(got.whole.body, true, out.head);
+        return out;
+    }
+    // Its head is first on the stream.
+    const auto head = shared::fetch_stream::readMessage(got.stream.get(), out.reader_);
+    out.head.http_status = got.http_status;
+    if (!head || head->kind != 'H') {
+        out.head.status = shared::FetchStatus::NetworkError;
+        return out;
+    }
+    out.head.status = shared::FetchStatus::Ok;
+    if (splitWebBody(head->payload, true, out.head)) out.stream = std::move(got.stream);
+    return out;
+}
+
+WebFetchStream::Piece WebFetchStream::next(std::string& out, std::chrono::milliseconds wait) noexcept {
+    if (ended_ || !stream) return std::exchange(ended_, Piece::Failed) == Piece::End ? Piece::End : Piece::Failed;
+    bool any = false;
+    for (;;) {
+        // Whatever has come, all of it.
+        while (auto m = reader_.next()) {
+            if (m->kind == 'D') {
+                out += m->payload;
+                any = true;
+                continue;
+            }
+            stream.reset();
+            const Piece how = m->kind == 'E' ? Piece::End : Piece::Failed;
+            if (!any) return how;
+            ended_ = how;   // said next time: what came before it first
+            return Piece::Data;
+        }
+        if (any) return Piece::Data;
+        if (reader_.bad()) {
+            stream.reset();
+            return Piece::Failed;
+        }
+        pollfd p{stream.get(), POLLIN, 0};
+        const int ready = ::poll(&p, 1, wait.count() < 0 ? -1 : static_cast<int>(std::min<long long>(wait.count(), 1 << 30)));
+        if (ready == 0) return Piece::Waiting;
+        if (ready < 0 && errno == EINTR) continue;
+        char buf[65536];
+        const ssize_t got = ready < 0 ? -1 : ::read(stream.get(), buf, sizeof(buf));
+        if (got < 0 && errno == EINTR) continue;
+        if (got <= 0) {   // ended without saying how: it stopped short
+            stream.reset();
+            return Piece::Failed;
+        }
+        reader_.feed(std::string_view(buf, static_cast<size_t>(got)));
+    }
 }
 
 static void sendBrowsing(shared::FetchOpcode op, const std::string& state, std::function<void(bool)> done, uint32_t flags = 0) noexcept;

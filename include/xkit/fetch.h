@@ -1,5 +1,6 @@
 #pragma once
 
+#include "shared/fetch_stream.h"
 #include "shared/protocol.h"
 #include "xserver/unique_fd.h"
 #include <utility>
@@ -100,6 +101,28 @@ WebFetchResult postWebBlocking(const std::string& url, const std::string& conten
 WebFetchResult scriptWebBlocking(const std::string& method, const std::string& url,
                                  const std::vector<std::pair<std::string, std::string>>& headers, const std::string& body, bool cookies,
                                  std::chrono::milliseconds timeout = std::chrono::seconds(60)) noexcept;
+
+// The same, its answer taken as it arrives where that can be (a video's bytes as they
+// come, a chat's words as they're written): `head` is the answer without its body once
+// the headers are in, and the body comes on `stream`, a piece each next(). No stream: the
+// whole answer is in `head`, as scriptWebBlocking's (nothing of it had come when it ended,
+// or it can't be streamed here). For worker threads only. Dropping it stops the transfer.
+struct WebFetchStream {
+    WebFetchResult    head;
+    xserver::UniqueFd stream;
+    enum class Piece { Data, End, Failed, Waiting };
+    // Waits for the body's next bytes and appends all that have come to `out` (Data); End
+    // once all of it has come; Failed if it stopped short. Nothing follows End or Failed.
+    // Waiting: nothing came within `wait` (negative: as long as it takes), so whoever
+    // reads can see whether it's still wanted.
+    Piece next(std::string& out, std::chrono::milliseconds wait = std::chrono::milliseconds(-1)) noexcept;
+
+    shared::fetch_stream::Reader reader_{shared::fetch_stream::kMaxHead};
+    std::optional<Piece>         ended_;
+};
+WebFetchStream scriptWebStreamBlocking(const std::string& method, const std::string& url,
+                                       const std::vector<std::pair<std::string, std::string>>& headers, const std::string& body, bool cookies,
+                                       std::chrono::milliseconds timeout = std::chrono::seconds(60)) noexcept;
 
 // document.cookie for a page at `url` (this process's site only): with `set` null, what
 // its scripts may read; otherwise sets the cookie a script assigned and gives back "".
