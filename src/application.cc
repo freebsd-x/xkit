@@ -314,7 +314,7 @@ void XApplication::setMayRest() noexcept { g_may_rest = true; }
 void XApplication::setOnShown(std::function<void(bool)> cb) noexcept { g_shown_cb = std::move(cb); }
 static bool g_frame_wanted = false;           // the next pass draws, whatever it came of
 static std::optional<std::chrono::steady_clock::time_point> g_frame_at;   // ... and comes by then (requestFrame's own, beside g_wake_at)
-static std::function<void()> g_breathe;       // see breathe
+static std::function<void(bool handles)> g_breathe;   // see breathe, and showNext (handles nothing)
 static bool g_breathing = false;
 static std::function<bool()> g_on_breathe;
 static std::vector<std::function<bool()>> g_scrollers;
@@ -358,7 +358,14 @@ void XApplication::requestFrame() noexcept {
 void XApplication::breathe() noexcept {
     if (!g_breathe || g_breathing) return;
     g_breathing = true;
-    g_breathe();
+    g_breathe(true);
+    g_breathing = false;
+}
+
+void XApplication::showNext() noexcept {
+    if (!g_breathe || g_breathing) return;
+    g_breathing = true;
+    g_breathe(false);
     g_breathing = false;
 }
 
@@ -1922,12 +1929,12 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
         }
     });
     auto last_breath = std::chrono::steady_clock::now();
-    g_breathe = [&] {
+    g_breathe = [&](bool handles) {
         const auto now = std::chrono::steady_clock::now();
         const auto root = g_root_node.lock();
         if (now - last_breath < std::chrono::milliseconds(kActiveFrameMs) || !root) return;
         last_breath = now;
-        while (held.size() < 4096) {
+        while (handles && held.size() < 4096) {
             auto got = shared_socket->receiveMessage();
             if (!got) break;   // (an error comes again, in the loop)
             auto& data = got.value().first;
@@ -1951,7 +1958,7 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
                 held.push_back(std::move(got));
             }
         }
-        const bool scrolled = stepScrollers();
+        const bool scrolled = handles && stepScrollers();
         const bool shows = g_on_breathe && !g_window_hidden && g_on_breathe();
         if (scrolled || shows) present(root);
     };

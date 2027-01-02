@@ -191,7 +191,10 @@ public:
     // that can be drawn over what was last laid out? True draws it. It may be asked in the
     // middle of anything that breathes: it takes the new pixels, and does nothing else.
     static void setOnBreathe(std::function<bool()> cb) noexcept;
-    // In breathe now: what's drawn is between two frames, for that alone.
+    // As breathe, where nothing may be handled at all, a wheel's turn either (a page's memory
+    // gone through): only what setOnBreathe has to show is drawn. Messages wait.
+    static void showNext() noexcept;
+    // In breathe (or showNext) now: what's drawn is between two frames, for that alone.
     [[nodiscard]] static bool breathing() noexcept;
     // What moves steps here (each frame, and in breathe): false when it's come to rest.
     static void addScroller(std::function<bool()> step) noexcept;
