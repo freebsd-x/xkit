@@ -317,6 +317,7 @@ static std::optional<std::chrono::steady_clock::time_point> g_frame_at;   // ...
 static std::function<void(bool handles)> g_breathe;   // see breathe, and showNext (handles nothing)
 static bool g_breathing = false;
 static std::function<bool()> g_on_breathe;
+static std::function<bool(const shared::InputMessage&)> g_wheel_waits;
 static std::vector<std::function<bool()>> g_scrollers;
 
 // The button under the pointer, lit with the theme's hover (RenderBox::setHovered); none
@@ -370,6 +371,7 @@ void XApplication::showNext() noexcept {
 }
 
 void XApplication::setOnBreathe(std::function<bool()> cb) noexcept { g_on_breathe = std::move(cb); }
+void XApplication::setWheelWaits(std::function<bool(const shared::InputMessage&)> cb) noexcept { g_wheel_waits = std::move(cb); }
 bool XApplication::breathing() noexcept { return g_breathing; }
 
 void XApplication::addScroller(std::function<bool()> step) noexcept { g_scrollers.push_back(std::move(step)); }
@@ -1894,6 +1896,7 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
     };
     // Messages read while breathing, for the loop to take first.
     std::deque<decltype(shared_socket->receiveMessage())> held;
+    bool wheel_held = false;   // (one of them is a wheel's turn: the next ones wait behind it)
 
     // Before drawing into a buffer the compositor may still be reading, wait for its
     // release: a tenth of a second at most (then draw anyway, as before). What else
@@ -1952,7 +1955,10 @@ int XApplication::Run(std::shared_ptr<Widget> root, const std::string& socket_pa
                     }
                     if (raws[i].type_ != shared::InputEventType::MouseWheel) wheels = false;
                 }
-            if (wheels && !getPointerCapture()) {
+            if (held.empty()) wheel_held = false;
+            if (wheels && !wheel_held && g_wheel_waits)
+                for (size_t i = 0; i < count && !wheel_held; ++i) wheel_held = raws[i].type_ == shared::InputEventType::MouseWheel && g_wheel_waits(raws[i]);
+            if (wheels && !wheel_held && !getPointerCapture()) {
                 for (size_t i = 0; i < count; ++i) (void)root_element->handleEvent(raws[i]);
             } else {
                 held.push_back(std::move(got));

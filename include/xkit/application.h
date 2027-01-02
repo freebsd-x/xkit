@@ -194,6 +194,9 @@ public:
     // As breathe, where nothing may be handled at all, a wheel's turn either (a page's memory
     // gone through): only what setOnBreathe has to show is drawn. Messages wait.
     static void showNext() noexcept;
+    // Asked there of a wheel's turn: must it wait for the loop (what it's over may want to
+    // use it itself, and can't be asked now)? Those after one that waits do too.
+    static void setWheelWaits(std::function<bool(const shared::InputMessage&)> cb) noexcept;
     // In breathe (or showNext) now: what's drawn is between two frames, for that alone.
     [[nodiscard]] static bool breathing() noexcept;
     // What moves steps here (each frame, and in breathe): false when it's come to rest.
