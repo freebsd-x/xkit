@@ -55,6 +55,11 @@ public:
         seek_video_ = std::move(video);
         seek_audio_ = std::move(audio);
     }
+    // Before open(), for a stream whose pictures come in parts, each with an initialization
+    // segment of its own (a page changing the quality as it plays): a part's source ends
+    // where the next begins, and this is asked for that one, to go on from `seconds`. No
+    // source: it was the stream's end.
+    void setStreamNext(SeekSource next) noexcept { next_part_ = std::move(next); }
 
     // Protected media (ISO Common Encryption, `cenc`: what DASH and a page's Encrypted Media
     // Extensions carry). Before open(): the keys there are for it, each by its key ID. A
@@ -140,7 +145,10 @@ private:
     mutable std::mutex wanted_mutex_;
     std::vector<std::array<uint8_t, 16>> keys_wanted_;   // (written where packets are read)
     friend struct KeyNote;
-    SeekSource seek_video_, seek_audio_;
+    SeekSource seek_video_, seek_audio_, next_part_;
+    bool goOn() noexcept;        // with the stream's next part, if there is one (the decoding thread's)
+    double frame_at_ = 0, frame_lasts_ = 0;   // the last picture decoded
+    double not_before_ = -1;     // pictures before this have been shown, from the last part
     bool reopenStream(Source read) noexcept;   // (the decoding thread's)
     void pumpAudio(double until) noexcept;   // the sound apart decoded (and written) up to `until`
     std::thread thread_;

@@ -772,9 +772,18 @@ bool VideoDecoder::next(double& at, bool with_audio) noexcept {
         return true;
     }
     av_frame_unref(f.frame);
+    const auto timeOf = [&] {
+        const int64_t ts = f.frame->best_effort_timestamp;
+        return ts != AV_NOPTS_VALUE ? std::max(0.0, static_cast<double>(ts) * f.tb - f.start) : position_.load();
+    };
     for (;;) {
         const int got = avcodec_receive_frame(f.codec, f.frame);
-        if (got == 0) break;
+        if (got == 0) {
+            if (timeOf() >= not_before_ || seek_to_.load() >= 0) break;   // (sought: seen to now, not once they're past)
+            av_frame_unref(f.frame);
+            continue;
+        }
+        if (got == AVERROR_EOF && goOn()) continue;
         if (got != AVERROR(EAGAIN)) return false;   // the end (drained) or broken
         if (readPacket(f.fmt, f.pkt, KeyNote{this}) < 0) {
             avcodec_send_packet(f.codec, nullptr);   // the end of the file: what's left
@@ -793,9 +802,22 @@ bool VideoDecoder::next(double& at, bool with_audio) noexcept {
         }
         av_packet_unref(f.pkt);
     }
-    const int64_t ts = f.frame->best_effort_timestamp;
-    at = ts != AV_NOPTS_VALUE ? std::max(0.0, static_cast<double>(ts) * f.tb - f.start) : position_.load();
+    at = timeOf();
+    not_before_ = -1;
+    frame_at_ = at;
+    frame_lasts_ = f.frame->duration > 0 ? static_cast<double>(f.frame->duration) * f.tb : 1.0 / 30;
     if (with_audio && f.ain) pumpAudio(at + 0.5);   // (half a second ahead: what the ring holds is more)
+    return true;
+}
+
+// The pictures go on in another part of the stream, from where the last one left off.
+// (youtube.com's, a better quality once its window was made larger, decoded with the old
+// one's parameters, were grey smears for the rest of the video.)
+bool VideoDecoder::goOn() noexcept {
+    if (!ff_->streaming || !next_part_ || quit_.load()) return false;
+    Source from = next_part_(frame_at_ + frame_lasts_);
+    if (!from || !reopenStream(std::move(from))) return false;
+    not_before_ = frame_at_ + frame_lasts_ / 2;
     return true;
 }
 
@@ -855,6 +877,7 @@ void VideoDecoder::run() noexcept {
     bool was_playing = false;
     while (!quit_.load()) {
         if (const double to = seek_to_.exchange(-1); to >= 0) {
+            not_before_ = -1;
             if (!f.streaming && av_seek_frame(f.fmt, -1, static_cast<int64_t>((to + f.start) * AV_TIME_BASE), AVSEEK_FLAG_BACKWARD) >= 0) {
                 if (f.codec) avcodec_flush_buffers(f.codec);
                 if (f.aud) avcodec_flush_buffers(f.aud);

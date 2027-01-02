@@ -397,6 +397,91 @@ TEST(VideoDecoder, StreamSoughtBackReadsFromItsFragment) {
     EXPECT_NEAR(frames.load(), 37, 2);
 }
 
+// A stream in parts (a page's video changing its quality): the next one is asked for where
+// the last left off, and what both have is shown once.
+TEST(VideoDecoder, AStreamGoesOnInItsNextPart) {
+    const int fd = ::open(XKIT_TEST_DATA "/frags.mp4", O_RDONLY | O_CLOEXEC);
+    ASSERT_GE(fd, 0);
+    std::string all;
+    char buf[4096];
+    for (ssize_t n; (n = ::read(fd, buf, sizeof buf)) > 0;) all.append(buf, static_cast<size_t>(n));
+    ::close(fd);
+    std::vector<size_t> moofs;
+    for (size_t at = all.find("moof"); at != std::string::npos; at = all.find("moof", at + 4)) moofs.push_back(at - 4);
+    ASSERT_EQ(moofs.size(), 4u);   // (0.4 s each, 25 pictures a second)
+    const auto source = [](std::string bytes) -> xkit::VideoDecoder::Source {
+        return [bytes](int64_t offset, uint8_t* out, int64_t size) -> int64_t {
+            if (offset >= static_cast<int64_t>(bytes.size())) return 0;
+            const int64_t n = std::min<int64_t>(size, static_cast<int64_t>(bytes.size()) - offset);
+            std::memcpy(out, bytes.data() + offset, static_cast<size_t>(n));
+            return n;
+        };
+    };
+    std::vector<double> asked;
+    std::vector<double> shown;
+    xkit::VideoDecoder d;
+    d.on_frame = [&] { shown.push_back(d.position()); };
+    d.setStreamNext([&](double t) -> xkit::VideoDecoder::Source {
+        asked.push_back(t);
+        if (asked.size() > 1) return nullptr;
+        return source(all.substr(0, moofs[0]) + all.substr(moofs[1]));   // (from 0.4 s: 0.4 s of it again)
+    });
+    ASSERT_TRUE(d.open(source(all.substr(0, moofs[2])), -1, "media.mp4"));
+    d.play();
+    for (int i = 0; i < 80 && !d.ended(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    ASSERT_TRUE(d.ended());
+    ASSERT_EQ(asked.size(), 2u);
+    EXPECT_NEAR(asked[0], 0.8, 0.005);
+    EXPECT_NEAR(asked[1], 1.6, 0.005);
+    ASSERT_EQ(shown.size(), 40u);
+    for (size_t i = 1; i < shown.size(); ++i) EXPECT_NEAR(shown[i] - shown[i - 1], 0.04, 0.005) << i;
+}
+
+// Sought while the next part has only what was shown already, and no more of it comes: the
+// seek is seen to as the first picture comes, not once one after those does.
+TEST(VideoDecoder, SoughtWhileItsNextPartCatchesUp) {
+    const int fd = ::open(XKIT_TEST_DATA "/frags.mp4", O_RDONLY | O_CLOEXEC);
+    ASSERT_GE(fd, 0);
+    std::string all;
+    char buf[4096];
+    for (ssize_t n; (n = ::read(fd, buf, sizeof buf)) > 0;) all.append(buf, static_cast<size_t>(n));
+    ::close(fd);
+    std::vector<size_t> moofs;
+    for (size_t at = all.find("moof"); at != std::string::npos; at = all.find("moof", at + 4)) moofs.push_back(at - 4);
+    ASSERT_EQ(moofs.size(), 4u);
+    std::atomic<bool> stalled{false}, more{false}, over{false};
+    const auto source = [&](size_t upto, size_t then) -> xkit::VideoDecoder::Source {   // (`then`: once `more`)
+        return [&, upto, then](int64_t offset, uint8_t* out, int64_t size) -> int64_t {
+            while (offset >= static_cast<int64_t>(more && then ? then : upto)) {
+                if (!then) return 0;
+                if (over || more) return 0;
+                stalled = true;
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            const int64_t n = std::min<int64_t>(size, static_cast<int64_t>(more && then ? then : upto) - offset);
+            std::memcpy(out, all.data() + offset, static_cast<size_t>(n));
+            return n;
+        };
+    };
+    std::atomic<int> sought{0}, next{0};
+    xkit::VideoDecoder d;
+    d.setStreamNext([&](double) -> xkit::VideoDecoder::Source {
+        if (next++) return nullptr;
+        return source(moofs[1], moofs[2]);   // from the start again: 0.4 s, then 0.4 s more, all of it shown
+    });
+    d.setStreamSeek([&](double) { ++sought; return source(all.size(), 0); });
+    ASSERT_TRUE(d.open(source(moofs[3], 0), -1, "media.mp4"));
+    d.play();
+    for (int i = 0; i < 100 && !stalled; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    ASSERT_TRUE(stalled);
+    d.seek(0.2);
+    more = true;
+    for (int i = 0; i < 40 && sought == 0; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    EXPECT_EQ(sought.load(), 1);
+    EXPECT_EQ(next.load(), 1);   // (not by way of that part's end)
+    over = true;
+}
+
 // A file with two sound tracks and subtitles in it.
 TEST(VideoDecoder, SaysWhatTracksThereAre) {
     const int fd = ::open(XKIT_TEST_DATA "/tracks.mkv", O_RDONLY | O_CLOEXEC);
